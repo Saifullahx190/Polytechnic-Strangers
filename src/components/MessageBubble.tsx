@@ -1,10 +1,12 @@
 import { memo, useRef, useState } from 'react';
-import { Reply, Smile, Sparkles } from 'lucide-react';
+import { Award, Reply, Smile, Sparkles } from 'lucide-react';
 import {
   QUICK_REACTIONS,
   type ChatMessage,
   type QuickReaction,
 } from '../shared/constants';
+import { getVibeStamp, isValidVibeStampId } from '../shared/chemistry';
+import type { UiLanguage } from '../shared/i18n';
 import { formatMessageTime } from '../shared/validation';
 
 interface MessageBubbleProps {
@@ -15,6 +17,7 @@ interface MessageBubbleProps {
   onReply: (message: ChatMessage) => void;
   disabled?: boolean;
   accentSolidBg?: string;
+  lang?: UiLanguage;
 }
 
 export const MessageBubble = memo(function MessageBubble({
@@ -25,9 +28,12 @@ export const MessageBubble = memo(function MessageBubble({
   onReply,
   disabled = false,
   accentSolidBg = 'bg-teal-700 dark:bg-teal-600',
+  lang = 'en',
 }: MessageBubbleProps) {
   const isIcebreaker =
     message.kind === 'icebreaker' || message.sender === 'system';
+  const isStamp =
+    message.kind === 'stamp' && isValidVibeStampId(message.stampId);
   const isYou = message.sender === 'you';
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
@@ -98,6 +104,81 @@ export const MessageBubble = memo(function MessageBubble({
       count: 1,
       byYou: false,
     });
+  }
+
+  // Animated Polytechnic Vibe Stamp Card
+  if (isStamp && isValidVibeStampId(message.stampId)) {
+    const stamp = getVibeStamp(message.stampId);
+    const title = lang === 'bn' ? stamp.titleBn : stamp.titleEn;
+    const subtitle = lang === 'bn' ? stamp.subtitleBn : stamp.subtitleEn;
+
+    return (
+      <div
+        data-testid="vibe-stamp-card"
+        data-stamp-id={stamp.id}
+        className={`group flex flex-col animate-stamp-in ${
+          isYou ? 'items-end' : 'items-start'
+        }`}
+      >
+        <div
+          className={`w-full max-w-[260px] sm:max-w-[290px] rounded-2xl border px-3.5 py-3 shadow-sm backdrop-blur-md ${stamp.accentBg} ${stamp.accentBorder}`}
+        >
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span
+              className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-wider uppercase ${stamp.accentBorder} ${stamp.accentText} bg-white/60 dark:bg-zinc-950/50`}
+            >
+              <Award className="w-3 h-3" aria-hidden="true" />
+              <span>{stamp.tag} STAMP</span>
+            </span>
+            <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
+              {isYou ? (lang === 'bn' ? 'আপনি' : 'You') : lang === 'bn' ? 'অপরিচিত বন্ধু' : 'Stranger'}
+            </span>
+          </div>
+
+          <p className={`font-display text-sm sm:text-base font-bold leading-snug ${stamp.accentText}`}>
+            {title}
+          </p>
+          <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-300 leading-snug">
+            {subtitle}
+          </p>
+        </div>
+
+        <div
+          className={`mt-1 flex items-center gap-2 px-1 ${
+            isYou ? 'flex-row-reverse' : 'flex-row'
+          }`}
+        >
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+            {formatMessageTime(message.timestamp)}
+          </span>
+          {reactionList.length > 0 && (
+            <div className="flex items-center gap-1">
+              {reactionList.map((r) => (
+                <button
+                  key={r.emoji}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onReact(message.id, r.emoji)}
+                  aria-label={`${r.emoji} reaction${r.count > 1 ? ` (${r.count})` : ''}`}
+                  className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs border transition-colors ${
+                    r.byYou
+                      ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-200'
+                      : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  <span>{r.emoji}</span>
+                  {r.count > 1 && (
+                    <span className="text-[10px] font-medium tabular-nums">
+                      {r.count}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
   }
 
   // Synchronized Polytechnic Icebreaker Prompt Card

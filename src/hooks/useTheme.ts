@@ -2,17 +2,19 @@ import { useEffect, useState } from 'react';
 
 export type ThemeMode = 'light' | 'dark';
 
-const STORAGE_KEY = 'ps_theme_mode';
+export const THEME_STORAGE_KEY = 'ps_theme';
+
+export function resolveInitialTheme(saved: string | null): ThemeMode {
+  return saved === 'light' ? 'light' : 'dark';
+}
 
 function getInitialTheme(): ThemeMode {
-  if (typeof window === 'undefined') return 'light';
+  if (typeof window === 'undefined') return 'dark';
   try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved === 'dark' || saved === 'light') return saved;
+    return resolveInitialTheme(window.localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
-    // Ignore storage access errors
+    return 'dark';
   }
-  return 'light';
 }
 
 export function useTheme() {
@@ -20,20 +22,28 @@ export function useTheme() {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
+    const isDark = theme === 'dark';
+    if (isDark) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
+    root.style.colorScheme = isDark ? 'dark' : 'light';
+
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute('content', isDark ? '#09090b' : '#fafaf9');
+    }
+
     try {
-      window.localStorage.setItem(STORAGE_KEY, theme);
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
       // Ignore storage write errors
     }
   }, [theme]);
 
   const toggleTheme = () => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   };
 
   return { theme, setTheme, toggleTheme };

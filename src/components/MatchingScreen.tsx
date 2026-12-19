@@ -3,6 +3,7 @@ import { Moon, Sun, MessageSquare } from 'lucide-react';
 import type { MatchPreferences } from '../shared/constants';
 import { getDepartmentAccent } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
+import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 
 interface MatchingScreenProps {
@@ -10,6 +11,8 @@ interface MatchingScreenProps {
   isSocketConnected: boolean;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  lang: UiLanguage;
+  onToggleLang: () => void;
   preferences: MatchPreferences;
   onCancel: () => void;
 }
@@ -19,9 +22,12 @@ export function MatchingScreen({
   isSocketConnected,
   theme,
   onToggleTheme,
+  lang,
+  onToggleLang,
   preferences,
   onCancel,
 }: MatchingScreenProps) {
+  const s = getUiStrings(lang);
   const [elapsedSec, setElapsedSec] = useState(0);
   const accent = getDepartmentAccent(preferences.department);
 
@@ -78,9 +84,9 @@ export function MatchingScreen({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             <div
-              className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 px-2 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
               aria-live="polite"
             >
               <span
@@ -92,14 +98,27 @@ export function MatchingScreen({
               <span>
                 {isSocketConnected ? (
                   <>
-                    {onlineCount} Online
-                    <span className="hidden min-[380px]:inline"> Now</span>
+                    {onlineCount} {s.onlineShort}
+                    <span className="hidden min-[430px]:inline">
+                      {lang === 'en' ? ' Now' : ''}
+                    </span>
                   </>
                 ) : (
-                  'Connecting…'
+                  s.connecting
                 )}
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={onToggleLang}
+              aria-label={
+                lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
+              }
+              className="min-h-[38px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'en' ? 'বাং' : 'EN'}
+            </button>
 
             <button
               type="button"
@@ -109,7 +128,7 @@ export function MatchingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="w-5 h-5" />
@@ -146,10 +165,10 @@ export function MatchingScreen({
 
           <div className="space-y-2.5">
             <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-              Looking for a Polytechnic stranger...
+              {s.lookingForStranger}
             </h1>
             <p className="font-mono text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
-              Searching · {mins}:{secs}
+              {s.searchingLabel} · {mins}:{secs}
             </p>
           </div>
 
@@ -157,7 +176,7 @@ export function MatchingScreen({
           <div className="rounded-2xl bg-white/85 dark:bg-zinc-900/80 backdrop-blur-md border border-zinc-200/90 dark:border-zinc-800 px-5 py-4 space-y-2 text-left shadow-xs">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Active Filters
+                {s.activeFilters}
               </p>
               <span
                 className={`inline-flex items-center gap-1.5 text-xs font-semibold ${accent.accentText}`}
@@ -174,7 +193,7 @@ export function MatchingScreen({
             </p>
             {preferences.interests.length > 0 && (
               <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Interests: {preferences.interests.join(', ')}
+                {s.interests}: {preferences.interests.join(', ')}
               </p>
             )}
           </div>
@@ -199,7 +218,7 @@ export function MatchingScreen({
               onClick={onCancel}
               className="min-h-[44px] min-w-[140px] px-6 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white/90 dark:bg-zinc-900/90 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-800 dark:text-zinc-200 transition-all active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
             >
-              Cancel
+              {s.cancel}
             </button>
           </div>
         </div>

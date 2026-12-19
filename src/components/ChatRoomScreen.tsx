@@ -2,18 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
+  Award,
   Ban,
   Bookmark,
   Building2,
   Check,
   Clock,
   Flag,
+  Flame,
   Gamepad2,
   ImageDown,
+  Languages,
   LifeBuoy,
+  Lock,
   LogOut,
   Moon,
   MoreVertical,
+  Pencil,
   Send,
   ShieldCheck,
   SkipForward,
@@ -39,12 +44,21 @@ import {
 } from '../shared/constants';
 import { getDepartmentAccent } from '../shared/departmentTheme';
 import type { RoomGameClientView } from '../shared/miniGames';
+import {
+  CHEMISTRY_STAMP_UNLOCK_POINTS,
+  VIBE_STAMPS,
+  type ChemistryState,
+  type VibeStampId,
+} from '../shared/chemistry';
+import type { SketchStroke } from '../shared/sketchpad';
+import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import { formatCountdown, truncateSnippet } from '../shared/validation';
 import type { ThemeMode } from '../hooks/useTheme';
 import { useVisualViewport } from '../hooks/useVisualViewport';
 import { MessageBubble } from './MessageBubble';
 import { CampusRevealCard } from './CampusRevealCard';
 import { MiniGameDrawer } from './MiniGameDrawer';
+import { BlueprintSketchpad } from './BlueprintSketchpad';
 
 export type FriendRequestState =
   | 'idle'
@@ -113,6 +127,17 @@ interface ChatRoomScreenProps {
   onTriviaAnswer: (optionIndex: number) => void;
   onGameRematch: () => void;
   onCloseGameForRoom: () => void;
+  // V2 Features: Language, Adda Chemistry, Vibe Stamps, Blueprint Sketchpad
+  lang: UiLanguage;
+  onToggleLang: () => void;
+  chemistry: ChemistryState;
+  onSendStamp: (stampId: VibeStampId) => void;
+  sketchStrokes: SketchStroke[];
+  sketchpadOpen: boolean;
+  onToggleSketchpad: () => void;
+  onCollapseSketchpad: () => void;
+  onEmitStroke: (stroke: SketchStroke) => void;
+  onClearSketchpad: () => void;
 }
 
 export function ChatRoomScreen({
@@ -167,12 +192,24 @@ export function ChatRoomScreen({
   onTriviaAnswer,
   onGameRematch,
   onCloseGameForRoom,
+  lang,
+  onToggleLang,
+  chemistry,
+  onSendStamp,
+  sketchStrokes,
+  sketchpadOpen,
+  onToggleSketchpad,
+  onCollapseSketchpad,
+  onEmitStroke,
+  onClearSketchpad,
 }: ChatRoomScreenProps) {
+  const s = getUiStrings(lang);
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
   const [confirmNext, setConfirmNext] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [stampsTrayOpen, setStampsTrayOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [showNewMessageBtn, setShowNewMessageBtn] = useState(false);
@@ -203,6 +240,7 @@ export function ChatRoomScreen({
     setOpenPickerId(null);
     setConfirmNext(false);
     setMenuOpen(false);
+    setStampsTrayOpen(false);
     setShowNewMessageBtn(false);
     isNearBottomRef.current = true;
     isTypingRef.current = false;
@@ -460,7 +498,7 @@ export function ChatRoomScreen({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 min-w-0">
                 <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 leading-tight truncate">
-                  {matchInfo.isDirectChat ? 'Friend' : 'Stranger'}
+                  {matchInfo.isDirectChat ? s.friend : s.stranger}
                 </p>
                 {sessionDepartment !== 'Any Department' && (
                   <span
@@ -483,8 +521,43 @@ export function ChatRoomScreen({
             </div>
           </div>
 
-          {/* Right Controls: Reveal Campus Info, Add Friend (at 10+), Next, Sound, Menu */}
+          {/* Right Controls: Chemistry Meter, Reveal, Add Friend, Next, Sound, Menu */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {/* Animated Adda Chemistry Meter Pill */}
+            {!strangerDisconnected && (
+              <button
+                type="button"
+                data-testid="chemistry-meter"
+                data-chemistry-points={chemistry.points}
+                data-stamps-unlocked={String(chemistry.stampsUnlocked)}
+                onClick={() => setStampsTrayOpen((prev) => !prev)}
+                title={`${s.chemistryLabel} Chemistry: ${chemistry.points}%`}
+                className={`min-h-[38px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-[11px] font-semibold transition-all cursor-pointer shrink-0 ${
+                  chemistry.stampsUnlocked
+                    ? 'border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300 shadow-[0_0_12px_rgba(20,184,166,0.18)]'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                <Flame
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    chemistry.points >= 45
+                      ? 'text-amber-500 dark:text-amber-400'
+                      : chemistry.stampsUnlocked
+                        ? 'text-teal-600 dark:text-teal-400'
+                        : 'text-zinc-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="hidden sm:block w-10 h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                  <span
+                    className="block h-full w-full origin-left rounded-full bg-gradient-to-r from-teal-500 via-cyan-400 to-amber-400 transition-transform duration-300"
+                    style={{ transform: `scaleX(${Math.max(0.06, chemistry.points / 100)})` }}
+                  />
+                </span>
+                <span className="font-mono tabular-nums">{chemistry.points}%</span>
+              </button>
+            )}
+
             {/* Double-Blind Mutual Campus Reveal Button */}
             {!strangerDisconnected && revealState !== 'revealed' && (
               <button
@@ -593,10 +666,10 @@ export function ChatRoomScreen({
               />
               <span>
                 {strangerDisconnected
-                  ? 'Next'
+                  ? s.next
                   : confirmNext
-                    ? 'Really?'
-                    : 'Next'}
+                    ? s.really
+                    : s.next}
               </span>
             </button>
 
@@ -706,6 +779,21 @@ export function ChatRoomScreen({
                     )}
                     <span>
                       {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onToggleLang();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Languages className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                    <span>
+                      {lang === 'en' ? 'বাংলা ভাষা (Bangla)' : 'English UI'}
                     </span>
                   </button>
 
@@ -886,6 +974,18 @@ export function ChatRoomScreen({
         onCollapse={onCollapseGameDrawer}
       />
 
+      {/* Collapsible Live Shared Blueprint Sketchpad */}
+      {sketchpadOpen && !strangerDisconnected && (
+        <BlueprintSketchpad
+          strokes={sketchStrokes}
+          disabled={strangerDisconnected || !isSocketConnected}
+          lang={lang}
+          onEmitStroke={onEmitStroke}
+          onClearBoard={onClearSketchpad}
+          onClose={onCollapseSketchpad}
+        />
+      )}
+
       {/* Reconnecting Banner when mobile internet drops */}
       {!isSocketConnected && !strangerDisconnected && (
         <div
@@ -914,11 +1014,11 @@ export function ChatRoomScreen({
               data-testid="chat-system-notice"
               className="text-xs sm:text-sm font-medium text-zinc-600 dark:text-zinc-300 bg-stone-100/90 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-xl px-4 py-2.5"
             >
-              Connected! Chats are temporary and deleted when you leave.
+              {s.connectedNotice}
             </p>
             {statusDetails.length > 0 && (
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Matched context: {statusDetails.join(' · ')}
+                {s.matchedContext}: {statusDetails.join(' · ')}
               </p>
             )}
           </div>
@@ -941,6 +1041,7 @@ export function ChatRoomScreen({
                 onReply={handleSelectReply}
                 disabled={strangerDisconnected}
                 accentSolidBg={sessionAccent.solidBg}
+                lang={lang}
               />
             ))}
 
@@ -951,7 +1052,7 @@ export function ChatRoomScreen({
                 className="animate-bubble-in flex items-center gap-2 self-start px-3.5 py-2 rounded-2xl rounded-bl-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400"
                 aria-live="polite"
               >
-                <span>Stranger is typing</span>
+                <span>{s.strangerTyping}</span>
                 <span
                   className="inline-flex items-center gap-0.5"
                   aria-hidden="true"
@@ -984,14 +1085,14 @@ export function ChatRoomScreen({
                     onClick={onNextStranger}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
-                    Find Next Stranger
+                    {s.findNextStranger}
                   </button>
                   <button
                     type="button"
                     onClick={onLeaveToHome}
                     className="min-h-[44px] px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
                   >
-                    Home
+                    {s.home}
                   </button>
                 </div>
               </div>
@@ -1135,7 +1236,81 @@ export function ChatRoomScreen({
             </div>
           )}
 
-          {/* Polytechnic Interactive Toolbar (Icebreaker Deck & Live Mini-Games) */}
+          {/* Collapsible 1-Tap Polytechnic Vibe Stamps Tray */}
+          {stampsTrayOpen && !strangerDisconnected && (
+            <div
+              data-testid="vibe-stamps-tray"
+              className="animate-bubble-in rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/95 dark:bg-zinc-950/95 p-2.5 space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 px-1">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-100">
+                  <Award className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                  <span>{s.stamps}</span>
+                  <span className="font-mono text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    · {s.chemistryLabel} {chemistry.points}%
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setStampsTrayOpen(false)}
+                  aria-label="Close stamps tray"
+                  className="p-1 rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              {!chemistry.stampsUnlocked ? (
+                <div className="rounded-xl border border-dashed border-zinc-300 dark:border-zinc-700 px-3 py-2.5 space-y-1.5">
+                  <p className="text-xs text-zinc-600 dark:text-zinc-300">
+                    {s.chemistryLockedHint}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-1.5 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                      <div
+                        className="h-full w-full origin-left rounded-full bg-teal-500 transition-transform duration-300"
+                        style={{
+                          transform: `scaleX(${Math.min(1, chemistry.points / CHEMISTRY_STAMP_UNLOCK_POINTS)})`,
+                        }}
+                      />
+                    </div>
+                    <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {chemistry.points}/{CHEMISTRY_STAMP_UNLOCK_POINTS}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                  {VIBE_STAMPS.map((stamp) => (
+                    <button
+                      key={stamp.id}
+                      type="button"
+                      disabled={inputLocked}
+                      data-testid={`stamp-btn-${stamp.id}`}
+                      onClick={() => {
+                        onSendStamp(stamp.id);
+                        setStampsTrayOpen(false);
+                      }}
+                      className={`min-h-[44px] rounded-xl border px-2.5 py-2 text-left transition-all active:scale-[0.97] cursor-pointer disabled:opacity-50 ${stamp.accentBg} ${stamp.accentBorder} hover:brightness-105`}
+                    >
+                      <span
+                        className={`block font-mono text-[9px] font-bold uppercase tracking-wider opacity-80 ${stamp.accentText}`}
+                      >
+                        {stamp.tag}
+                      </span>
+                      <span
+                        className={`block text-xs font-semibold leading-tight mt-0.5 ${stamp.accentText}`}
+                      >
+                        {lang === 'bn' ? stamp.titleBn : stamp.titleEn}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Polytechnic Interactive Toolbar (Icebreaker, Mini-Games, Sketchpad, Vibe Stamps) */}
           {!strangerDisconnected && (
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
               <button
@@ -1143,13 +1318,13 @@ export function ChatRoomScreen({
                 data-testid="icebreaker-btn"
                 disabled={inputLocked}
                 onClick={onTriggerIcebreaker}
-                className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <Sparkles
                   className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0"
                   aria-hidden="true"
                 />
-                <span>Icebreaker</span>
+                <span>{s.icebreaker}</span>
               </button>
 
               <button
@@ -1157,7 +1332,7 @@ export function ChatRoomScreen({
                 data-testid="games-toggle-btn"
                 aria-expanded={gameDrawerOpen}
                 onClick={onToggleGameDrawer}
-                className={`min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
                   gameDrawerOpen || roomGame
                     ? `${sessionAccent.softBg} ${sessionAccent.softBorder} ${sessionAccent.accentText}`
                     : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
@@ -1169,7 +1344,7 @@ export function ChatRoomScreen({
                     ? roomGame.type === 'tictactoe'
                       ? 'Tic-Tac-Toe'
                       : 'Quiz Duel'
-                    : 'Mini-Games'}
+                    : s.miniGames}
                 </span>
                 {roomGame && (
                   <span
@@ -1179,6 +1354,40 @@ export function ChatRoomScreen({
                     {roomGame.score.you}–{roomGame.score.stranger}
                   </span>
                 )}
+              </button>
+
+              <button
+                type="button"
+                data-testid="sketchpad-toggle-btn"
+                aria-expanded={sketchpadOpen}
+                onClick={onToggleSketchpad}
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                  sketchpadOpen || sketchStrokes.length > 0
+                    ? 'border-cyan-500/45 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{s.sketchpad}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="stamps-toggle-btn"
+                aria-expanded={stampsTrayOpen}
+                onClick={() => setStampsTrayOpen((prev) => !prev)}
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                  stampsTrayOpen || chemistry.stampsUnlocked
+                    ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
+                }`}
+              >
+                {chemistry.stampsUnlocked ? (
+                  <Award className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Lock className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
+                )}
+                <span>{s.stamps}</span>
               </button>
             </div>
           )}
@@ -1197,12 +1406,12 @@ export function ChatRoomScreen({
                 aria-label="Message input"
                 placeholder={
                   strangerDisconnected
-                    ? 'Chat ended — tap Next to meet someone new'
+                    ? s.chatEndedPlaceholder
                     : !isSocketConnected
-                      ? 'Reconnecting…'
+                      ? s.reconnectingPlaceholder
                       : isCoolingDown
                         ? `Paused for ${formatCountdown(cooldownRemainingMs)}...`
-                        : 'Type a message...'
+                        : s.typeMessage
                 }
                 className="w-full min-h-[44px] max-h-28 resize-none rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3.5 py-2.5 text-sm sm:text-[15px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus:border-teal-600 dark:focus:border-teal-500 focus:ring-2 focus:ring-teal-600/20 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
               />
@@ -1224,7 +1433,7 @@ export function ChatRoomScreen({
               }`}
             >
               <Send className="w-4 h-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Send</span>
+              <span className="hidden sm:inline">{s.send}</span>
             </button>
           </form>
         </div>

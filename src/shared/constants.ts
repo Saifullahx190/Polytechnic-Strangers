@@ -104,8 +104,9 @@ export interface MessageReactions {
 export interface ChatMessage {
   id: string;
   sender: 'you' | 'stranger' | 'system';
-  kind?: 'text' | 'icebreaker';
+  kind?: 'text' | 'icebreaker' | 'stamp';
   icebreakerCategory?: string;
+  stampId?: string;
   text: string;
   timestamp: number;
   replyTo?: ReplySnippet;

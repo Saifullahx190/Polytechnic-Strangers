@@ -1,0 +1,225 @@
+export type UiLanguage = 'en' | 'bn';
+
+export interface UiStrings {
+  // Top bar
+  onlineNow: string;
+  onlineShort: string;
+  connecting: string;
+  // Landing hero
+  heroTagline: string;
+  heroSubtitle: string;
+  campusPulseTitle: string;
+  activeNowLabel: string;
+  allCampuses: string;
+  activeCountSuffix: string;
+  syncing: string;
+  yourFriends: string;
+  savedChats: string;
+  // Vibe Ticker
+  vibeTickerLabel: string;
+  dropVibeBtn: string;
+  vibePlaceholder: string;
+  vibePostBtn: string;
+  vibeEmpty: string;
+  vibeExpiresHint: string;
+  // Blueprint Preferences Card
+  sessionBlueprint: string;
+  sessionBlueprintSub: string;
+  matchMode: string;
+  anyPolytechnic: string;
+  sameDepartment: string;
+  sameInstitute: string;
+  department: string;
+  shift: string;
+  optional: string;
+  interests: string;
+  pickUpTo5: string;
+  agreePrefix: string;
+  communityRules: string;
+  agreeSuffix: string;
+  startChatting: string;
+  // Footer
+  privacyZeroHistory: string;
+  needHelp: string;
+  // Matching screen
+  lookingForStranger: string;
+  searchingLabel: string;
+  activeFilters: string;
+  cancel: string;
+  // Chat Room
+  stranger: string;
+  friend: string;
+  disconnected: string;
+  connectedNotice: string;
+  matchedContext: string;
+  next: string;
+  really: string;
+  revealCampusInfo: string;
+  revealSent: string;
+  acceptReveal: string;
+  addFriend: string;
+  icebreaker: string;
+  miniGames: string;
+  sketchpad: string;
+  stamps: string;
+  typeMessage: string;
+  reconnectingPlaceholder: string;
+  chatEndedPlaceholder: string;
+  send: string;
+  strangerTyping: string;
+  findNextStranger: string;
+  home: string;
+  newMessagePill: string;
+  // Chemistry & Sketchpad
+  chemistryLabel: string;
+  chemistryLockedHint: string;
+  sketchpadTitle: string;
+  sketchpadSubtitle: string;
+  clearBoard: string;
+}
+
+const EN_STRINGS: UiStrings = {
+  onlineNow: 'Online Now',
+  onlineShort: 'Online',
+  connecting: 'Connecting…',
+  heroTagline: 'Talk to a random Polytechnic student — No signup, zero history.',
+  heroSubtitle:
+    'Instant 1-on-1 text adda with Diploma Engineering peers across 50+ institutes in Bangladesh. Chat freely in English, Banglish, or বাংলা — everything vanishes the moment you leave.',
+  campusPulseTitle: 'Live Campus Pulse',
+  activeNowLabel: 'Active Now:',
+  allCampuses: 'All Polytechnic Campuses',
+  activeCountSuffix: 'active',
+  syncing: 'syncing',
+  yourFriends: 'Your Friends',
+  savedChats: 'Saved Chats',
+  vibeTickerLabel: 'Campus Vibe',
+  dropVibeBtn: 'Drop a Vibe',
+  vibePlaceholder: 'Drop a 1-line anonymous campus vibe (max 80 chars)…',
+  vibePostBtn: 'Post',
+  vibeEmpty: 'No vibes yet — drop the first campus vibe!',
+  vibeExpiresHint: '15m ephemeral · safety-filtered',
+  sessionBlueprint: 'Session Blueprint',
+  sessionBlueprintSub: 'Tune your match filters or jump straight in',
+  matchMode: 'Match Mode',
+  anyPolytechnic: 'Any Polytechnic',
+  sameDepartment: 'Same Department',
+  sameInstitute: 'Same Institute',
+  department: 'Department',
+  shift: 'Shift',
+  optional: '(Optional)',
+  interests: 'Interests',
+  pickUpTo5: '(Pick up to 5)',
+  agreePrefix: 'I am 18 or older and agree to the',
+  communityRules: 'Community Rules',
+  agreeSuffix: '(Be respectful, no sexual content, no phone numbers/links/spam, no bots).',
+  startChatting: 'Start Chatting',
+  privacyZeroHistory: 'Privacy (Zero History)',
+  needHelp: 'Need Help?',
+  lookingForStranger: 'Looking for a Polytechnic stranger...',
+  searchingLabel: 'Searching',
+  activeFilters: 'Active Filters',
+  cancel: 'Cancel',
+  stranger: 'Stranger',
+  friend: 'Friend',
+  disconnected: 'Disconnected',
+  connectedNotice: 'Connected! Chats are temporary and deleted when you leave.',
+  matchedContext: 'Matched context',
+  next: 'Next',
+  really: 'Really?',
+  revealCampusInfo: 'Reveal Campus Info',
+  revealSent: 'Reveal Sent',
+  acceptReveal: 'Accept Reveal',
+  addFriend: 'Add Friend',
+  icebreaker: 'Icebreaker',
+  miniGames: 'Mini-Games',
+  sketchpad: 'Sketchpad',
+  stamps: 'Stamps',
+  typeMessage: 'Type a message...',
+  reconnectingPlaceholder: 'Reconnecting…',
+  chatEndedPlaceholder: 'Chat ended — tap Next to meet someone new',
+  send: 'Send',
+  strangerTyping: 'Stranger is typing',
+  findNextStranger: 'Find Next Stranger',
+  home: 'Home',
+  newMessagePill: 'New message',
+  chemistryLabel: 'Adda',
+  chemistryLockedHint: 'Chat a bit more to unlock 1-tap Polytechnic Vibe Stamps!',
+  sketchpadTitle: 'Blueprint Sketchpad',
+  sketchpadSubtitle: 'Draw circuits, flowcharts or doodles live together',
+  clearBoard: 'Clear',
+};
+
+const BN_STRINGS: UiStrings = {
+  onlineNow: 'অনলাইনে আছেন',
+  onlineShort: 'অনলাইন',
+  connecting: 'যুক্ত হচ্ছে…',
+  heroTagline: 'যেকোনো পলিটেকনিক শিক্ষার্থীর সাথে আড্ডা — কোনো সাইনআপ নেই, কোনো হিস্ট্রি নেই।',
+  heroSubtitle:
+    'বাংলাদেশের ৫০+ পলিটেকনিক ইনস্টিটিউটের ডিপ্লোমা ইঞ্জিনিয়ারিং শিক্ষার্থীদের সাথে তাৎক্ষণিক ১-অন-১ টেক্সট আড্ডা। লিভ করলেই চ্যাট মুছে যাবে।',
+  campusPulseTitle: 'লাইভ ক্যাম্পাস পালস',
+  activeNowLabel: 'এখন সক্রিয়:',
+  allCampuses: 'সব পলিটেকনিক ক্যাম্পাস',
+  activeCountSuffix: 'সক্রিয়',
+  syncing: 'সিঙ্ক হচ্ছে',
+  yourFriends: 'আপনার বন্ধু',
+  savedChats: 'সেভড চ্যাট',
+  vibeTickerLabel: 'ক্যাম্পাস ভাইব',
+  dropVibeBtn: 'ভাইব দিন',
+  vibePlaceholder: '১ লাইনের অ্যানোনিমাস ক্যাম্পাস ভাইব লিখুন (সর্বোচ্চ ৮০ অক্ষর)…',
+  vibePostBtn: 'পোস্ট',
+  vibeEmpty: 'এখনও কোনো ভাইব নেই — প্রথম ক্যাম্পাস ভাইবটি আপনিই দিন!',
+  vibeExpiresHint: '১৫ মিনিট পর মুছে যাবে · সেফটি ফিল্টারযুক্ত',
+  sessionBlueprint: 'ম্যাচিং সেটআপ',
+  sessionBlueprintSub: 'ফিল্টার বেছে নিন অথবা সরাসরি চ্যাট শুরু করুন',
+  matchMode: 'ম্যাচ মোড',
+  anyPolytechnic: 'যেকোনো পলিটেকনিক',
+  sameDepartment: 'একই ডিপার্টমেন্ট',
+  sameInstitute: 'একই ইনস্টিটিউট',
+  department: 'ডিপার্টমেন্ট',
+  shift: 'শিফট',
+  optional: '(ঐচ্ছিক)',
+  interests: 'আগ্রহের বিষয়',
+  pickUpTo5: '(সর্বোচ্চ ৫টি)',
+  agreePrefix: 'আমার বয়স ১৮+ এবং আমি',
+  communityRules: 'কমিউনিটি নিয়মাবলী',
+  agreeSuffix: 'মেনে নিচ্ছি (ভদ্র থাকুন, কোনো ফোন নম্বর/লিংক/স্প্যাম বা বট নয়)।',
+  startChatting: 'চ্যাট শুরু করুন',
+  privacyZeroHistory: 'প্রাইভেসি (জিরো হিস্ট্রি)',
+  needHelp: 'সহায়তা দরকার?',
+  lookingForStranger: 'একজন পলিটেকনিক শিক্ষার্থী খোঁজা হচ্ছে...',
+  searchingLabel: 'খোঁজা হচ্ছে',
+  activeFilters: 'নির্বাচিত ফিল্টার',
+  cancel: 'বাতিল',
+  stranger: 'অপরিচিত বন্ধু',
+  friend: 'বন্ধু',
+  disconnected: 'বিচ্ছিন্ন',
+  connectedNotice: 'যুক্ত হয়েছেন! চ্যাট সম্পূর্ণ অস্থায়ী এবং লিভ করলে মুছে যাবে।',
+  matchedContext: 'ম্যাচ তথ্য',
+  next: 'পরবর্তী',
+  really: 'নিশ্চিত?',
+  revealCampusInfo: 'ক্যাম্পাস দেখান',
+  revealSent: 'অনুরোধ পাঠানো হয়েছে',
+  acceptReveal: 'গ্রহণ করুন',
+  addFriend: 'বন্ধু করুন',
+  icebreaker: 'আইসব্রেকার',
+  miniGames: 'মিনি-গেম',
+  sketchpad: 'স্কেচপ্যাড',
+  stamps: 'স্ট্যাম্প',
+  typeMessage: 'মেসেজ লিখুন...',
+  reconnectingPlaceholder: 'পুনরায় যুক্ত হচ্ছে…',
+  chatEndedPlaceholder: 'চ্যাট শেষ — নতুন বন্ধুর জন্য পরবর্তী চাপুন',
+  send: 'পাঠান',
+  strangerTyping: 'লিখছেন',
+  findNextStranger: 'নতুন শিক্ষার্থী খুঁজুন',
+  home: 'হোম',
+  newMessagePill: 'নতুন মেসেজ',
+  chemistryLabel: 'আড্ডা',
+  chemistryLockedHint: 'আরও একটু চ্যাট করলে পলিটেকনিক ভাইব স্ট্যাম্প আনলক হবে!',
+  sketchpadTitle: 'ব্লুপ্রিন্ট স্কেচপ্যাড',
+  sketchpadSubtitle: 'লাইভ সার্কিট, ফ্লোচার্ট বা ডুডল একসাথে আঁকুন',
+  clearBoard: 'মুছুন',
+};
+
+export function getUiStrings(lang: UiLanguage): UiStrings {
+  return lang === 'bn' ? BN_STRINGS : EN_STRINGS;
+}

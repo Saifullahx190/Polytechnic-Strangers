@@ -103,6 +103,28 @@ export function SavedChatsDrawer({
                 const isIcebreaker =
                   msg.sender === 'system' || msg.kind === 'icebreaker';
                 const isYou = msg.sender === 'you';
+                if (msg.kind === 'stamp') {
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col ${
+                        isYou ? 'items-end' : 'items-start'
+                      }`}
+                    >
+                      <div className="max-w-[85%] rounded-2xl border border-teal-300/60 dark:border-teal-700/60 bg-teal-50/70 dark:bg-teal-950/50 px-3.5 py-2 text-xs">
+                        <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-300">
+                          Vibe Stamp
+                        </p>
+                        <p className="font-semibold text-sm text-zinc-900 dark:text-zinc-100">
+                          {msg.text}
+                        </p>
+                      </div>
+                      <span className="mt-0.5 px-1 text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                        {formatMessageTime(msg.timestamp)}
+                      </span>
+                    </div>
+                  );
+                }
                 if (isIcebreaker) {
                   return (
                     <div

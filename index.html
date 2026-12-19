@@ -1,15 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('ps_theme');
+          var isDark = t !== 'light';
+          if (isDark) document.documentElement.classList.add('dark');
+          else document.documentElement.classList.remove('dark');
+          document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+          document.documentElement.style.colorScheme = 'dark';
+        }
+      })();
+    </script>
     <title>Polytechnic Strangers — Anonymous 1-on-1 Chat for Polytechnic Students in Bangladesh</title>
     <meta
       name="description"
       content="Talk to a random Polytechnic Institute student in Bangladesh. Anonymous 1-on-1 text chat with zero signup and zero history."
     />
-    <meta name="theme-color" content="#0f766e" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#09090b" />
     <meta property="og:title" content="Polytechnic Strangers — Anonymous 1-on-1 Chat for Polytechnic Students in Bangladesh" />
     <meta
       property="og:description"

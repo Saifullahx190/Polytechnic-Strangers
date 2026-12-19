@@ -25,9 +25,12 @@ import {
   getShortDepartmentName,
 } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
+import type { CampusVibe } from '../shared/vibes';
+import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 import { InstituteSelector } from './InstituteSelector';
 import { TurnstileWidget } from './TurnstileWidget';
+import { CampusVibeTicker } from './CampusVibeTicker';
 
 interface LandingScreenProps {
   onlineCount: number;
@@ -57,6 +60,13 @@ interface LandingScreenProps {
   onTurnstileExpire: () => void;
   onTurnstileError: () => void;
   queueError: string | null;
+  lang: UiLanguage;
+  onToggleLang: () => void;
+  vibes: CampusVibe[];
+  vibeError: string | null;
+  vibeCooldownUntil: number | null;
+  onPostVibe: (text: string) => void;
+  onClearVibeError: () => void;
 }
 
 export function LandingScreen({
@@ -87,7 +97,15 @@ export function LandingScreen({
   onTurnstileExpire,
   onTurnstileError,
   queueError,
+  lang,
+  onToggleLang,
+  vibes,
+  vibeError,
+  vibeCooldownUntil,
+  onPostVibe,
+  onClearVibeError,
 }: LandingScreenProps) {
+  const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
 
   const toggleInterest = (tag: Interest) => {
@@ -132,11 +150,11 @@ export function LandingScreen({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             {/* Live "Online Now" status pill backed by real WebSocket count */}
             <div
               data-testid="online-now-pill"
-              className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-sm px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-sm px-2 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
               aria-live="polite"
             >
               <span
@@ -148,24 +166,40 @@ export function LandingScreen({
               <span>
                 {isSocketConnected ? (
                   <>
-                    {onlineCount} Online
-                    <span className="hidden min-[380px]:inline"> Now</span>
+                    {onlineCount} {s.onlineShort}
+                    <span className="hidden min-[430px]:inline">
+                      {lang === 'en' ? ' Now' : ''}
+                    </span>
                   </>
                 ) : (
-                  'Connecting…'
+                  s.connecting
                 )}
               </span>
             </div>
 
+            {/* 1-Tap EN / বাং Language Switch */}
+            <button
+              type="button"
+              onClick={onToggleLang}
+              data-testid="lang-toggle-btn"
+              aria-label={
+                lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
+              }
+              className="min-h-[38px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'en' ? 'বাং' : 'EN'}
+            </button>
+
             <button
               type="button"
               onClick={onToggleTheme}
+              data-testid="theme-toggle-btn"
               aria-label={
                 theme === 'dark'
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="w-5 h-5" />
@@ -216,6 +250,17 @@ export function LandingScreen({
           </div>
         )}
 
+        {/* Live Ephemeral Campus Vibe Ticker */}
+        <CampusVibeTicker
+          vibes={vibes}
+          vibeError={vibeError}
+          cooldownUntil={vibeCooldownUntil}
+          connected={isSocketConnected}
+          lang={lang}
+          onPostVibe={onPostVibe}
+          onClearError={onClearVibeError}
+        />
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-start">
           {/* Left Column: Hero, Live Campus Pulse & Quick Actions */}
           <section className="lg:col-span-5 lg:pt-3 space-y-6">
@@ -223,13 +268,11 @@ export function LandingScreen({
               <p className="font-mono text-xs font-medium tracking-tight text-teal-700 dark:text-teal-400">
                 polytechnicstrangers.bd · BTEB Student Network
               </p>
-              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 leading-[1.14] [text-wrap:balance]">
-                Talk to a random Polytechnic student — No signup, zero history.
+              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 leading-[1.16] [text-wrap:balance]">
+                {s.heroTagline}
               </h1>
               <p className="text-sm sm:text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
-                Instant 1-on-1 text adda with Diploma Engineering peers across
-                50+ institutes in Bangladesh. Chat freely in English, Banglish,
-                or বাংলা — everything vanishes the moment you leave.
+                {s.heroSubtitle}
               </p>
             </div>
 
@@ -245,18 +288,18 @@ export function LandingScreen({
                     className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>Live Campus Pulse</span>
+                  <span>{s.campusPulseTitle}</span>
                 </span>
                 <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
                   {isSocketConnected
-                    ? `${campusPulse.totalActive} active`
-                    : 'syncing'}
+                    ? `${campusPulse.totalActive} ${s.activeCountSuffix}`
+                    : s.syncing}
                 </span>
               </div>
 
               <div className="text-xs sm:text-sm text-zinc-700 dark:text-zinc-300 leading-snug flex flex-wrap items-center gap-x-2 gap-y-1">
                 <span className="text-zinc-500 dark:text-zinc-400 font-medium">
-                  Active Now:
+                  {s.activeNowLabel}
                 </span>
                 {campusPulse.topDepartments.length > 0 ? (
                   campusPulse.topDepartments.map((item, idx) => {
@@ -284,7 +327,7 @@ export function LandingScreen({
                   })
                 ) : (
                   <span className="font-medium text-zinc-800 dark:text-zinc-200">
-                    All Polytechnic Campuses
+                    {s.allCampuses}
                   </span>
                 )}
               </div>
@@ -301,7 +344,7 @@ export function LandingScreen({
                   className="w-4 h-4 text-teal-700 dark:text-teal-400"
                   aria-hidden="true"
                 />
-                <span>Your Friends</span>
+                <span>{s.yourFriends}</span>
                 {friends.length > 0 && (
                   <span className="text-xs text-zinc-500 dark:text-zinc-400">
                     (
@@ -322,7 +365,7 @@ export function LandingScreen({
                   className="w-4 h-4 text-teal-700 dark:text-teal-400"
                   aria-hidden="true"
                 />
-                <span>Saved Chats</span>
+                <span>{s.savedChats}</span>
                 {savedChatsCount > 0 && (
                   <span className="text-xs text-zinc-500 dark:text-zinc-400">
                     ({savedChatsCount})
@@ -364,10 +407,10 @@ export function LandingScreen({
             <div className="flex items-center justify-between gap-3 px-1">
               <div>
                 <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  Session Blueprint
+                  {s.sessionBlueprint}
                 </p>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                  Tune your match filters or jump straight in
+                  {s.sessionBlueprintSub}
                 </p>
               </div>
               <span
@@ -386,12 +429,12 @@ export function LandingScreen({
             <div className="rounded-2xl border border-zinc-200/75 dark:border-zinc-800/80 bg-stone-50/75 dark:bg-zinc-950/60 p-3.5 sm:p-4 space-y-2.5">
               <fieldset className="space-y-2">
                 <legend className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                  Match Mode
+                  {s.matchMode}
                 </legend>
                 <div
                   className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 p-1 rounded-xl bg-stone-200/60 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800"
                   role="group"
-                  aria-label="Match Mode"
+                  aria-label={s.matchMode}
                 >
                   <button
                     type="button"
@@ -405,7 +448,7 @@ export function LandingScreen({
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                     }`}
                   >
-                    Any Polytechnic
+                    {s.anyPolytechnic}
                   </button>
                   <button
                     type="button"
@@ -422,7 +465,7 @@ export function LandingScreen({
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                     }`}
                   >
-                    Same Department
+                    {s.sameDepartment}
                   </button>
                   <button
                     type="button"
@@ -439,7 +482,7 @@ export function LandingScreen({
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
                     }`}
                   >
-                    Same Institute
+                    {s.sameInstitute}
                   </button>
                 </div>
               </fieldset>
@@ -462,13 +505,13 @@ export function LandingScreen({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Department Dropdown */}
                 <div className="space-y-2">
-                  <label
+                    <label
                     htmlFor="department-select"
                     className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100"
                   >
-                    Department{' '}
+                    {s.department}{' '}
                     <span className="font-normal text-zinc-500 dark:text-zinc-400">
-                      (Optional)
+                      {s.optional}
                     </span>
                   </label>
                   <div className="relative">
@@ -505,15 +548,15 @@ export function LandingScreen({
                 {/* Shift Selector */}
                 <fieldset className="space-y-2">
                   <legend className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                    Shift{' '}
+                    {s.shift}{' '}
                     <span className="font-normal text-zinc-500 dark:text-zinc-400">
-                      (Optional)
+                      {s.optional}
                     </span>
                   </legend>
                   <div
                     className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-stone-200/60 dark:bg-zinc-900 border border-zinc-200/70 dark:border-zinc-800"
                     role="group"
-                    aria-label="Shift"
+                    aria-label={s.shift}
                   >
                     {SHIFTS.map((shiftOption: Shift) => {
                       const active = preferences.shift === shiftOption;
@@ -547,9 +590,9 @@ export function LandingScreen({
             <div className="rounded-2xl border border-zinc-200/75 dark:border-zinc-800/80 bg-stone-50/75 dark:bg-zinc-950/60 p-3.5 sm:p-4 space-y-2.5">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  Interests{' '}
+                  {s.interests}{' '}
                   <span className="font-normal text-zinc-500 dark:text-zinc-400">
-                    (Pick up to {MAX_INTERESTS})
+                    {s.pickUpTo5}
                   </span>
                 </span>
                 <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
@@ -604,7 +647,7 @@ export function LandingScreen({
                   />
                 </span>
                 <span className="text-xs sm:text-sm leading-relaxed text-zinc-700 dark:text-zinc-300">
-                  I am 18 or older and agree to the{' '}
+                  {s.agreePrefix}{' '}
                   <button
                     type="button"
                     onClick={(e) => {
@@ -613,10 +656,9 @@ export function LandingScreen({
                     }}
                     className="font-semibold text-teal-700 dark:text-teal-400 underline underline-offset-2 hover:text-teal-800 dark:hover:text-teal-300 cursor-pointer"
                   >
-                    Community Rules
+                    {s.communityRules}
                   </button>{' '}
-                  (Be respectful, no sexual content, no phone
-                  numbers/links/spam, no bots).
+                  {s.agreeSuffix}
                 </span>
               </label>
 
@@ -646,13 +688,14 @@ export function LandingScreen({
                   !agreedToRules || (Boolean(turnstileSiteKey) && !turnstileToken)
                 }
                 onClick={onStartChatting}
+                data-testid="start-chatting-btn"
                 className={`w-full min-h-[50px] px-6 py-3 rounded-2xl text-sm sm:text-base font-semibold flex items-center justify-center gap-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 ${
                   agreedToRules && (!turnstileSiteKey || Boolean(turnstileToken))
                     ? `${activeAccent.solidBg} ${activeAccent.solidBgHover} text-white shadow-sm active:scale-[0.99] cursor-pointer`
                     : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 cursor-not-allowed'
                 }`}
               >
-                <span>Start Chatting</span>
+                <span>{s.startChatting}</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
@@ -670,21 +713,21 @@ export function LandingScreen({
               onClick={() => onOpenRules('rules')}
               className="hover:text-zinc-900 dark:hover:text-zinc-200 underline-offset-2 hover:underline cursor-pointer"
             >
-              Community Rules
+              {s.communityRules}
             </button>
             <button
               type="button"
               onClick={() => onOpenRules('privacy')}
               className="hover:text-zinc-900 dark:hover:text-zinc-200 underline-offset-2 hover:underline cursor-pointer"
             >
-              Privacy (Zero History)
+              {s.privacyZeroHistory}
             </button>
             <button
               type="button"
               onClick={onOpenHelp}
               className="font-medium text-teal-700 dark:text-teal-400 hover:underline underline-offset-2 cursor-pointer"
             >
-              Need Help?
+              {s.needHelp}
             </button>
           </div>
         </div>

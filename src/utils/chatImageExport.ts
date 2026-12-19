@@ -111,9 +111,11 @@ export function exportChatAsPng(
   const items: LayoutItem[] = recent.map((msg) => {
     const isIcebreaker = msg.sender === 'system' || msg.kind === 'icebreaker';
     const maxW = isIcebreaker ? width - padX * 2 - 40 : maxBubbleWidth;
+    const rawText =
+      msg.kind === 'stamp' ? `[Vibe Stamp] ${msg.text}` : msg.text;
     const lines = wrapCanvasText(
       mctx,
-      stripControlAndBidi(msg.text, true),
+      stripControlAndBidi(rawText, true),
       maxW - bubblePadX * 2,
     );
     let maxLineW = isIcebreaker ? 240 : 60;

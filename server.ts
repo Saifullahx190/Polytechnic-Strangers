@@ -52,6 +52,21 @@ import {
   isPlainObject,
   verifyTurnstileToken,
 } from './server/security.ts';
+import {
+  CampusVibeStore,
+  validateVibeText,
+} from './src/shared/vibes.ts';
+import {
+  MAX_ROOM_STROKES,
+  validateSketchStroke,
+  type SketchStroke,
+} from './src/shared/sketchpad.ts';
+import {
+  computeChemistryState,
+  getVibeStamp,
+  isValidVibeStampId,
+} from './src/shared/chemistry.ts';
+import { getShortDepartmentName } from './src/shared/departmentTheme.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -82,6 +97,10 @@ interface EphemeralRoom {
   lastIcebreakerAt: number;
   game: RoomGameServerState | null;
   triviaAdvanceTimer: NodeJS.Timeout | null;
+  strokes: SketchStroke[];
+  chemistryPoints: number;
+  lastSpeakerSocketId: string | null;
+  lastSketchChemistryAt: number;
   messages: Map<string, StoredMessage>;
   createdAt: number;
 }
@@ -161,6 +180,10 @@ const ipQueueLimiter = new SlidingWindowLimiter(
   IP_QUEUE_RATE_LIMIT_MAX,
 );
 
+// Ephemeral Campus Vibe Ticker store (15m TTL, max 25 items, 3m per-socket cooldown)
+const campusVibeStore = new CampusVibeStore();
+const ipVibeLimiter = new SlidingWindowLimiter(60_000, 3);
+
 // Per-socket anti-spam limiters for all non-message events
 const typingLimiter = new SlidingWindowLimiter(3_000, 10);
 const reactionLimiter = new SlidingWindowLimiter(4_000, 12);
@@ -173,6 +196,9 @@ const prefsUpdateLimiter = new SlidingWindowLimiter(5_000, 8);
 const statsRequestLimiter = new SlidingWindowLimiter(10_000, 5);
 const identityLimiter = new SlidingWindowLimiter(15_000, 6);
 const reportLimiter = new SlidingWindowLimiter(60_000, 3);
+const sketchLimiter = new SlidingWindowLimiter(2_000, 35);
+const stampLimiter = new SlidingWindowLimiter(10_000, 4);
+const vibePostBurstLimiter = new SlidingWindowLimiter(10_000, 4);
 
 const allSocketLimiters = [
   typingLimiter,
@@ -186,6 +212,9 @@ const allSocketLimiters = [
   statsRequestLimiter,
   identityLimiter,
   reportLimiter,
+  sketchLimiter,
+  stampLimiter,
+  vibePostBurstLimiter,
 ];
 
 function isValidToken(value: unknown): value is string {
@@ -416,12 +445,14 @@ async function startServer() {
     // 1. Prune IP & per-socket rate limiters
     ipMessageLimiter.prune(now);
     ipQueueLimiter.prune(now);
+    ipVibeLimiter.prune(now);
     for (const limiter of allSocketLimiters) {
       limiter.prune(now);
     }
 
-    // 2. Prune expired block pairs & report logs
+    // 2. Prune expired block pairs, campus vibes & report logs
     blockedPairs.prune(now);
+    campusVibeStore.prune(now);
     while (reportsStore.length > 0 && now - reportsStore[0].createdAt >= REPORT_TTL_MS) {
       reportsStore.shift();
     }
@@ -460,6 +491,9 @@ async function startServer() {
           room.triviaAdvanceTimer = null;
         }
         room.game = null;
+        room.strokes = [];
+        room.chemistryPoints = 0;
+        room.lastSpeakerSocketId = null;
         room.revealRequests.clear();
         room.usedIcebreakers.clear();
         room.messages.clear();
@@ -555,6 +589,15 @@ async function startServer() {
     }
   }
 
+  function bumpRoomChemistry(room: EphemeralRoom, delta: number) {
+    if (delta <= 0) return;
+    room.chemistryPoints = Math.min(100, room.chemistryPoints + delta);
+    const state = computeChemistryState(room.chemistryPoints);
+    const [sockA, sockB] = room.participants;
+    io.to(sockA).emit('chat:chemistry', state);
+    io.to(sockB).emit('chat:chemistry', state);
+  }
+
   function finalizeMatch(
     roomId: string,
     socketA: string,
@@ -622,6 +665,10 @@ async function startServer() {
       lastIcebreakerAt: 0,
       game: null,
       triviaAdvanceTimer: null,
+      strokes: [],
+      chemistryPoints: 0,
+      lastSpeakerSocketId: null,
+      lastSketchChemistryAt: 0,
       messages: new Map(),
       createdAt: Date.now(),
     };
@@ -630,10 +677,13 @@ async function startServer() {
     roomBySocketId.set(socketA, roomId);
     roomBySocketId.set(socketB, roomId);
 
+    const initialChemistry = computeChemistryState(0);
     io.to(socketA).emit('chat:matched', infoForA);
     io.to(socketB).emit('chat:matched', infoForB);
     io.to(socketA).emit('chat:counts', { you: 0, stranger: 0 });
     io.to(socketB).emit('chat:counts', { you: 0, stranger: 0 });
+    io.to(socketA).emit('chat:chemistry', initialChemistry);
+    io.to(socketB).emit('chat:chemistry', initialChemistry);
     return true;
   }
 
@@ -662,6 +712,9 @@ async function startServer() {
       room.triviaAdvanceTimer = null;
     }
     room.game = null;
+    room.strokes = [];
+    room.chemistryPoints = 0;
+    room.lastSpeakerSocketId = null;
     room.revealRequests.clear();
     room.usedIcebreakers.clear();
     room.messages.clear();
@@ -695,11 +748,79 @@ async function startServer() {
 
   io.on('connection', (socket) => {
     broadcastOnlineCount();
+    socket.emit('vibes:list', campusVibeStore.getActive());
 
     socket.on('stats:request', () => {
       if (!statsRequestLimiter.allow(socket.id)) return;
       socket.emit('stats:online', { onlineCount: io.engine.clientsCount });
       socket.emit('stats:campus_pulse', getCampusPulsePayload());
+      socket.emit('vibes:list', campusVibeStore.getActive());
+    });
+
+    socket.on('vibes:request', () => {
+      if (!statsRequestLimiter.allow(socket.id)) return;
+      socket.emit('vibes:list', campusVibeStore.getActive());
+    });
+
+    socket.on('vibes:post', (payload: unknown) => {
+      if (!vibePostBurstLimiter.allow(socket.id) || !isPlainObject(payload)) {
+        return;
+      }
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const now = Date.now();
+      const existingCooldown = campusVibeStore.getCooldownRemainingMs(
+        socket.id,
+        now,
+      );
+      if (existingCooldown > 0) {
+        socket.emit('vibes:error', {
+          message: `You can drop another campus vibe in ${Math.ceil(existingCooldown / 1000)}s.`,
+          cooldownRemainingMs: existingCooldown,
+        });
+        return;
+      }
+      if (clientIp !== 'unknown' && !ipVibeLimiter.allow(clientIp, now)) {
+        socket.emit('vibes:error', {
+          message: 'Too many campus vibes from your network right now. Please wait a minute.',
+        });
+        return;
+      }
+      const validation = validateVibeText(payload.text);
+      if (!validation.ok) {
+        socket.emit('vibes:error', { message: validation.error });
+        return;
+      }
+      const filtered = filterMessageWithServerRules(validation.text);
+      if (filtered.triggered) {
+        socket.emit('vibes:error', {
+          message:
+            'Phone numbers, links, and abusive words are not allowed in Campus Vibes.',
+        });
+        return;
+      }
+      const prefs = lastPrefsBySocketId.get(socket.id);
+      const deptShort =
+        prefs && prefs.department !== 'Any Department'
+          ? getShortDepartmentName(prefs.department)
+          : null;
+      const result = campusVibeStore.addVibe(
+        socket.id,
+        filtered.sanitizedText,
+        deptShort,
+        now,
+      );
+      if (!result.ok) {
+        socket.emit('vibes:error', {
+          message: `You can drop another campus vibe in ${Math.ceil(result.cooldownRemainingMs / 1000)}s.`,
+          cooldownRemainingMs: result.cooldownRemainingMs,
+        });
+        return;
+      }
+      socket.emit('vibes:posted', {
+        vibe: result.vibe,
+        cooldownMs: 3 * 60 * 1000,
+      });
+      io.emit('vibes:list', campusVibeStore.getActive(now));
     });
 
     socket.on('preferences:update', (rawPayload: unknown) => {
@@ -1008,6 +1129,13 @@ async function startServer() {
           you: room.sentCountsBySocket[peerId] ?? 0,
           stranger: room.sentCountsBySocket[socket.id] ?? 0,
         });
+
+        const alternatingBonus =
+          room.lastSpeakerSocketId && room.lastSpeakerSocketId !== socket.id
+            ? 3
+            : 0;
+        room.lastSpeakerSocketId = socket.id;
+        bumpRoomChemistry(room, 6 + alternatingBonus);
       },
     );
 
@@ -1044,7 +1172,8 @@ async function startServer() {
       const msg = room.messages.get(payload.messageId);
       if (!msg) return;
 
-        if (msg.reactionsBySocket[socket.id] === payload.emoji) {
+        const addedReaction = msg.reactionsBySocket[socket.id] !== payload.emoji;
+        if (!addedReaction) {
           delete msg.reactionsBySocket[socket.id];
         } else {
           msg.reactionsBySocket[socket.id] = payload.emoji;
@@ -1067,6 +1196,10 @@ async function startServer() {
             stranger: msg.reactionsBySocket[socket.id],
           },
         });
+
+        if (addedReaction) {
+          bumpRoomChemistry(room, 4);
+        }
       },
     );
 
@@ -1308,6 +1441,7 @@ async function startServer() {
       const [sockA, sockB] = room.participants;
       io.to(sockA).emit('chat:message', payload);
       io.to(sockB).emit('chat:message', payload);
+      bumpRoomChemistry(room, 4);
     });
 
     // Double-Blind Mutual Reveal Card (ONLY reveals when BOTH students accept)
@@ -1349,6 +1483,7 @@ async function startServer() {
 
         socket.emit('reveal:completed', forSelf);
         io.to(peerId).emit('reveal:completed', forPeer);
+        bumpRoomChemistry(room, 12);
       } else {
         socket.emit('reveal:sent');
         io.to(peerId).emit('reveal:requested');
@@ -1423,6 +1558,7 @@ async function startServer() {
       }
       room.game = outcome.state;
       emitRoomGameState(room);
+      bumpRoomChemistry(room, 5);
     });
 
     socket.on('game:trivia_answer', (payload: unknown) => {
@@ -1444,6 +1580,7 @@ async function startServer() {
 
       room.game = outcome.state;
       emitRoomGameState(room);
+      bumpRoomChemistry(room, 5);
 
       if (outcome.roundResolved) {
         if (room.triviaAdvanceTimer) clearTimeout(room.triviaAdvanceTimer);
@@ -1493,6 +1630,107 @@ async function startServer() {
       }
       room.game = null;
       emitRoomGameState(room);
+    });
+
+    // Live Shared Blueprint Sketchpad (normalized vector strokes only, zero images)
+    socket.on('sketch:stroke', (payload: unknown) => {
+      if (!sketchLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const stroke = validateSketchStroke(payload);
+      if (!stroke) return;
+
+      room.strokes.push(stroke);
+      if (room.strokes.length > MAX_ROOM_STROKES) {
+        room.strokes.shift();
+      }
+
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('sketch:stroke', stroke);
+
+      const now = Date.now();
+      if (now - room.lastSketchChemistryAt >= 3000) {
+        room.lastSketchChemistryAt = now;
+        bumpRoomChemistry(room, 2);
+      }
+    });
+
+    socket.on('sketch:clear', () => {
+      if (!sketchLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      room.strokes = [];
+      const [sockA, sockB] = room.participants;
+      io.to(sockA).emit('sketch:cleared');
+      io.to(sockB).emit('sketch:cleared');
+    });
+
+    // Animated Polytechnic Vibe Stamps (unlocked via Adda Chemistry Meter)
+    socket.on('chat:stamp', (payload: unknown) => {
+      if (!stampLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const safetyState = getSafetyState(socket.id);
+      if (safetyState.cooldownUntil !== null) return;
+
+      if (!isValidVibeStampId(payload.stampId)) return;
+
+      const chemistry = computeChemistryState(room.chemistryPoints);
+      if (!chemistry.stampsUnlocked) {
+        socket.emit('chat:error', {
+          message: 'Chat a bit more to unlock 1-tap Polytechnic Vibe Stamps!',
+        });
+        return;
+      }
+
+      const stamp = getVibeStamp(payload.stampId);
+      const now = Date.now();
+      const messageId = `stmp_${now}_${Math.random().toString(36).slice(2, 7)}`;
+      const peerId = getPeerSocketId(room, socket.id);
+
+      const stored: StoredMessage = {
+        id: messageId,
+        senderSocketId: socket.id,
+        text: stamp.titleEn,
+        timestamp: now,
+        reactionsBySocket: {},
+      };
+      room.messages.set(messageId, stored);
+      if (room.messages.size > MAX_ROOM_MESSAGES_TRACKED) {
+        const oldestKey = room.messages.keys().next().value;
+        if (oldestKey) room.messages.delete(oldestKey);
+      }
+
+      socket.emit('chat:message', {
+        id: messageId,
+        sender: 'you',
+        kind: 'stamp',
+        stampId: stamp.id,
+        text: stamp.titleEn,
+        timestamp: now,
+        reactions: {},
+      });
+
+      io.to(peerId).emit('chat:message', {
+        id: messageId,
+        sender: 'stranger',
+        kind: 'stamp',
+        stampId: stamp.id,
+        text: stamp.titleEn,
+        timestamp: now,
+        reactions: {},
+      });
+
+      bumpRoomChemistry(room, 3);
     });
 
     socket.on('chat:leave', () => {
@@ -1579,6 +1817,7 @@ async function startServer() {
       lastPrefsBySocketId.delete(socket.id);
       verifiedTurnstileBySocketId.delete(socket.id);
       queueRequestEpochBySocketId.delete(socket.id);
+      campusVibeStore.removeSocket(socket.id);
       for (const limiter of allSocketLimiters) {
         limiter.delete(socket.id);
       }

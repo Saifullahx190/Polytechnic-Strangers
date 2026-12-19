@@ -18,12 +18,24 @@ import {
 } from './shared/constants';
 import type { CampusPulsePayload } from './shared/campusPulse';
 import type { RoomGameClientView } from './shared/miniGames';
+import type { CampusVibe } from './shared/vibes';
+import {
+  MAX_ROOM_STROKES,
+  type SketchStroke,
+} from './shared/sketchpad';
+import {
+  computeChemistryState,
+  type ChemistryState,
+  type VibeStampId,
+} from './shared/chemistry';
 import { sanitizeNickname, validateMessageText } from './shared/validation';
 import { useTheme } from './hooks/useTheme';
+import { useLanguage } from './hooks/useLanguage';
 import {
   playLeaveSound,
   playMatchSound,
   playMessageSound,
+  playStampSound,
 } from './utils/sound';
 import {
   deleteSavedChat,
@@ -67,6 +79,7 @@ function getInitialSoundEnabled(): boolean {
 
 export default function App() {
   const { theme, toggleTheme } = useTheme();
+  const { lang, toggleLang } = useLanguage();
 
   const [screen, setScreen] = useState<AppScreen>('landing');
   const [onlineCount, setOnlineCount] = useState<number>(1);
@@ -75,6 +88,13 @@ export default function App() {
     totalActive: 1,
   });
   const [isSocketConnected, setIsSocketConnected] = useState<boolean>(false);
+
+  // V2 Live Ephemeral Campus Vibe Ticker
+  const [vibes, setVibes] = useState<CampusVibe[]>([]);
+  const [vibeError, setVibeError] = useState<string | null>(null);
+  const [vibeCooldownUntil, setVibeCooldownUntil] = useState<number | null>(
+    null,
+  );
 
   const [preferences, setPreferences] =
     useState<MatchPreferences>(DEFAULT_PREFERENCES);
@@ -125,6 +145,11 @@ export default function App() {
   );
   const [roomGame, setRoomGame] = useState<RoomGameClientView | null>(null);
   const [gameDrawerOpen, setGameDrawerOpen] = useState<boolean>(false);
+  const [sketchStrokes, setSketchStrokes] = useState<SketchStroke[]>([]);
+  const [sketchpadOpen, setSketchpadOpen] = useState<boolean>(false);
+  const [chemistry, setChemistry] = useState<ChemistryState>(() =>
+    computeChemistryState(0),
+  );
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   const [strangerTyping, setStrangerTyping] = useState<boolean>(false);
@@ -217,6 +242,9 @@ export default function App() {
     setCampusReveal(null);
     setRoomGame(null);
     setGameDrawerOpen(false);
+    setSketchStrokes([]);
+    setSketchpadOpen(false);
+    setChemistry(computeChemistryState(0));
     setActionFeedback(null);
     setStrangerTyping(false);
     setStrangerDisconnected(false);
@@ -278,6 +306,34 @@ export default function App() {
       setFriendOnlineMap((prev) => ({ ...prev, ...statuses }));
     });
 
+    socket.on('vibes:list', (incomingVibes: CampusVibe[]) => {
+      if (Array.isArray(incomingVibes)) {
+        setVibes(incomingVibes);
+      }
+    });
+
+    socket.on(
+      'vibes:posted',
+      (payload: { vibe?: CampusVibe; cooldownMs?: number }) => {
+        setVibeError(null);
+        const ms =
+          typeof payload?.cooldownMs === 'number'
+            ? payload.cooldownMs
+            : 3 * 60 * 1000;
+        setVibeCooldownUntil(Date.now() + ms);
+      },
+    );
+
+    socket.on(
+      'vibes:error',
+      (payload: { message?: string; cooldownRemainingMs?: number }) => {
+        if (payload?.message) setVibeError(payload.message);
+        if (typeof payload?.cooldownRemainingMs === 'number') {
+          setVibeCooldownUntil(Date.now() + payload.cooldownRemainingMs);
+        }
+      },
+    );
+
     socket.on('chat:matched', (info: MatchInfo) => {
       resetActiveRoomState(info);
       setFriendsDrawerOpen(false);
@@ -294,10 +350,39 @@ export default function App() {
         if (prev.some((m) => m.id === incoming.id)) return prev;
         return [...prev, incoming];
       });
-      if (incoming.sender === 'stranger' || incoming.kind === 'icebreaker') {
+      if (incoming.kind === 'stamp') {
+        if (incoming.sender === 'stranger') setStrangerTyping(false);
+        playStampSound(soundEnabledRef.current);
+      } else if (
+        incoming.sender === 'stranger' ||
+        incoming.kind === 'icebreaker'
+      ) {
         if (incoming.sender === 'stranger') setStrangerTyping(false);
         playMessageSound(soundEnabledRef.current);
       }
+    });
+
+    socket.on('chat:chemistry', (state: ChemistryState) => {
+      if (state && typeof state.points === 'number') {
+        setChemistry(state);
+      }
+    });
+
+    socket.on('sketch:stroke', (stroke: SketchStroke) => {
+      if (!stroke || !Array.isArray(stroke.points)) return;
+      setSketchStrokes((prev) => {
+        if (prev.some((s) => s.id === stroke.id)) return prev;
+        const next = [...prev, stroke];
+        return next.length > MAX_ROOM_STROKES
+          ? next.slice(next.length - MAX_ROOM_STROKES)
+          : next;
+      });
+      setGameDrawerOpen(false);
+      setSketchpadOpen(true);
+    });
+
+    socket.on('sketch:cleared', () => {
+      setSketchStrokes([]);
     });
 
     socket.on('chat:counts', (counts: MessageCounts) => {
@@ -364,6 +449,7 @@ export default function App() {
         roomGameRef.current !== null && roomGameRef.current.type !== state.type;
       setRoomGame(state);
       if (hadNoGame || switchedType) {
+        setSketchpadOpen(false);
         setGameDrawerOpen(true);
       }
     });
@@ -556,6 +642,7 @@ export default function App() {
   }, []);
 
   const handleStartGame = useCallback((gameType: 'tictactoe' | 'trivia') => {
+    setSketchpadOpen(false);
     setGameDrawerOpen(true);
     socketRef.current?.emit('game:start', { gameType });
   }, []);
@@ -574,6 +661,38 @@ export default function App() {
 
   const handleCloseGameForRoom = useCallback(() => {
     socketRef.current?.emit('game:close');
+  }, []);
+
+  const handlePostVibe = useCallback((text: string) => {
+    setVibeError(null);
+    socketRef.current?.emit('vibes:post', { text });
+  }, []);
+
+  const handleToggleSketchpad = useCallback(() => {
+    setSketchpadOpen((prev) => {
+      const next = !prev;
+      if (next) setGameDrawerOpen(false);
+      return next;
+    });
+  }, []);
+
+  const handleEmitStroke = useCallback((stroke: SketchStroke) => {
+    setSketchStrokes((prev) => {
+      const next = [...prev, stroke];
+      return next.length > MAX_ROOM_STROKES
+        ? next.slice(next.length - MAX_ROOM_STROKES)
+        : next;
+    });
+    socketRef.current?.emit('sketch:stroke', stroke);
+  }, []);
+
+  const handleClearSketchpad = useCallback(() => {
+    setSketchStrokes([]);
+    socketRef.current?.emit('sketch:clear');
+  }, []);
+
+  const handleSendStamp = useCallback((stampId: VibeStampId) => {
+    socketRef.current?.emit('chat:stamp', { stampId });
   }, []);
 
   const handleNextStranger = useCallback(() => {
@@ -726,6 +845,13 @@ export default function App() {
             );
           }}
           queueError={queueError}
+          lang={lang}
+          onToggleLang={toggleLang}
+          vibes={vibes}
+          vibeError={vibeError}
+          vibeCooldownUntil={vibeCooldownUntil}
+          onPostVibe={handlePostVibe}
+          onClearVibeError={() => setVibeError(null)}
         />
       )}
 
@@ -735,6 +861,8 @@ export default function App() {
           isSocketConnected={isSocketConnected}
           theme={theme}
           onToggleTheme={toggleTheme}
+          lang={lang}
+          onToggleLang={toggleLang}
           preferences={preferences}
           onCancel={handleCancelMatching}
         />
@@ -795,13 +923,29 @@ export default function App() {
           onDeclineReveal={handleDeclineReveal}
           roomGame={roomGame}
           gameDrawerOpen={gameDrawerOpen}
-          onToggleGameDrawer={() => setGameDrawerOpen((prev) => !prev)}
+          onToggleGameDrawer={() =>
+            setGameDrawerOpen((prev) => {
+              const next = !prev;
+              if (next) setSketchpadOpen(false);
+              return next;
+            })
+          }
           onCollapseGameDrawer={() => setGameDrawerOpen(false)}
           onStartGame={handleStartGame}
           onTicTacToeMove={handleTicTacToeMove}
           onTriviaAnswer={handleTriviaAnswer}
           onGameRematch={handleGameRematch}
           onCloseGameForRoom={handleCloseGameForRoom}
+          lang={lang}
+          onToggleLang={toggleLang}
+          chemistry={chemistry}
+          onSendStamp={handleSendStamp}
+          sketchStrokes={sketchStrokes}
+          sketchpadOpen={sketchpadOpen}
+          onToggleSketchpad={handleToggleSketchpad}
+          onCollapseSketchpad={() => setSketchpadOpen(false)}
+          onEmitStroke={handleEmitStroke}
+          onClearSketchpad={handleClearSketchpad}
         />
       )}
 
