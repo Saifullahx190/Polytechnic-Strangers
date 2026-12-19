@@ -1,0 +1,6 @@
+{
+  "name": "Polytechnic Strangers",
+  "description": "Minimalist, anonymous 1-on-1 random text chat for Polytechnic Institute students in Bangladesh. No signup, zero history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

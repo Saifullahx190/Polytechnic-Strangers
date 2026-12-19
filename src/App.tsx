@@ -1,0 +1,848 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { io, type Socket } from 'socket.io-client';
+import {
+  DEFAULT_PREFERENCES,
+  type AppScreen,
+  type CampusRevealPayload,
+  type ChatMessage,
+  type DirectChatInvite,
+  type FriendRecord,
+  type MatchInfo,
+  type MatchPreferences,
+  type MessageCounts,
+  type MessageReactions,
+  type QuickReaction,
+  type ReportReason,
+  type SafetyWarningPayload,
+  type SavedChatRecord,
+} from './shared/constants';
+import type { CampusPulsePayload } from './shared/campusPulse';
+import type { RoomGameClientView } from './shared/miniGames';
+import { sanitizeNickname, validateMessageText } from './shared/validation';
+import { useTheme } from './hooks/useTheme';
+import {
+  playLeaveSound,
+  playMatchSound,
+  playMessageSound,
+} from './utils/sound';
+import {
+  deleteSavedChat,
+  getRemainingDailySaves,
+  loadFriends,
+  loadOrCreateUserToken,
+  loadSavedChats,
+  persistUserToken,
+  saveChatLocally,
+  saveFriends,
+} from './utils/localStorageVault';
+import { exportChatAsPng } from './utils/chatImageExport';
+import { LandingScreen } from './components/LandingScreen';
+import { MatchingScreen } from './components/MatchingScreen';
+import {
+  ChatRoomScreen,
+  type FriendRequestState,
+  type RevealRequestState,
+} from './components/ChatRoomScreen';
+import { RulesModal, type RulesTab } from './components/RulesModal';
+import { SafetyHelpModal } from './components/SafetyHelpModal';
+import { ReportModal } from './components/ReportModal';
+import { FriendsDrawer } from './components/FriendsDrawer';
+import { SavedChatsDrawer } from './components/SavedChatsDrawer';
+
+const SOUND_STORAGE_KEY = 'ps_sound_enabled';
+const TURNSTILE_SITE_KEY = (
+  import.meta.env.VITE_TURNSTILE_SITE_KEY ?? ''
+).trim();
+
+function getInitialSoundEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const saved = window.localStorage.getItem(SOUND_STORAGE_KEY);
+    if (saved === 'false') return false;
+  } catch {
+    // Ignore storage read errors
+  }
+  return true;
+}
+
+export default function App() {
+  const { theme, toggleTheme } = useTheme();
+
+  const [screen, setScreen] = useState<AppScreen>('landing');
+  const [onlineCount, setOnlineCount] = useState<number>(1);
+  const [campusPulse, setCampusPulse] = useState<CampusPulsePayload>({
+    topDepartments: [],
+    totalActive: 1,
+  });
+  const [isSocketConnected, setIsSocketConnected] = useState<boolean>(false);
+
+  const [preferences, setPreferences] =
+    useState<MatchPreferences>(DEFAULT_PREFERENCES);
+  const [agreedToRules, setAgreedToRules] = useState<boolean>(false);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetKey, setTurnstileResetKey] = useState<number>(0);
+  const [queueError, setQueueError] = useState<string | null>(null);
+
+  // Modals & Drawers
+  const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
+  const [rulesModalTab, setRulesModalTab] = useState<RulesTab>('rules');
+  const [safetyHelpOpen, setSafetyHelpOpen] = useState<boolean>(false);
+  const [reportModalOpen, setReportModalOpen] = useState<boolean>(false);
+  const [friendsDrawerOpen, setFriendsDrawerOpen] = useState<boolean>(false);
+  const [savedChatsDrawerOpen, setSavedChatsDrawerOpen] =
+    useState<boolean>(false);
+
+  // Anonymous identity, friends & saved chats (browser localStorage only)
+  const [userToken, setUserToken] = useState<string>(loadOrCreateUserToken);
+  const [friends, setFriends] = useState<FriendRecord[]>(loadFriends);
+  const [friendOnlineMap, setFriendOnlineMap] = useState<
+    Record<string, boolean>
+  >({});
+  const [savedChats, setSavedChats] = useState<SavedChatRecord[]>(loadSavedChats);
+  const [remainingDailySaves, setRemainingDailySaves] = useState<number>(
+    getRemainingDailySaves,
+  );
+  const [incomingInvite, setIncomingInvite] = useState<DirectChatInvite | null>(
+    null,
+  );
+  const [invitePendingToken, setInvitePendingToken] = useState<string | null>(
+    null,
+  );
+  const [inviteFeedback, setInviteFeedback] = useState<string | null>(null);
+
+  // Active Chat Room state
+  const [matchInfo, setMatchInfo] = useState<MatchInfo | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messageCounts, setMessageCounts] = useState<MessageCounts>({
+    you: 0,
+    stranger: 0,
+  });
+  const [friendRequestState, setFriendRequestState] =
+    useState<FriendRequestState>('idle');
+  const [revealState, setRevealState] = useState<RevealRequestState>('idle');
+  const [campusReveal, setCampusReveal] = useState<CampusRevealPayload | null>(
+    null,
+  );
+  const [roomGame, setRoomGame] = useState<RoomGameClientView | null>(null);
+  const [gameDrawerOpen, setGameDrawerOpen] = useState<boolean>(false);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+
+  const [strangerTyping, setStrangerTyping] = useState<boolean>(false);
+  const [strangerDisconnected, setStrangerDisconnected] =
+    useState<boolean>(false);
+  const [disconnectNotice, setDisconnectNotice] = useState<string | null>(null);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [safetyWarning, setSafetyWarning] =
+    useState<SafetyWarningPayload | null>(null);
+  const [cooldownUntil, setCooldownUntil] = useState<number | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(
+    getInitialSoundEnabled,
+  );
+
+  const socketRef = useRef<Socket | null>(null);
+  const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const screenRef = useRef<AppScreen>(screen);
+  const preferencesRef = useRef<MatchPreferences>(preferences);
+  const userTokenRef = useRef<string>(userToken);
+  const friendsRef = useRef<FriendRecord[]>(friends);
+  const turnstileTokenRef = useRef<string | null>(turnstileToken);
+  const roomGameRef = useRef<RoomGameClientView | null>(roomGame);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+    try {
+      window.localStorage.setItem(SOUND_STORAGE_KEY, String(soundEnabled));
+    } catch {
+      // Ignore storage write errors
+    }
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    screenRef.current = screen;
+  }, [screen]);
+
+  useEffect(() => {
+    preferencesRef.current = preferences;
+    const timer = window.setTimeout(() => {
+      socketRef.current?.emit('preferences:update', { preferences });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [preferences]);
+
+  useEffect(() => {
+    userTokenRef.current = userToken;
+  }, [userToken]);
+
+  useEffect(() => {
+    turnstileTokenRef.current = turnstileToken;
+  }, [turnstileToken]);
+
+  useEffect(() => {
+    roomGameRef.current = roomGame;
+  }, [roomGame]);
+
+  useEffect(() => {
+    friendsRef.current = friends;
+    saveFriends(friends);
+    socketRef.current?.emit('friends:watch', {
+      friendTokens: friends.map((f) => f.token),
+    });
+  }, [friends]);
+
+  // Periodically refresh auto-expiring saved chats when opening drawer
+  useEffect(() => {
+    if (!savedChatsDrawerOpen) return;
+    setSavedChats(loadSavedChats());
+    setRemainingDailySaves(getRemainingDailySaves());
+  }, [savedChatsDrawerOpen]);
+
+  // Auto-dismiss transient action feedback after 5 seconds
+  useEffect(() => {
+    if (!actionFeedback) return;
+    const timer = window.setTimeout(() => setActionFeedback(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [actionFeedback]);
+
+  const openRules = useCallback((tab: RulesTab = 'rules') => {
+    setRulesModalTab(tab);
+    setRulesModalOpen(true);
+  }, []);
+
+  const resetActiveRoomState = useCallback((nextMatchInfo: MatchInfo | null) => {
+    setMatchInfo(nextMatchInfo);
+    setMessages([]);
+    setMessageCounts({ you: 0, stranger: 0 });
+    setFriendRequestState('idle');
+    setRevealState('idle');
+    setCampusReveal(null);
+    setRoomGame(null);
+    setGameDrawerOpen(false);
+    setActionFeedback(null);
+    setStrangerTyping(false);
+    setStrangerDisconnected(false);
+    setDisconnectNotice(null);
+    setChatError(null);
+    setSafetyWarning(null);
+    setReportModalOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const socket = io({
+      path: '/socket.io',
+      transports: ['websocket', 'polling'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 800,
+    });
+    socketRef.current = socket;
+
+    socket.on('connect', () => {
+      setIsSocketConnected(true);
+      socket.emit('stats:request');
+      socket.emit('preferences:update', {
+        preferences: preferencesRef.current,
+      });
+      socket.emit('identity:register', {
+        token: userTokenRef.current,
+        friendTokens: friendsRef.current.map((f) => f.token),
+      });
+      if (screenRef.current === 'matching') {
+        socket.emit('queue:join', {
+          preferences: preferencesRef.current,
+          turnstileToken: turnstileTokenRef.current ?? undefined,
+        });
+      }
+    });
+
+    socket.on('disconnect', () => {
+      setIsSocketConnected(false);
+    });
+
+    socket.on('stats:online', (payload: { onlineCount?: number }) => {
+      if (typeof payload?.onlineCount === 'number') {
+        setOnlineCount(Math.max(1, payload.onlineCount));
+      }
+    });
+
+    socket.on('stats:campus_pulse', (payload: CampusPulsePayload) => {
+      if (payload && Array.isArray(payload.topDepartments)) {
+        setCampusPulse({
+          topDepartments: payload.topDepartments,
+          totalActive: Math.max(1, payload.totalActive ?? 1),
+        });
+      }
+    });
+
+    socket.on('friends:online_status', (statuses: Record<string, boolean>) => {
+      if (!statuses || typeof statuses !== 'object') return;
+      setFriendOnlineMap((prev) => ({ ...prev, ...statuses }));
+    });
+
+    socket.on('chat:matched', (info: MatchInfo) => {
+      resetActiveRoomState(info);
+      setFriendsDrawerOpen(false);
+      setSavedChatsDrawerOpen(false);
+      setIncomingInvite(null);
+      setInvitePendingToken(null);
+      setInviteFeedback(null);
+      setScreen('chat');
+      playMatchSound(soundEnabledRef.current);
+    });
+
+    socket.on('chat:message', (incoming: ChatMessage) => {
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === incoming.id)) return prev;
+        return [...prev, incoming];
+      });
+      if (incoming.sender === 'stranger' || incoming.kind === 'icebreaker') {
+        if (incoming.sender === 'stranger') setStrangerTyping(false);
+        playMessageSound(soundEnabledRef.current);
+      }
+    });
+
+    socket.on('chat:counts', (counts: MessageCounts) => {
+      if (
+        counts &&
+        typeof counts.you === 'number' &&
+        typeof counts.stranger === 'number'
+      ) {
+        setMessageCounts(counts);
+      }
+    });
+
+    socket.on('chat:typing', (payload: { isTyping?: boolean }) => {
+      setStrangerTyping(Boolean(payload?.isTyping));
+    });
+
+    socket.on(
+      'chat:reaction',
+      (payload: { messageId: string; reactions: MessageReactions }) => {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === payload.messageId
+              ? { ...m, reactions: payload.reactions }
+              : m,
+          ),
+        );
+      },
+    );
+
+    // Double-Blind Mutual Campus Reveal events
+    socket.on('reveal:sent', () => {
+      setRevealState('sent');
+      setActionFeedback(
+        'Campus reveal requested! Waiting for stranger to accept.',
+      );
+    });
+
+    socket.on('reveal:requested', () => {
+      setRevealState('received');
+      playMatchSound(soundEnabledRef.current);
+    });
+
+    socket.on('reveal:declined', () => {
+      setRevealState('declined');
+      setActionFeedback('Stranger chose to stay unrevealed for now.');
+    });
+
+    socket.on('reveal:completed', (payload: CampusRevealPayload) => {
+      setRevealState('revealed');
+      setCampusReveal(payload);
+      setActionFeedback('Mutual Campus Reveal unlocked!');
+      playMatchSound(soundEnabledRef.current);
+    });
+
+    // Live Synchronized Mini-Game events
+    socket.on('game:state', (state: RoomGameClientView | null) => {
+      if (!state) {
+        setRoomGame(null);
+        setGameDrawerOpen(false);
+        return;
+      }
+      const hadNoGame = roomGameRef.current === null;
+      const switchedType =
+        roomGameRef.current !== null && roomGameRef.current.type !== state.type;
+      setRoomGame(state);
+      if (hadNoGame || switchedType) {
+        setGameDrawerOpen(true);
+      }
+    });
+
+    socket.on('game:closed', () => {
+      setRoomGame(null);
+      setGameDrawerOpen(false);
+    });
+
+    // Mutual Friends events
+    socket.on('friend:request_sent', () => {
+      setFriendRequestState('sent');
+      setActionFeedback('Friend request sent! Waiting for stranger to accept.');
+    });
+
+    socket.on('friend:request_received', () => {
+      setFriendRequestState('received');
+    });
+
+    socket.on('friend:declined', () => {
+      setFriendRequestState('declined');
+      setActionFeedback('Stranger declined the friend request.');
+    });
+
+    socket.on(
+      'friend:accepted',
+      (payload: {
+        token: string;
+        institute: string | null;
+        department: string | null;
+        shift: string | null;
+        addedAt: number;
+      }) => {
+        setFriendRequestState('accepted');
+        setActionFeedback(
+          'Added to Your Friends! Find them on the landing page to chat again.',
+        );
+        setFriends((prev) => {
+          if (prev.some((f) => f.token === payload.token)) return prev;
+          const labelBase = payload.department || payload.institute || 'Friend';
+          const newFriend: FriendRecord = {
+            token: payload.token,
+            nickname: labelBase,
+            institute: payload.institute,
+            department: payload.department,
+            shift: payload.shift,
+            addedAt: payload.addedAt,
+          };
+          return [newFriend, ...prev];
+        });
+        setFriendOnlineMap((prev) => ({ ...prev, [payload.token]: true }));
+      },
+    );
+
+    socket.on('friend:invite_received', (invite: DirectChatInvite) => {
+      setIncomingInvite(invite);
+      playMatchSound(soundEnabledRef.current);
+    });
+
+    socket.on('friend:invite_declined', () => {
+      setInvitePendingToken(null);
+      setInviteFeedback('Your friend declined the chat invite for now.');
+    });
+
+    socket.on('friend:invite_error', (payload: { message?: string }) => {
+      setInvitePendingToken(null);
+      if (payload?.message) setInviteFeedback(payload.message);
+    });
+
+    socket.on(
+      'chat:ended',
+      (payload: { reason?: 'stranger_left' | 'reported' | 'blocked' }) => {
+        setStrangerTyping(false);
+        setStrangerDisconnected(true);
+        setFriendRequestState('idle');
+        setRevealState((prev) => (prev === 'revealed' ? 'revealed' : 'idle'));
+        setDisconnectNotice(
+          payload?.reason === 'reported'
+            ? 'This chat has been closed.'
+            : payload?.reason === 'blocked'
+              ? 'This chat has been ended.'
+              : 'Stranger has disconnected. This conversation has been cleared.',
+        );
+        playLeaveSound(soundEnabledRef.current);
+      },
+    );
+
+    socket.on('chat:error', (payload: { message?: string }) => {
+      if (payload?.message) {
+        setChatError(payload.message);
+      }
+    });
+
+    socket.on(
+      'queue:error',
+      (payload: { message?: string; requiresTurnstile?: boolean }) => {
+        setScreen('landing');
+        if (payload?.message) {
+          setQueueError(payload.message);
+        }
+        if (payload?.requiresTurnstile) {
+          setTurnstileToken(null);
+          setTurnstileResetKey((prev) => prev + 1);
+        }
+      },
+    );
+
+    socket.on('chat:safety_warning', (payload: SafetyWarningPayload) => {
+      setSafetyWarning(payload);
+      if (typeof payload.cooldownUntil === 'number') {
+        setCooldownUntil(payload.cooldownUntil);
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, []);
+
+  const enterMatchmaking = useCallback(() => {
+    resetActiveRoomState(null);
+    setQueueError(null);
+    setScreen('matching');
+    socketRef.current?.emit('queue:join', {
+      preferences: preferencesRef.current,
+      turnstileToken: turnstileTokenRef.current ?? undefined,
+    });
+    if (TURNSTILE_SITE_KEY) {
+      setTurnstileToken(null);
+      setTurnstileResetKey((prev) => prev + 1);
+    }
+  }, [resetActiveRoomState]);
+
+  const handleStartChatting = useCallback(() => {
+    if (!agreedToRules) return;
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setQueueError('Please complete the human verification check first.');
+      return;
+    }
+    enterMatchmaking();
+  }, [agreedToRules, turnstileToken, enterMatchmaking]);
+
+  const handleCancelMatching = useCallback(() => {
+    socketRef.current?.emit('queue:leave');
+    setScreen('landing');
+  }, []);
+
+  const handleSendMessage = useCallback(
+    (text: string, replyToId?: string): boolean => {
+      const check = validateMessageText(text);
+      if (!check.ok) {
+        setChatError(check.error);
+        return false;
+      }
+
+      const clientMessageId = `m_${Date.now()}_${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+
+      socketRef.current?.emit('chat:message', {
+        clientMessageId,
+        text: check.text,
+        replyToId,
+      });
+      return true;
+    },
+    [],
+  );
+
+  const handleTypingChange = useCallback((isTyping: boolean) => {
+    socketRef.current?.emit('chat:typing', { isTyping });
+  }, []);
+
+  const handleReact = useCallback((messageId: string, emoji: QuickReaction) => {
+    socketRef.current?.emit('chat:react', { messageId, emoji });
+  }, []);
+
+  const handleTriggerIcebreaker = useCallback(() => {
+    socketRef.current?.emit('chat:icebreaker');
+  }, []);
+
+  const handleRequestReveal = useCallback(() => {
+    socketRef.current?.emit('reveal:request');
+  }, []);
+
+  const handleDeclineReveal = useCallback(() => {
+    socketRef.current?.emit('reveal:decline');
+    setRevealState('declined');
+  }, []);
+
+  const handleStartGame = useCallback((gameType: 'tictactoe' | 'trivia') => {
+    setGameDrawerOpen(true);
+    socketRef.current?.emit('game:start', { gameType });
+  }, []);
+
+  const handleTicTacToeMove = useCallback((cellIndex: number) => {
+    socketRef.current?.emit('game:ttt_move', { cellIndex });
+  }, []);
+
+  const handleTriviaAnswer = useCallback((optionIndex: number) => {
+    socketRef.current?.emit('game:trivia_answer', { optionIndex });
+  }, []);
+
+  const handleGameRematch = useCallback(() => {
+    socketRef.current?.emit('game:rematch');
+  }, []);
+
+  const handleCloseGameForRoom = useCallback(() => {
+    socketRef.current?.emit('game:close');
+  }, []);
+
+  const handleNextStranger = useCallback(() => {
+    socketRef.current?.emit('chat:leave');
+    enterMatchmaking();
+  }, [enterMatchmaking]);
+
+  const handleBlockStranger = useCallback(() => {
+    socketRef.current?.emit('chat:block');
+    setStrangerTyping(false);
+    setStrangerDisconnected(true);
+    setDisconnectNotice(
+      'Stranger blocked for this session. You will not be re-matched.',
+    );
+  }, []);
+
+  const handleSubmitReport = useCallback(
+    (reason: ReportReason) => {
+      socketRef.current?.emit('chat:report', { reason });
+      setReportModalOpen(false);
+      enterMatchmaking();
+    },
+    [enterMatchmaking],
+  );
+
+  const handleLeaveToHome = useCallback(() => {
+    socketRef.current?.emit('chat:leave');
+    socketRef.current?.emit('queue:leave');
+    resetActiveRoomState(null);
+    setScreen('landing');
+  }, [resetActiveRoomState]);
+
+  const currentContextLine = useMemo(() => {
+    if (!matchInfo) return null;
+    const parts: string[] = [];
+    if (matchInfo.matchedInstitute || matchInfo.strangerInstitute) {
+      parts.push((matchInfo.matchedInstitute || matchInfo.strangerInstitute)!);
+    }
+    if (matchInfo.matchedDepartment || matchInfo.strangerDepartment) {
+      parts.push(
+        (matchInfo.matchedDepartment || matchInfo.strangerDepartment)!,
+      );
+    }
+    if (matchInfo.strangerShift) parts.push(matchInfo.strangerShift);
+    return parts.length > 0 ? parts.join(' · ') : null;
+  }, [matchInfo]);
+
+  const handleSaveChatLocally = useCallback(() => {
+    const res = saveChatLocally(messages, currentContextLine);
+    if (!res.ok) {
+      setChatError(res.error);
+      return;
+    }
+    setSavedChats(loadSavedChats());
+    setRemainingDailySaves(res.remainingToday);
+    setActionFeedback(
+      `Saved on this device for 24 hours (${res.remainingToday} saves left today).`,
+    );
+  }, [messages, currentContextLine]);
+
+  const handleSaveChatAsPicture = useCallback(() => {
+    const ok = exportChatAsPng(messages, currentContextLine, theme);
+    if (ok) {
+      setActionFeedback('Chat image downloaded.');
+    } else {
+      setChatError('Could not create chat picture right now.');
+    }
+  }, [messages, currentContextLine, theme]);
+
+  const handleRenameFriend = useCallback((token: string, nickname: string) => {
+    const cleaned = sanitizeNickname(nickname, 'Campus Friend');
+    setFriends((prev) =>
+      prev.map((f) => (f.token === token ? { ...f, nickname: cleaned } : f)),
+    );
+  }, []);
+
+  const handleRemoveFriend = useCallback((token: string) => {
+    setFriends((prev) => prev.filter((f) => f.token !== token));
+  }, []);
+
+  const handleInviteFriend = useCallback((friendToken: string) => {
+    setInviteFeedback(null);
+    setInvitePendingToken(friendToken);
+    socketRef.current?.emit('friend:invite', { friendToken });
+  }, []);
+
+  const handleRestoreBackup = useCallback(
+    (restoredToken: string, restoredFriends: FriendRecord[]) => {
+      persistUserToken(restoredToken);
+      setUserToken(restoredToken);
+      setFriends(restoredFriends);
+      socketRef.current?.emit('identity:register', {
+        token: restoredToken,
+        friendTokens: restoredFriends.map((f) => f.token),
+      });
+    },
+    [],
+  );
+
+  const onlineFriendsCount = useMemo(
+    () => friends.filter((f) => friendOnlineMap[f.token]).length,
+    [friends, friendOnlineMap],
+  );
+
+  return (
+    <>
+      {screen === 'landing' && (
+        <LandingScreen
+          onlineCount={onlineCount}
+          campusPulse={campusPulse}
+          isSocketConnected={isSocketConnected}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          preferences={preferences}
+          onChangePreferences={setPreferences}
+          agreedToRules={agreedToRules}
+          onChangeAgreed={setAgreedToRules}
+          onStartChatting={handleStartChatting}
+          onOpenRules={openRules}
+          onOpenHelp={() => setSafetyHelpOpen(true)}
+          friends={friends}
+          onlineFriendsCount={onlineFriendsCount}
+          savedChatsCount={savedChats.length}
+          onOpenFriends={() => {
+            setInviteFeedback(null);
+            setFriendsDrawerOpen(true);
+          }}
+          onOpenSavedChats={() => setSavedChatsDrawerOpen(true)}
+          incomingInvite={incomingInvite}
+          onAcceptInvite={(inviteId) => {
+            socketRef.current?.emit('friend:invite_accept', { inviteId });
+            setIncomingInvite(null);
+          }}
+          onDeclineInvite={(inviteId) => {
+            socketRef.current?.emit('friend:invite_decline', { inviteId });
+            setIncomingInvite(null);
+          }}
+          turnstileSiteKey={TURNSTILE_SITE_KEY}
+          turnstileToken={turnstileToken}
+          turnstileResetKey={turnstileResetKey}
+          onTurnstileToken={(token) => {
+            setTurnstileToken(token);
+            setQueueError(null);
+          }}
+          onTurnstileExpire={() => setTurnstileToken(null)}
+          onTurnstileError={() => {
+            setTurnstileToken(null);
+            setQueueError(
+              'Verification check could not load. Please check your connection and try again.',
+            );
+          }}
+          queueError={queueError}
+        />
+      )}
+
+      {screen === 'matching' && (
+        <MatchingScreen
+          onlineCount={onlineCount}
+          isSocketConnected={isSocketConnected}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          preferences={preferences}
+          onCancel={handleCancelMatching}
+        />
+      )}
+
+      {screen === 'chat' && matchInfo && (
+        <ChatRoomScreen
+          key={matchInfo.roomId}
+          matchInfo={matchInfo}
+          isSocketConnected={isSocketConnected}
+          userDepartment={preferences.department}
+          messages={messages}
+          strangerTyping={strangerTyping}
+          strangerDisconnected={strangerDisconnected}
+          disconnectNotice={disconnectNotice}
+          chatError={chatError}
+          onDismissError={() => setChatError(null)}
+          safetyWarning={safetyWarning}
+          onDismissSafetyWarning={() => setSafetyWarning(null)}
+          cooldownUntil={cooldownUntil}
+          onCooldownComplete={() => {
+            setCooldownUntil(null);
+            setSafetyWarning(null);
+          }}
+          soundEnabled={soundEnabled}
+          onToggleSound={() => setSoundEnabled((prev) => !prev)}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onSendMessage={handleSendMessage}
+          onTypingChange={handleTypingChange}
+          onReact={handleReact}
+          onNextStranger={handleNextStranger}
+          onOpenReportModal={() => setReportModalOpen(true)}
+          onBlockStranger={handleBlockStranger}
+          onLeaveToHome={handleLeaveToHome}
+          onOpenRules={openRules}
+          onOpenHelp={() => setSafetyHelpOpen(true)}
+          messageCounts={messageCounts}
+          friendRequestState={friendRequestState}
+          isAlreadyFriend={friendRequestState === 'accepted'}
+          onSendFriendRequest={() => socketRef.current?.emit('friend:request')}
+          onAcceptFriendRequest={() =>
+            socketRef.current?.emit('friend:request')
+          }
+          onDeclineFriendRequest={() => {
+            socketRef.current?.emit('friend:decline');
+            setFriendRequestState('declined');
+          }}
+          onSaveChatLocally={handleSaveChatLocally}
+          onSaveChatAsPicture={handleSaveChatAsPicture}
+          remainingDailySaves={remainingDailySaves}
+          actionFeedback={actionFeedback}
+          onDismissActionFeedback={() => setActionFeedback(null)}
+          onTriggerIcebreaker={handleTriggerIcebreaker}
+          revealState={revealState}
+          campusReveal={campusReveal}
+          onRequestReveal={handleRequestReveal}
+          onDeclineReveal={handleDeclineReveal}
+          roomGame={roomGame}
+          gameDrawerOpen={gameDrawerOpen}
+          onToggleGameDrawer={() => setGameDrawerOpen((prev) => !prev)}
+          onCollapseGameDrawer={() => setGameDrawerOpen(false)}
+          onStartGame={handleStartGame}
+          onTicTacToeMove={handleTicTacToeMove}
+          onTriviaAnswer={handleTriviaAnswer}
+          onGameRematch={handleGameRematch}
+          onCloseGameForRoom={handleCloseGameForRoom}
+        />
+      )}
+
+      <RulesModal
+        open={rulesModalOpen}
+        initialTab={rulesModalTab}
+        onClose={() => setRulesModalOpen(false)}
+      />
+
+      <SafetyHelpModal
+        open={safetyHelpOpen}
+        onClose={() => setSafetyHelpOpen(false)}
+      />
+
+      <ReportModal
+        open={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        onSubmitReport={handleSubmitReport}
+      />
+
+      <FriendsDrawer
+        open={friendsDrawerOpen}
+        onClose={() => setFriendsDrawerOpen(false)}
+        userToken={userToken}
+        friends={friends}
+        onlineMap={friendOnlineMap}
+        onRenameFriend={handleRenameFriend}
+        onRemoveFriend={handleRemoveFriend}
+        onInviteFriend={handleInviteFriend}
+        onRestoreBackup={handleRestoreBackup}
+        invitePendingToken={invitePendingToken}
+        inviteFeedback={inviteFeedback}
+      />
+
+      <SavedChatsDrawer
+        open={savedChatsDrawerOpen}
+        onClose={() => setSavedChatsDrawerOpen(false)}
+        savedChats={savedChats}
+        remainingToday={remainingDailySaves}
+        onDeleteChat={(chatId) => setSavedChats(deleteSavedChat(chatId))}
+      />
+    </>
+  );
+}

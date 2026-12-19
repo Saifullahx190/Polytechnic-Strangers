@@ -1,0 +1,1234 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowDown,
+  Ban,
+  Bookmark,
+  Building2,
+  Check,
+  Clock,
+  Flag,
+  Gamepad2,
+  ImageDown,
+  LifeBuoy,
+  LogOut,
+  Moon,
+  MoreVertical,
+  Send,
+  ShieldCheck,
+  SkipForward,
+  Sparkles,
+  Sun,
+  UserPlus,
+  Volume2,
+  VolumeX,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import {
+  FRIEND_UNLOCK_THRESHOLD,
+  MAX_DAILY_SAVES,
+  MAX_MESSAGE_LENGTH,
+  type CampusRevealPayload,
+  type ChatMessage,
+  type Department,
+  type MatchInfo,
+  type MessageCounts,
+  type QuickReaction,
+  type SafetyWarningPayload,
+} from '../shared/constants';
+import { getDepartmentAccent } from '../shared/departmentTheme';
+import type { RoomGameClientView } from '../shared/miniGames';
+import { formatCountdown, truncateSnippet } from '../shared/validation';
+import type { ThemeMode } from '../hooks/useTheme';
+import { useVisualViewport } from '../hooks/useVisualViewport';
+import { MessageBubble } from './MessageBubble';
+import { CampusRevealCard } from './CampusRevealCard';
+import { MiniGameDrawer } from './MiniGameDrawer';
+
+export type FriendRequestState =
+  | 'idle'
+  | 'sent'
+  | 'received'
+  | 'accepted'
+  | 'declined';
+
+export type RevealRequestState =
+  | 'idle'
+  | 'sent'
+  | 'received'
+  | 'revealed'
+  | 'declined';
+
+interface ChatRoomScreenProps {
+  matchInfo: MatchInfo;
+  isSocketConnected: boolean;
+  userDepartment: Department;
+  messages: ChatMessage[];
+  strangerTyping: boolean;
+  strangerDisconnected: boolean;
+  disconnectNotice: string | null;
+  chatError: string | null;
+  onDismissError: () => void;
+  safetyWarning: SafetyWarningPayload | null;
+  onDismissSafetyWarning: () => void;
+  cooldownUntil: number | null;
+  onCooldownComplete: () => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  onSendMessage: (text: string, replyToId?: string) => boolean;
+  onTypingChange: (isTyping: boolean) => void;
+  onReact: (messageId: string, emoji: QuickReaction) => void;
+  onNextStranger: () => void;
+  onOpenReportModal: () => void;
+  onBlockStranger: () => void;
+  onLeaveToHome: () => void;
+  onOpenRules: (tab: 'rules' | 'privacy') => void;
+  onOpenHelp: () => void;
+  messageCounts: MessageCounts;
+  friendRequestState: FriendRequestState;
+  isAlreadyFriend: boolean;
+  onSendFriendRequest: () => void;
+  onAcceptFriendRequest: () => void;
+  onDeclineFriendRequest: () => void;
+  onSaveChatLocally: () => void;
+  onSaveChatAsPicture: () => void;
+  remainingDailySaves: number;
+  actionFeedback: string | null;
+  onDismissActionFeedback: () => void;
+  // Flagship Polytechnic Features
+  onTriggerIcebreaker: () => void;
+  revealState: RevealRequestState;
+  campusReveal: CampusRevealPayload | null;
+  onRequestReveal: () => void;
+  onDeclineReveal: () => void;
+  roomGame: RoomGameClientView | null;
+  gameDrawerOpen: boolean;
+  onToggleGameDrawer: () => void;
+  onCollapseGameDrawer: () => void;
+  onStartGame: (gameType: 'tictactoe' | 'trivia') => void;
+  onTicTacToeMove: (cellIndex: number) => void;
+  onTriviaAnswer: (optionIndex: number) => void;
+  onGameRematch: () => void;
+  onCloseGameForRoom: () => void;
+}
+
+export function ChatRoomScreen({
+  matchInfo,
+  isSocketConnected,
+  userDepartment,
+  messages,
+  strangerTyping,
+  strangerDisconnected,
+  disconnectNotice,
+  chatError,
+  onDismissError,
+  safetyWarning,
+  onDismissSafetyWarning,
+  cooldownUntil,
+  onCooldownComplete,
+  soundEnabled,
+  onToggleSound,
+  theme,
+  onToggleTheme,
+  onSendMessage,
+  onTypingChange,
+  onReact,
+  onNextStranger,
+  onOpenReportModal,
+  onBlockStranger,
+  onLeaveToHome,
+  onOpenRules,
+  onOpenHelp,
+  messageCounts,
+  friendRequestState,
+  isAlreadyFriend,
+  onSendFriendRequest,
+  onAcceptFriendRequest,
+  onDeclineFriendRequest,
+  onSaveChatLocally,
+  onSaveChatAsPicture,
+  remainingDailySaves,
+  actionFeedback,
+  onDismissActionFeedback,
+  onTriggerIcebreaker,
+  revealState,
+  campusReveal,
+  onRequestReveal,
+  onDeclineReveal,
+  roomGame,
+  gameDrawerOpen,
+  onToggleGameDrawer,
+  onCollapseGameDrawer,
+  onStartGame,
+  onTicTacToeMove,
+  onTriviaAnswer,
+  onGameRematch,
+  onCloseGameForRoom,
+}: ChatRoomScreenProps) {
+  const [draft, setDraft] = useState('');
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [openPickerId, setOpenPickerId] = useState<string | null>(null);
+  const [confirmNext, setConfirmNext] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const [showNewMessageBtn, setShowNewMessageBtn] = useState(false);
+
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const isNearBottomRef = useRef<boolean>(true);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
+  const isTypingRef = useRef(false);
+
+  // Sync mobile virtual keyboard height with CSS custom properties
+  useVisualViewport(true);
+
+  // Dynamic Department Accent Color for this active session
+  const sessionDepartment =
+    campusReveal?.stranger.department ||
+    matchInfo.matchedDepartment ||
+    matchInfo.strangerDepartment ||
+    userDepartment;
+  const sessionAccent = getDepartmentAccent(sessionDepartment);
+
+  // Reset local room UI state defensively whenever roomId changes
+  useEffect(() => {
+    setDraft('');
+    setReplyTo(null);
+    setOpenPickerId(null);
+    setConfirmNext(false);
+    setMenuOpen(false);
+    setShowNewMessageBtn(false);
+    isNearBottomRef.current = true;
+    isTypingRef.current = false;
+    if (typingTimerRef.current) {
+      window.clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+    }
+  }, [matchInfo.roomId]);
+
+  const handleMessageListScroll = useCallback(() => {
+    const el = mainScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distanceFromBottom <= 140;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setShowNewMessageBtn(false);
+    }
+  }, []);
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    messagesEndRef.current?.scrollIntoView({ behavior });
+    isNearBottomRef.current = true;
+    setShowNewMessageBtn(false);
+  }, []);
+
+  // Smart auto-scroll: only snap when already near bottom or when user sent the latest message
+  useEffect(() => {
+    const lastMessage = messages[messages.length - 1];
+    const userJustSent = lastMessage?.sender === 'you';
+    const shouldSnap =
+      isNearBottomRef.current || userJustSent || strangerDisconnected;
+    if (shouldSnap) {
+      messagesEndRef.current?.scrollIntoView({
+        behavior: messages.length <= 1 ? 'auto' : 'smooth',
+      });
+      setShowNewMessageBtn(false);
+    } else if (messages.length > 0) {
+      setShowNewMessageBtn(true);
+    }
+  }, [
+    messages.length,
+    messages,
+    strangerTyping,
+    strangerDisconnected,
+    campusReveal,
+    gameDrawerOpen,
+  ]);
+
+  // Auto-reset "Really?" double-tap confirmation after 4 seconds
+  useEffect(() => {
+    if (!confirmNext) return;
+    const timer = window.setTimeout(() => setConfirmNext(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmNext]);
+
+  // Close menu on outside click or Escape
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [menuOpen]);
+
+  // Reset typing timeout on unmount
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+    };
+  }, []);
+
+  // Tick countdown timer while in temporary safety cooldown
+  useEffect(() => {
+    if (!cooldownUntil) return;
+    setNowMs(Date.now());
+    const interval = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= cooldownUntil) {
+        window.clearInterval(interval);
+        onCooldownComplete();
+      }
+    }, 500);
+    return () => window.clearInterval(interval);
+  }, [cooldownUntil, onCooldownComplete]);
+
+  const cooldownRemainingMs = cooldownUntil
+    ? Math.max(0, cooldownUntil - nowMs)
+    : 0;
+  const isCoolingDown = cooldownRemainingMs > 0;
+  const inputLocked = strangerDisconnected || isCoolingDown || !isSocketConnected;
+
+  const stopTypingSignal = () => {
+    if (typingTimerRef.current) {
+      window.clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (isTypingRef.current) {
+      isTypingRef.current = false;
+      onTypingChange(false);
+    }
+  };
+
+  const handleDraftChange = (val: string) => {
+    setDraft(val);
+    if (chatError) onDismissError();
+
+    // Auto-size textarea up to 4 lines
+    if (textareaRef.current) {
+      textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.height = `${Math.min(
+        textareaRef.current.scrollHeight,
+        112,
+      )}px`;
+    }
+
+    if (inputLocked) return;
+
+    if (val.trim().length > 0) {
+      if (!isTypingRef.current) {
+        isTypingRef.current = true;
+        onTypingChange(true);
+      }
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = window.setTimeout(() => {
+        isTypingRef.current = false;
+        onTypingChange(false);
+      }, 2000);
+    } else {
+      stopTypingSignal();
+    }
+  };
+
+  const handleSubmit = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (inputLocked) return;
+    const trimmed = draft.trim();
+    if (!trimmed) return;
+
+    const sent = onSendMessage(trimmed, replyTo?.id);
+    if (sent) {
+      setDraft('');
+      setReplyTo(null);
+      setOpenPickerId(null);
+      stopTypingSignal();
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+        textareaRef.current.focus();
+      }
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      handleSubmit();
+    } else if (e.key === 'Escape' && replyTo) {
+      setReplyTo(null);
+    }
+  };
+
+  const handleNextTap = () => {
+    if (strangerDisconnected) {
+      onNextStranger();
+      return;
+    }
+    if (!confirmNext) {
+      setConfirmNext(true);
+      return;
+    }
+    setConfirmNext(false);
+    stopTypingSignal();
+    onNextStranger();
+  };
+
+  const handleToggleReactionPicker = useCallback((messageId: string | null) => {
+    setOpenPickerId(messageId);
+  }, []);
+
+  const handleSelectReply = useCallback((msg: ChatMessage) => {
+    setReplyTo(msg);
+    setOpenPickerId(null);
+    textareaRef.current?.focus();
+  }, []);
+
+  // Build crisp unboxed matched metadata line
+  const statusDetails: string[] = [];
+  if (matchInfo.matchedInstitute) {
+    statusDetails.push(matchInfo.matchedInstitute);
+  } else if (matchInfo.strangerInstitute) {
+    statusDetails.push(matchInfo.strangerInstitute);
+  }
+  if (matchInfo.matchedDepartment) {
+    statusDetails.push(matchInfo.matchedDepartment);
+  } else if (matchInfo.strangerDepartment) {
+    statusDetails.push(matchInfo.strangerDepartment);
+  }
+  if (matchInfo.strangerShift) {
+    statusDetails.push(matchInfo.strangerShift);
+  }
+  if (matchInfo.sharedInterests.length > 0) {
+    statusDetails.push(matchInfo.sharedInterests.join(', '));
+  }
+
+  const friendUnlocked =
+    !strangerDisconnected &&
+    !isAlreadyFriend &&
+    !matchInfo.isDirectChat &&
+    messageCounts.you >= FRIEND_UNLOCK_THRESHOLD &&
+    messageCounts.stranger >= FRIEND_UNLOCK_THRESHOLD;
+
+  const subtitleText = strangerDisconnected
+    ? 'Disconnected'
+    : matchInfo.isDirectChat
+      ? statusDetails.length > 0
+        ? `Direct chat · ${statusDetails.join(' · ')}`
+        : 'Private direct chat'
+      : statusDetails.length > 0
+        ? statusDetails.join(' · ')
+        : 'Polytechnic Student · Connected';
+
+  return (
+    <div className="chat-viewport fixed inset-x-0 top-0 flex flex-col overflow-hidden bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+      {/* Top Bar */}
+      <header className="shrink-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md">
+        <div className="max-w-3xl mx-auto h-14 px-3 sm:px-5 flex items-center justify-between gap-2">
+          {/* Stranger Status with Dynamic Department Accent Badge */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              data-testid="session-accent-avatar"
+              className={`relative shrink-0 w-9 h-9 rounded-full border font-display font-semibold text-sm flex items-center justify-center transition-colors duration-300 ${sessionAccent.softBg} ${sessionAccent.softBorder} ${sessionAccent.accentText}`}
+            >
+              {matchInfo.isDirectChat ? 'F' : 'S'}
+              <span
+                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-white dark:ring-zinc-900 ${
+                  strangerDisconnected ? 'bg-zinc-400' : 'bg-emerald-500'
+                }`}
+                aria-hidden="true"
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 leading-tight truncate">
+                  {matchInfo.isDirectChat ? 'Friend' : 'Stranger'}
+                </p>
+                {sessionDepartment !== 'Any Department' && (
+                  <span
+                    className={`hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${sessionAccent.accentText}`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${sessionAccent.swatchClass}`}
+                      aria-hidden="true"
+                    />
+                    <span>{sessionAccent.shortLabel}</span>
+                  </span>
+                )}
+              </div>
+              <p
+                data-testid="stranger-status-meta"
+                className="text-xs text-zinc-500 dark:text-zinc-400 leading-tight truncate"
+              >
+                {subtitleText}
+              </p>
+            </div>
+          </div>
+
+          {/* Right Controls: Reveal Campus Info, Add Friend (at 10+), Next, Sound, Menu */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {/* Double-Blind Mutual Campus Reveal Button */}
+            {!strangerDisconnected && revealState !== 'revealed' && (
+              <button
+                type="button"
+                data-testid="reveal-campus-btn"
+                disabled={revealState === 'sent'}
+                onClick={onRequestReveal}
+                aria-label={
+                  revealState === 'sent'
+                    ? 'Campus reveal requested'
+                    : revealState === 'received'
+                      ? 'Accept campus reveal'
+                      : 'Reveal Campus Info'
+                }
+                title="Reveal Campus Info (Mutual)"
+                className={`hidden min-[380px]:inline-flex min-h-[44px] sm:min-h-[40px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold items-center gap-1.5 border transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                  revealState === 'received'
+                    ? `${sessionAccent.solidBg} border-transparent text-white`
+                    : revealState === 'sent'
+                      ? `${sessionAccent.softBg} ${sessionAccent.softBorder} ${sessionAccent.accentText} cursor-default`
+                      : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 hover:border-zinc-300 dark:hover:border-zinc-600 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">
+                  {revealState === 'sent'
+                    ? 'Reveal Sent'
+                    : revealState === 'received'
+                      ? 'Accept Reveal'
+                      : 'Reveal Campus Info'}
+                </span>
+              </button>
+            )}
+
+            {friendUnlocked && (
+              <button
+                type="button"
+                data-testid="add-friend-btn"
+                disabled={
+                  friendRequestState === 'sent' ||
+                  friendRequestState === 'accepted'
+                }
+                onClick={
+                  friendRequestState === 'received'
+                    ? onAcceptFriendRequest
+                    : onSendFriendRequest
+                }
+                aria-label={
+                  friendRequestState === 'sent'
+                    ? 'Friend request sent'
+                    : friendRequestState === 'accepted'
+                      ? 'Friends added'
+                      : friendRequestState === 'received'
+                        ? 'Accept friend request'
+                        : 'Add Friend'
+                }
+                className={`min-h-[42px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  friendRequestState === 'accepted'
+                    ? 'bg-emerald-600 text-white cursor-default'
+                    : friendRequestState === 'sent'
+                      ? 'bg-teal-100 dark:bg-teal-950 text-teal-800 dark:text-teal-300 cursor-default'
+                      : 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white'
+                }`}
+              >
+                {friendRequestState === 'accepted' ? (
+                  <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <UserPlus
+                    className="w-3.5 h-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="hidden sm:inline">
+                  {friendRequestState === 'sent'
+                    ? 'Requested'
+                    : friendRequestState === 'accepted'
+                      ? 'Friends'
+                      : friendRequestState === 'received'
+                        ? 'Accept'
+                        : 'Add Friend'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleNextTap}
+              aria-label={
+                strangerDisconnected
+                  ? 'Find next stranger'
+                  : confirmNext
+                    ? 'Confirm skipping to next stranger'
+                    : 'Next stranger'
+              }
+              className={`min-h-[42px] px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
+                confirmNext
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                  : strangerDisconnected
+                    ? 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white'
+                    : 'bg-stone-100 hover:bg-stone-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100'
+              }`}
+            >
+              <SkipForward
+                className="w-3.5 h-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                {strangerDisconnected
+                  ? 'Next'
+                  : confirmNext
+                    ? 'Really?'
+                    : 'Next'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleSound}
+              aria-label={
+                soundEnabled ? 'Mute chat sounds' : 'Unmute chat sounds'
+              }
+              aria-pressed={soundEnabled}
+              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+            >
+              {soundEnabled ? (
+                <Volume2 className="w-5 h-5" />
+              ) : (
+                <VolumeX className="w-5 h-5" />
+              )}
+            </button>
+
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-label="Chat options menu"
+                aria-expanded={menuOpen}
+                aria-haspopup="menu"
+                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              >
+                <MoreVertical className="w-5 h-5" />
+              </button>
+
+              {menuOpen && (
+                <div
+                  role="menu"
+                  className="animate-modal-in absolute right-0 mt-1.5 w-64 rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-xl py-1.5 z-40"
+                >
+                  {!strangerDisconnected && revealState !== 'revealed' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={revealState === 'sent'}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onRequestReveal();
+                      }}
+                      className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-50 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Building2 className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" />
+                      <span>
+                        {revealState === 'sent'
+                          ? 'Campus Reveal Requested'
+                          : revealState === 'received'
+                            ? 'Accept Campus Reveal'
+                            : 'Reveal Campus Info'}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={messages.length === 0 || remainingDailySaves <= 0}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSaveChatLocally();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Bookmark className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                      <span className="truncate">Save chat on this device</span>
+                    </span>
+                    <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                      {remainingDailySaves}/{MAX_DAILY_SAVES}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={messages.length === 0}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onSaveChatAsPicture();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <ImageDown className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                    <span>Save chat as picture</span>
+                  </button>
+
+                  <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onToggleTheme();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    {theme === 'dark' ? (
+                      <Sun className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                    )}
+                    <span>
+                      {theme === 'dark' ? 'Light Mode' : 'Dark Mode'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenRules('rules');
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                    <span>Rules &amp; Privacy</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenHelp();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-teal-700 dark:text-teal-400 hover:bg-teal-50 dark:hover:bg-teal-950/40 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <LifeBuoy className="w-4 h-4" />
+                    <span>Need Help?</span>
+                  </button>
+
+                  {!strangerDisconnected && (
+                    <>
+                      <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          stopTypingSignal();
+                          onBlockStranger();
+                        }}
+                        className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Ban className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                        <span>Block Stranger</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenReportModal();
+                        }}
+                        className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2.5 cursor-pointer"
+                      >
+                        <Flag className="w-4 h-4" />
+                        <span>Report &amp; Next</span>
+                      </button>
+                    </>
+                  )}
+
+                  <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      stopTypingSignal();
+                      onLeaveToHome();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
+                    <span>Leave to Home</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Incoming Double-Blind Mutual Campus Reveal Consent Banner */}
+        {revealState === 'received' && !strangerDisconnected && (
+          <div
+            role="status"
+            data-testid="reveal-consent-banner"
+            className="animate-bubble-in border-t border-zinc-200 dark:border-zinc-800 bg-stone-50/95 dark:bg-zinc-950/85 px-3 sm:px-5 py-2.5"
+          >
+            <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2
+                  className={`w-4 h-4 shrink-0 ${sessionAccent.accentText}`}
+                  aria-hidden="true"
+                />
+                <p className="text-xs sm:text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                  Stranger wants to mutually reveal Institute, Department &amp;
+                  Shift (100% anonymous).
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  data-testid="accept-reveal-btn"
+                  onClick={onRequestReveal}
+                  className={`min-h-[36px] px-3.5 rounded-lg ${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white text-xs font-semibold cursor-pointer active:scale-[0.98] transition-transform`}
+                >
+                  Accept &amp; Reveal
+                </button>
+                <button
+                  type="button"
+                  onClick={onDeclineReveal}
+                  className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-medium cursor-pointer"
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Incoming Mutual Friend Request Banner */}
+        {friendRequestState === 'received' && !strangerDisconnected && (
+          <div
+            role="status"
+            data-testid="friend-request-banner"
+            className="animate-bubble-in border-t border-teal-200 dark:border-teal-900 bg-teal-50 dark:bg-teal-950/60 px-3 sm:px-5 py-2"
+          >
+            <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs sm:text-sm font-medium text-teal-900 dark:text-teal-100">
+                Stranger wants to stay in touch. Accept?
+              </p>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onAcceptFriendRequest}
+                  className="min-h-[36px] px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  onClick={onDeclineFriendRequest}
+                  className="min-h-[36px] px-3 rounded-lg border border-teal-300 dark:border-teal-800 text-teal-900 dark:text-teal-200 text-xs font-medium cursor-pointer"
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Small Fallback Note in Chat Header */}
+        {matchInfo.isFallbackMatch &&
+          matchInfo.fallbackNote &&
+          !strangerDisconnected && (
+            <div
+              data-testid="fallback-match-note"
+              className="border-t border-zinc-100 dark:border-zinc-800/80 bg-stone-50/90 dark:bg-zinc-950/70 px-3 sm:px-5 py-1.5 text-center"
+            >
+              <p className="max-w-3xl mx-auto text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400">
+                {matchInfo.fallbackNote}
+              </p>
+            </div>
+          )}
+      </header>
+
+      {/* Collapsible Live In-Chat Mini-Game Drawer (Tic-Tac-Toe & 5-Question Tech Quiz Duel) */}
+      <MiniGameDrawer
+        open={gameDrawerOpen}
+        game={roomGame}
+        disabled={strangerDisconnected}
+        onStartGame={onStartGame}
+        onTicTacToeMove={onTicTacToeMove}
+        onTriviaAnswer={onTriviaAnswer}
+        onRematch={onGameRematch}
+        onCloseGameForRoom={onCloseGameForRoom}
+        onCollapse={onCollapseGameDrawer}
+      />
+
+      {/* Reconnecting Banner when mobile internet drops */}
+      {!isSocketConnected && !strangerDisconnected && (
+        <div
+          role="status"
+          data-testid="reconnecting-banner"
+          className="shrink-0 z-20 border-b border-amber-200 dark:border-amber-900/70 bg-amber-50 dark:bg-amber-950/50 px-3 sm:px-5 py-2 flex items-center justify-center gap-2 text-xs font-medium text-amber-900 dark:text-amber-200"
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Connection paused — reconnecting automatically…</span>
+        </div>
+      )}
+
+      {/* Scrollable Chat Message List */}
+      <main
+        ref={mainScrollRef}
+        onScroll={handleMessageListScroll}
+        className="relative flex-1 overflow-y-auto overscroll-contain"
+        onClick={() => {
+          if (openPickerId) setOpenPickerId(null);
+        }}
+      >
+        <div className="max-w-3xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4 min-h-full flex flex-col lg:border-x lg:border-zinc-200/70 lg:dark:border-zinc-800/70 lg:bg-stone-50/40 lg:dark:bg-zinc-950/40">
+          {/* System Notice at Top of Each Chat */}
+          <div className="mx-auto max-w-md text-center space-y-1.5 py-2">
+            <p
+              data-testid="chat-system-notice"
+              className="text-xs sm:text-sm font-medium text-zinc-600 dark:text-zinc-300 bg-stone-100/90 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 rounded-xl px-4 py-2.5"
+            >
+              Connected! Chats are temporary and deleted when you leave.
+            </p>
+            {statusDetails.length > 0 && (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Matched context: {statusDetails.join(' · ')}
+              </p>
+            )}
+          </div>
+
+          {/* Double-Blind Mutual Campus Reveal 3D Flip-Card */}
+          {campusReveal && <CampusRevealCard reveal={campusReveal} />}
+
+          {/* Messages */}
+          <div
+            data-testid="chat-messages"
+            className="flex-1 flex flex-col justify-end space-y-3"
+          >
+            {messages.map((msg) => (
+              <MessageBubble
+                key={msg.id}
+                message={msg}
+                isReactionPickerOpen={openPickerId === msg.id}
+                onToggleReactionPicker={handleToggleReactionPicker}
+                onReact={onReact}
+                onReply={handleSelectReply}
+                disabled={strangerDisconnected}
+                accentSolidBg={sessionAccent.solidBg}
+              />
+            ))}
+
+            {/* Typing Indicator */}
+            {strangerTyping && !strangerDisconnected && (
+              <div
+                data-testid="typing-indicator"
+                className="animate-bubble-in flex items-center gap-2 self-start px-3.5 py-2 rounded-2xl rounded-bl-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400"
+                aria-live="polite"
+              >
+                <span>Stranger is typing</span>
+                <span
+                  className="inline-flex items-center gap-0.5"
+                  aria-hidden="true"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 animate-typing-dot" />
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 animate-typing-dot"
+                    style={{ animationDelay: '0.18s' }}
+                  />
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-zinc-400 dark:bg-zinc-500 animate-typing-dot"
+                    style={{ animationDelay: '0.36s' }}
+                  />
+                </span>
+              </div>
+            )}
+
+            {/* Stranger Disconnected Notice */}
+            {strangerDisconnected && (
+              <div
+                data-testid="stranger-disconnected-notice"
+                className="animate-bubble-in my-2 mx-auto w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 text-center space-y-3"
+              >
+                <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                  {disconnectNotice ?? 'Stranger has disconnected.'}
+                </p>
+                <div className="flex items-center justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onNextStranger}
+                    className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    Find Next Stranger
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onLeaveToHome}
+                    className="min-h-[44px] px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+                  >
+                    Home
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
+      </main>
+
+      {/* Fixed Text-Only Bottom Input Bar (zero overlap because parent is visualViewport-synced flex-col) */}
+      <footer className="relative shrink-0 z-30 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+        {showNewMessageBtn && !strangerDisconnected && (
+          <div className="pointer-events-none absolute -top-12 inset-x-0 flex justify-center z-40">
+            <button
+              type="button"
+              data-testid="new-message-pill"
+              onClick={() => scrollToBottom('smooth')}
+              className={`pointer-events-auto min-h-[38px] px-4 rounded-full shadow-lg ${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white text-xs font-semibold inline-flex items-center gap-1.5 animate-bubble-in active:scale-[0.97] transition-transform cursor-pointer`}
+            >
+              <span>New message</span>
+              <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        <div className="max-w-3xl mx-auto px-3 sm:px-5 py-2 space-y-2">
+          {/* Action Feedback Notice */}
+          {actionFeedback && (
+            <div
+              role="status"
+              data-testid="chat-action-feedback"
+              className="animate-bubble-in flex items-center justify-between gap-2 rounded-xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200 dark:border-teal-900 px-3 py-2 text-xs text-teal-800 dark:text-teal-200"
+            >
+              <span>{actionFeedback}</span>
+              <button
+                type="button"
+                onClick={onDismissActionFeedback}
+                aria-label="Dismiss notification"
+                className="p-1 rounded-lg hover:bg-teal-100 dark:hover:bg-teal-900/50 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Temporary 5-Minute Cooldown Banner */}
+          {isCoolingDown && (
+            <div
+              role="alert"
+              data-testid="safety-cooldown-banner"
+              className="flex items-center justify-between gap-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="leading-snug">
+                  Phone numbers, links, and abusive words are not allowed.
+                  Sending paused after 3 strikes.
+                </span>
+              </div>
+              <span
+                data-testid="cooldown-timer"
+                className="font-mono font-semibold text-sm tabular-nums shrink-0"
+              >
+                {formatCountdown(cooldownRemainingMs)}
+              </span>
+            </div>
+          )}
+
+          {/* Gentle Inline Safety Warning Banner */}
+          {!isCoolingDown && safetyWarning && (
+            <div
+              role="status"
+              data-testid="safety-warning-banner"
+              className="flex items-center justify-between gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/70 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="leading-snug">
+                  {safetyWarning.message}{' '}
+                  <span className="font-medium opacity-80 tabular-nums">
+                    ({safetyWarning.strikes}/{safetyWarning.maxStrikes})
+                  </span>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onDismissSafetyWarning}
+                aria-label="Dismiss safety warning"
+                className="p-1 rounded-lg hover:bg-amber-100 dark:hover:bg-amber-900/50 shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Validation / Rate-Limit Error Banner */}
+          {chatError && (
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+            >
+              <span>{chatError}</span>
+              <button
+                type="button"
+                onClick={onDismissError}
+                aria-label="Dismiss error"
+                className="p-1 rounded-lg hover:bg-rose-100 dark:hover:bg-rose-900/60"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Active Reply Preview Bar */}
+          {replyTo && !inputLocked && (
+            <div
+              data-testid="reply-preview-bar"
+              className="flex items-center justify-between gap-2 rounded-xl bg-stone-100 dark:bg-zinc-800/80 px-3 py-2 text-xs"
+            >
+              <div className="min-w-0">
+                <span className="block font-semibold text-teal-700 dark:text-teal-400">
+                  Replying to{' '}
+                  {replyTo.sender === 'you'
+                    ? 'yourself'
+                    : replyTo.sender === 'system'
+                      ? 'Icebreaker'
+                      : 'Stranger'}
+                </span>
+                <span className="block truncate text-zinc-600 dark:text-zinc-300">
+                  {truncateSnippet(replyTo.text, 72)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                aria-label="Cancel reply"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Polytechnic Interactive Toolbar (Icebreaker Deck & Live Mini-Games) */}
+          {!strangerDisconnected && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                data-testid="icebreaker-btn"
+                disabled={inputLocked}
+                onClick={onTriggerIcebreaker}
+                className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <Sparkles
+                  className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>Icebreaker</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="games-toggle-btn"
+                aria-expanded={gameDrawerOpen}
+                onClick={onToggleGameDrawer}
+                className={`min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                  gameDrawerOpen || roomGame
+                    ? `${sessionAccent.softBg} ${sessionAccent.softBorder} ${sessionAccent.accentText}`
+                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                <Gamepad2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {roomGame
+                    ? roomGame.type === 'tictactoe'
+                      ? 'Tic-Tac-Toe'
+                      : 'Quiz Duel'
+                    : 'Mini-Games'}
+                </span>
+                {roomGame && (
+                  <span
+                    data-testid="games-toolbar-score"
+                    className="font-mono text-[11px] font-semibold tabular-nums ml-0.5"
+                  >
+                    {roomGame.score.you}–{roomGame.score.stranger}
+                  </span>
+                )}
+              </button>
+            </div>
+          )}
+
+          {/* Strictly Text-Only Message Composer (NO image, video, or file upload buttons) */}
+          <form onSubmit={handleSubmit} className="flex items-end gap-2">
+            <div className="flex-1 relative">
+              <textarea
+                ref={textareaRef}
+                rows={1}
+                value={draft}
+                maxLength={MAX_MESSAGE_LENGTH}
+                disabled={inputLocked}
+                onChange={(e) => handleDraftChange(e.target.value)}
+                onKeyDown={handleKeyDown}
+                aria-label="Message input"
+                placeholder={
+                  strangerDisconnected
+                    ? 'Chat ended — tap Next to meet someone new'
+                    : !isSocketConnected
+                      ? 'Reconnecting…'
+                      : isCoolingDown
+                        ? `Paused for ${formatCountdown(cooldownRemainingMs)}...`
+                        : 'Type a message...'
+                }
+                className="w-full min-h-[44px] max-h-28 resize-none rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3.5 py-2.5 text-sm sm:text-[15px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus:border-teal-600 dark:focus:border-teal-500 focus:ring-2 focus:ring-teal-600/20 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+              />
+              {draft.length >= MAX_MESSAGE_LENGTH - 120 && (
+                <span className="absolute right-2.5 bottom-1.5 text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  {draft.length}/{MAX_MESSAGE_LENGTH}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={inputLocked || draft.trim().length === 0}
+              aria-label="Send message"
+              className={`min-h-[44px] min-w-[44px] px-4 rounded-xl inline-flex items-center justify-center gap-1.5 text-sm font-semibold transition-all active:scale-[0.98] shrink-0 focus-visible:outline-2 focus-visible:outline-teal-600 ${
+                !inputLocked && draft.trim().length > 0
+                  ? `${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white cursor-pointer`
+                  : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400 dark:text-zinc-600 cursor-not-allowed'
+              }`}
+            >
+              <Send className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Send</span>
+            </button>
+          </form>
+        </div>
+      </footer>
+    </div>
+  );
+}

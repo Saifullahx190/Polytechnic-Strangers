@@ -1,0 +1,1709 @@
+import 'dotenv/config';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { Server as SocketIOServer } from 'socket.io';
+import { Matchmaker, buildMatchInfo } from './src/shared/matchmaker.ts';
+import {
+  DEFAULT_PREFERENCES,
+  FALLBACK_MATCH_MS,
+  FRIEND_UNLOCK_THRESHOLD,
+  MAX_REPORT_MESSAGES,
+  REPORT_REASONS,
+  type CampusRevealPayload,
+  type DirectChatInvite,
+  type MatchPreferences,
+  type QuickReaction,
+  type ReportReason,
+  type SafetyWarningPayload,
+} from './src/shared/constants.ts';
+import { ANY_INSTITUTE } from './src/shared/institutes.ts';
+import { computeCampusPulse } from './src/shared/campusPulse.ts';
+import { pickNextIcebreaker } from './src/shared/icebreakers.ts';
+import {
+  advanceTriviaQuestion,
+  applyTicTacToeMove,
+  applyTriviaAnswer,
+  createTicTacToeGame,
+  createTriviaDuel,
+  serializeTicTacToeForSocket,
+  serializeTriviaForSocket,
+  type RoomGameServerState,
+} from './src/shared/miniGames.ts';
+import {
+  isValidEntityId,
+  isValidReaction,
+  sanitizePreferences,
+  truncateSnippet,
+  validateMessageText,
+} from './src/shared/validation.ts';
+import {
+  COOLDOWN_DURATION_MS,
+  SAFETY_WARNING_MESSAGE,
+  STRIKE_LIMIT,
+  filterMessageWithServerRules,
+} from './server/safetyFilter.ts';
+
+import {
+  ExpiringMap,
+  SlidingWindowLimiter,
+  extractClientIp,
+  isPlainObject,
+  verifyTurnstileToken,
+} from './server/security.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+const TURNSTILE_SECRET_KEY = (process.env.TURNSTILE_SECRET_KEY ?? '').trim();
+const TURNSTILE_VERIFIED_TTL_MS = 10 * 60 * 1000; // 10 minutes per verified socket
+const MAX_CONNECTIONS_PER_IP = 8;
+
+interface StoredMessage {
+  id: string;
+  senderSocketId: string;
+  text: string;
+  timestamp: number;
+  reactionsBySocket: Record<string, QuickReaction>;
+}
+
+interface EphemeralRoom {
+  id: string;
+  isDirectChat: boolean;
+  participants: [string, string];
+  prefsBySocket: Record<string, MatchPreferences>;
+  sentCountsBySocket: Record<string, number>;
+  friendRequests: Set<string>;
+  friendsLinked: boolean;
+  revealRequests: Set<string>;
+  campusRevealed: boolean;
+  usedIcebreakers: Set<string>;
+  lastIcebreakerAt: number;
+  game: RoomGameServerState | null;
+  triviaAdvanceTimer: NodeJS.Timeout | null;
+  messages: Map<string, StoredMessage>;
+  createdAt: number;
+}
+
+interface SafetyState {
+  strikes: number;
+  cooldownUntil: number | null;
+}
+
+interface ModerationReport {
+  id: string;
+  createdAt: number;
+  reason: ReportReason;
+  reporterToken: string;
+  reportedToken: string;
+  lastMessages: { senderRole: 'reporter' | 'reported'; text: string; timestamp: number }[];
+}
+
+interface PendingDirectInvite {
+  inviteId: string;
+  fromSocketId: string;
+  fromToken: string;
+  toSocketId: string;
+  toToken: string;
+  createdAt: number;
+}
+
+const matchmaker = new Matchmaker();
+const roomsById = new Map<string, EphemeralRoom>();
+const roomBySocketId = new Map<string, string>();
+const messageTimestampsBySocket = new Map<string, number[]>();
+const fallbackTimersBySocket = new Map<string, NodeJS.Timeout>();
+const safetyBySocketId = new Map<string, SafetyState>();
+
+// Anonymous identity token <-> socket mapping (strictly in-memory)
+const tokenBySocketId = new Map<string, string>();
+const socketIdsByToken = new Map<string, Set<string>>();
+const lastPrefsBySocketId = new Map<string, MatchPreferences>();
+const friendWatchlistBySocketId = new Map<string, Set<string>>();
+const queueRequestEpochBySocketId = new Map<string, number>();
+
+// Session-level blocked pairs (sorted tokenA::tokenB) with 6h TTL & bounded size
+const BLOCK_TTL_MS = 6 * 60 * 60 * 1000;
+const blockedPairs = new ExpiringMap(50_000);
+
+// Pending direct-chat invites between mutual friends (2-minute TTL)
+const DIRECT_INVITE_TTL_MS = 2 * 60 * 1000;
+const MAX_PENDING_INVITES = 5_000;
+const directInvitesById = new Map<string, PendingDirectInvite>();
+
+// In-memory moderation reports store (logs ONLY last 20 non-system messages, 24h TTL)
+const MAX_STORED_REPORTS = 200;
+const REPORT_TTL_MS = 24 * 60 * 60 * 1000;
+const reportsStore: ModerationReport[] = [];
+
+const MAX_ROOM_AGE_MS = 6 * 60 * 60 * 1000;
+const GC_INTERVAL_MS = 60_000;
+const RATE_LIMIT_WINDOW_MS = 4000;
+const RATE_LIMIT_MAX_MESSAGES = 6;
+const IP_MESSAGE_RATE_LIMIT_MAX = 25;
+const IP_QUEUE_RATE_WINDOW_MS = 30_000;
+const IP_QUEUE_RATE_LIMIT_MAX = 12;
+const MAX_ROOM_MESSAGES_TRACKED = 300;
+const MAX_WATCHLIST_SIZE = 100;
+const MAX_WATCHLIST_SCAN = 200;
+
+// Proxy-aware per-IP connection & rate-limit tracking
+const ipBySocketId = new Map<string, string>();
+const activeConnectionsByIp = new Map<string, number>();
+const verifiedTurnstileBySocketId = new Map<string, number>();
+const ipMessageLimiter = new SlidingWindowLimiter(
+  RATE_LIMIT_WINDOW_MS,
+  IP_MESSAGE_RATE_LIMIT_MAX,
+);
+const ipQueueLimiter = new SlidingWindowLimiter(
+  IP_QUEUE_RATE_WINDOW_MS,
+  IP_QUEUE_RATE_LIMIT_MAX,
+);
+
+// Per-socket anti-spam limiters for all non-message events
+const typingLimiter = new SlidingWindowLimiter(3_000, 10);
+const reactionLimiter = new SlidingWindowLimiter(4_000, 12);
+const icebreakerLimiter = new SlidingWindowLimiter(8_000, 4);
+const revealLimiter = new SlidingWindowLimiter(10_000, 4);
+const friendActionLimiter = new SlidingWindowLimiter(10_000, 4);
+const inviteLimiter = new SlidingWindowLimiter(30_000, 5);
+const gameActionLimiter = new SlidingWindowLimiter(4_000, 15);
+const prefsUpdateLimiter = new SlidingWindowLimiter(5_000, 8);
+const statsRequestLimiter = new SlidingWindowLimiter(10_000, 5);
+const identityLimiter = new SlidingWindowLimiter(15_000, 6);
+const reportLimiter = new SlidingWindowLimiter(60_000, 3);
+
+const allSocketLimiters = [
+  typingLimiter,
+  reactionLimiter,
+  icebreakerLimiter,
+  revealLimiter,
+  friendActionLimiter,
+  inviteLimiter,
+  gameActionLimiter,
+  prefsUpdateLimiter,
+  statsRequestLimiter,
+  identityLimiter,
+  reportLimiter,
+];
+
+function isValidToken(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(value);
+}
+
+function pairKey(tokenA: string, tokenB: string): string {
+  return tokenA < tokenB ? `${tokenA}::${tokenB}` : `${tokenB}::${tokenA}`;
+}
+
+function isPairBlocked(tokenA: string, tokenB: string): boolean {
+  return blockedPairs.hasActive(pairKey(tokenA, tokenB));
+}
+
+function blockPair(tokenA: string, tokenB: string) {
+  if (!tokenA || !tokenB || tokenA === tokenB) return;
+  blockedPairs.set(pairKey(tokenA, tokenB), Date.now() + BLOCK_TTL_MS);
+}
+
+function bumpQueueEpoch(socketId: string): number {
+  const next = (queueRequestEpochBySocketId.get(socketId) ?? 0) + 1;
+  queueRequestEpochBySocketId.set(socketId, next);
+  return next;
+}
+
+function getTokenForSocket(socketId: string): string {
+  return tokenBySocketId.get(socketId) ?? socketId;
+}
+
+function getOnlineSocketForToken(token: string): string | null {
+  const set = socketIdsByToken.get(token);
+  if (!set || set.size === 0) return null;
+  // Return most recently connected socket ID in set
+  let latest: string | null = null;
+  for (const id of set) latest = id;
+  return latest;
+}
+
+function isTokenOnline(token: string): boolean {
+  const set = socketIdsByToken.get(token);
+  return Boolean(set && set.size > 0);
+}
+
+function emitFriendStatuses(io: SocketIOServer, targetSocketId: string) {
+  const watchlist = friendWatchlistBySocketId.get(targetSocketId);
+  if (!watchlist || watchlist.size === 0) return;
+  const statuses: Record<string, boolean> = {};
+  for (const friendToken of watchlist) {
+    statuses[friendToken] = isTokenOnline(friendToken);
+  }
+  io.to(targetSocketId).emit('friends:online_status', statuses);
+}
+
+function notifyWatchersOfToken(io: SocketIOServer, changedToken: string) {
+  const online = isTokenOnline(changedToken);
+  for (const [socketId, watchlist] of friendWatchlistBySocketId.entries()) {
+    if (watchlist.has(changedToken)) {
+      io.to(socketId).emit('friends:online_status', { [changedToken]: online });
+    }
+  }
+}
+
+function isValidReportReason(value: unknown): value is ReportReason {
+  return (
+    typeof value === 'string' &&
+    (REPORT_REASONS as readonly string[]).includes(value)
+  );
+}
+
+function checkRateLimit(socketId: string, now = Date.now()): boolean {
+  const recent = (messageTimestampsBySocket.get(socketId) ?? []).filter(
+    (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
+  );
+  if (recent.length >= RATE_LIMIT_MAX_MESSAGES) {
+    messageTimestampsBySocket.set(socketId, recent);
+    return false;
+  }
+  recent.push(now);
+  messageTimestampsBySocket.set(socketId, recent);
+  return true;
+}
+
+function clearFallbackTimer(socketId: string) {
+  const existing = fallbackTimersBySocket.get(socketId);
+  if (existing) {
+    clearTimeout(existing);
+    fallbackTimersBySocket.delete(socketId);
+  }
+}
+
+function getPeerSocketId(room: EphemeralRoom, socketId: string): string {
+  return room.participants[0] === socketId
+    ? room.participants[1]
+    : room.participants[0];
+}
+
+function getSafetyState(socketId: string, now = Date.now()): SafetyState {
+  const state = safetyBySocketId.get(socketId);
+  if (!state) {
+    const fresh: SafetyState = { strikes: 0, cooldownUntil: null };
+    safetyBySocketId.set(socketId, fresh);
+    return fresh;
+  }
+  if (state.cooldownUntil !== null && now >= state.cooldownUntil) {
+    state.strikes = 0;
+    state.cooldownUntil = null;
+  }
+  return state;
+}
+
+async function startServer() {
+  const app = express();
+  app.disable('x-powered-by');
+  // Trust reverse proxy headers from Nginx / Cloudflare
+  app.set('trust proxy', true);
+
+  const httpServer = http.createServer(app);
+
+  const io = new SocketIOServer(httpServer, {
+    path: '/socket.io',
+    cors: {
+      origin: false,
+    },
+    maxHttpBufferSize: 16 * 1024, // 16 KB text-only cap
+  });
+
+  // Enforce per-IP WebSocket connection cap using CF-Connecting-IP / X-Forwarded-For
+  io.use((socket, next) => {
+    const clientIp = extractClientIp(
+      socket.handshake.headers,
+      socket.handshake.address,
+    );
+    const currentCount = activeConnectionsByIp.get(clientIp) ?? 0;
+    if (clientIp !== 'unknown' && currentCount >= MAX_CONNECTIONS_PER_IP) {
+      return next(
+        new Error('Too many active connections from your network. Please close unused tabs.'),
+      );
+    }
+    ipBySocketId.set(socket.id, clientIp);
+    activeConnectionsByIp.set(clientIp, currentCount + 1);
+    return next();
+  });
+
+  // Baseline security headers & strict JSON body parsing with malformed-JSON handler
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
+  app.use(express.json({ limit: '4kb' }));
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction,
+    ) => {
+      if (
+        err &&
+        typeof err === 'object' &&
+        'type' in err &&
+        (err as { type?: unknown }).type === 'entity.parse.failed'
+      ) {
+        res.status(400).json({ error: 'Invalid JSON payload' });
+        return;
+      }
+      if (
+        err &&
+        typeof err === 'object' &&
+        'status' in err &&
+        (err as { status?: unknown }).status === 413
+      ) {
+        res.status(413).json({ error: 'Payload too large' });
+        return;
+      }
+      next(err);
+    },
+  );
+
+  // Throttled Campus Pulse broadcast (max once per 1.2s) to avoid O(N^2) churn
+  let campusPulseTimer: NodeJS.Timeout | null = null;
+  let lastCampusPulseSentAt = 0;
+  const CAMPUS_PULSE_THROTTLE_MS = 1200;
+
+  function getCampusPulsePayload() {
+    const activeDepartments: MatchPreferences['department'][] = [];
+    for (const [sockId, prefs] of lastPrefsBySocketId.entries()) {
+      if (io.sockets.sockets.has(sockId)) {
+        activeDepartments.push(prefs.department);
+      }
+    }
+    return computeCampusPulse(activeDepartments, io.engine.clientsCount, 4);
+  }
+
+  function broadcastCampusPulse(immediate = false) {
+    const now = Date.now();
+    const elapsed = now - lastCampusPulseSentAt;
+    if (immediate || elapsed >= CAMPUS_PULSE_THROTTLE_MS) {
+      if (campusPulseTimer) {
+        clearTimeout(campusPulseTimer);
+        campusPulseTimer = null;
+      }
+      lastCampusPulseSentAt = now;
+      io.emit('stats:campus_pulse', getCampusPulsePayload());
+      return;
+    }
+    if (!campusPulseTimer) {
+      campusPulseTimer = setTimeout(() => {
+        campusPulseTimer = null;
+        lastCampusPulseSentAt = Date.now();
+        io.emit('stats:campus_pulse', getCampusPulsePayload());
+      }, CAMPUS_PULSE_THROTTLE_MS - elapsed);
+      campusPulseTimer.unref();
+    }
+  }
+
+  function broadcastOnlineCount() {
+    io.emit('stats:online', { onlineCount: io.engine.clientsCount });
+    broadcastCampusPulse(false);
+  }
+
+  // Comprehensive periodic TTL garbage collection for 24/7 operation on a 2GB VPS
+  function runServerGarbageCollection() {
+    const now = Date.now();
+    const isConnected = (sockId: string) => io.sockets.sockets.has(sockId);
+
+    // 1. Prune IP & per-socket rate limiters
+    ipMessageLimiter.prune(now);
+    ipQueueLimiter.prune(now);
+    for (const limiter of allSocketLimiters) {
+      limiter.prune(now);
+    }
+
+    // 2. Prune expired block pairs & report logs
+    blockedPairs.prune(now);
+    while (reportsStore.length > 0 && now - reportsStore[0].createdAt >= REPORT_TTL_MS) {
+      reportsStore.shift();
+    }
+
+    // 3. Prune expired or orphaned direct invites
+    for (const [id, invite] of directInvitesById.entries()) {
+      if (
+        now - invite.createdAt >= DIRECT_INVITE_TTL_MS ||
+        !isConnected(invite.fromSocketId) ||
+        !isConnected(invite.toSocketId)
+      ) {
+        directInvitesById.delete(id);
+      }
+    }
+
+    // 4. Prune orphaned queue entries & timers
+    matchmaker.pruneStale(isConnected, now);
+    for (const [sockId, timer] of fallbackTimersBySocket.entries()) {
+      if (!isConnected(sockId) || !matchmaker.has(sockId)) {
+        clearTimeout(timer);
+        fallbackTimersBySocket.delete(sockId);
+      }
+    }
+
+    // 5. Prune stale/expired rooms
+    for (const [roomId, room] of roomsById.entries()) {
+      const [sockA, sockB] = room.participants;
+      if (
+        !isConnected(sockA) ||
+        !isConnected(sockB) ||
+        now - room.createdAt >= MAX_ROOM_AGE_MS
+      ) {
+        roomsById.delete(roomId);
+        if (room.triviaAdvanceTimer) {
+          clearTimeout(room.triviaAdvanceTimer);
+          room.triviaAdvanceTimer = null;
+        }
+        room.game = null;
+        room.revealRequests.clear();
+        room.usedIcebreakers.clear();
+        room.messages.clear();
+        roomBySocketId.delete(sockA);
+        roomBySocketId.delete(sockB);
+        if (isConnected(sockA)) {
+          io.to(sockA).emit('chat:ended', { roomId, reason: 'stranger_left' });
+        }
+        if (isConnected(sockB)) {
+          io.to(sockB).emit('chat:ended', { roomId, reason: 'stranger_left' });
+        }
+      }
+    }
+
+    // 6. Prune stale per-socket Maps (safety, turnstile, timestamps, prefs, watchlist, tokens, epoch)
+    for (const [sockId, state] of safetyBySocketId.entries()) {
+      if (state.cooldownUntil !== null && now >= state.cooldownUntil) {
+        state.strikes = 0;
+        state.cooldownUntil = null;
+      }
+      if (!isConnected(sockId)) safetyBySocketId.delete(sockId);
+    }
+    for (const [sockId, verifiedAt] of verifiedTurnstileBySocketId.entries()) {
+      if (!isConnected(sockId) || now - verifiedAt >= TURNSTILE_VERIFIED_TTL_MS) {
+        verifiedTurnstileBySocketId.delete(sockId);
+      }
+    }
+    for (const sockId of messageTimestampsBySocket.keys()) {
+      if (!isConnected(sockId)) messageTimestampsBySocket.delete(sockId);
+    }
+    for (const sockId of lastPrefsBySocketId.keys()) {
+      if (!isConnected(sockId)) lastPrefsBySocketId.delete(sockId);
+    }
+    for (const sockId of friendWatchlistBySocketId.keys()) {
+      if (!isConnected(sockId)) friendWatchlistBySocketId.delete(sockId);
+    }
+    for (const sockId of queueRequestEpochBySocketId.keys()) {
+      if (!isConnected(sockId)) queueRequestEpochBySocketId.delete(sockId);
+    }
+    for (const sockId of tokenBySocketId.keys()) {
+      if (!isConnected(sockId)) tokenBySocketId.delete(sockId);
+    }
+    for (const [token, set] of socketIdsByToken.entries()) {
+      for (const sockId of set) {
+        if (!isConnected(sockId)) set.delete(sockId);
+      }
+      if (set.size === 0) socketIdsByToken.delete(token);
+    }
+
+    // 7. Reconcile activeConnectionsByIp against live sockets to prevent lockout drift
+    const liveIpCounts = new Map<string, number>();
+    for (const [sockId, ip] of ipBySocketId.entries()) {
+      if (!isConnected(sockId)) {
+        ipBySocketId.delete(sockId);
+        continue;
+      }
+      liveIpCounts.set(ip, (liveIpCounts.get(ip) ?? 0) + 1);
+    }
+    activeConnectionsByIp.clear();
+    for (const [ip, count] of liveIpCounts.entries()) {
+      activeConnectionsByIp.set(ip, count);
+    }
+  }
+
+  const gcInterval = setInterval(runServerGarbageCollection, GC_INTERVAL_MS);
+  gcInterval.unref();
+
+  function emitRoomGameState(room: EphemeralRoom) {
+    const [sockA, sockB] = room.participants;
+    if (!room.game) {
+      io.to(sockA).emit('game:state', null);
+      io.to(sockB).emit('game:state', null);
+      return;
+    }
+    if (room.game.type === 'tictactoe') {
+      io.to(sockA).emit(
+        'game:state',
+        serializeTicTacToeForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeTicTacToeForSocket(room.game, sockB, sockA),
+      );
+    } else {
+      io.to(sockA).emit(
+        'game:state',
+        serializeTriviaForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeTriviaForSocket(room.game, sockB, sockA),
+      );
+    }
+  }
+
+  function finalizeMatch(
+    roomId: string,
+    socketA: string,
+    socketB: string,
+    prefsA: MatchPreferences,
+    prefsB: MatchPreferences,
+    infoForA: unknown,
+    infoForB: unknown,
+    isDirectChat = false,
+  ): boolean {
+    clearFallbackTimer(socketA);
+    clearFallbackTimer(socketB);
+    matchmaker.remove(socketA);
+    matchmaker.remove(socketB);
+
+    const sockAConnected = io.sockets.sockets.has(socketA);
+    const sockBConnected = io.sockets.sockets.has(socketB);
+    if (!sockAConnected || !sockBConnected) {
+      // Never create an orphan room if one participant dropped mid-match
+      if (!isDirectChat) {
+        if (sockAConnected) {
+          matchmaker.enqueue(
+            socketA,
+            prefsA,
+            Date.now(),
+            getTokenForSocket(socketA),
+            isPairBlocked,
+          );
+          io.to(socketA).emit('queue:waiting', { preferences: prefsA });
+        } else if (sockBConnected) {
+          matchmaker.enqueue(
+            socketB,
+            prefsB,
+            Date.now(),
+            getTokenForSocket(socketB),
+            isPairBlocked,
+          );
+          io.to(socketB).emit('queue:waiting', { preferences: prefsB });
+        }
+      }
+      return false;
+    }
+
+    // Ensure neither socket is still linked to a previous room
+    teardownRoomForSocket(socketA, 'stranger_left');
+    teardownRoomForSocket(socketB, 'stranger_left');
+
+    const room: EphemeralRoom = {
+      id: roomId,
+      isDirectChat,
+      participants: [socketA, socketB],
+      prefsBySocket: {
+        [socketA]: prefsA,
+        [socketB]: prefsB,
+      },
+      sentCountsBySocket: {
+        [socketA]: 0,
+        [socketB]: 0,
+      },
+      friendRequests: new Set(),
+      friendsLinked: isDirectChat,
+      revealRequests: new Set(),
+      campusRevealed: false,
+      usedIcebreakers: new Set(),
+      lastIcebreakerAt: 0,
+      game: null,
+      triviaAdvanceTimer: null,
+      messages: new Map(),
+      createdAt: Date.now(),
+    };
+
+    roomsById.set(roomId, room);
+    roomBySocketId.set(socketA, roomId);
+    roomBySocketId.set(socketB, roomId);
+
+    io.to(socketA).emit('chat:matched', infoForA);
+    io.to(socketB).emit('chat:matched', infoForB);
+    io.to(socketA).emit('chat:counts', { you: 0, stranger: 0 });
+    io.to(socketB).emit('chat:counts', { you: 0, stranger: 0 });
+    return true;
+  }
+
+  function teardownRoomForSocket(
+    socketId: string,
+    reason: 'stranger_left' | 'reported' | 'blocked',
+  ) {
+    const roomId = roomBySocketId.get(socketId);
+    if (!roomId) return;
+
+    const room = roomsById.get(roomId);
+    roomsById.delete(roomId);
+
+    if (!room) {
+      roomBySocketId.delete(socketId);
+      return;
+    }
+
+    const peerId = getPeerSocketId(room, socketId);
+    roomBySocketId.delete(socketId);
+    roomBySocketId.delete(peerId);
+
+    // Ephemeral cleanup: messages, reveal state, and game timers are immediately discarded
+    if (room.triviaAdvanceTimer) {
+      clearTimeout(room.triviaAdvanceTimer);
+      room.triviaAdvanceTimer = null;
+    }
+    room.game = null;
+    room.revealRequests.clear();
+    room.usedIcebreakers.clear();
+    room.messages.clear();
+
+    const peerSocket = io.sockets.sockets.get(peerId);
+    if (peerSocket) {
+      peerSocket.emit('chat:ended', { roomId, reason });
+    }
+  }
+
+  function registerSocketIdentity(socketId: string, token: string) {
+    const prevToken = tokenBySocketId.get(socketId);
+    if (prevToken && prevToken !== token) {
+      const prevSet = socketIdsByToken.get(prevToken);
+      if (prevSet) {
+        prevSet.delete(socketId);
+        if (prevSet.size === 0) socketIdsByToken.delete(prevToken);
+      }
+      notifyWatchersOfToken(io, prevToken);
+    }
+
+    tokenBySocketId.set(socketId, token);
+    let set = socketIdsByToken.get(token);
+    if (!set) {
+      set = new Set();
+      socketIdsByToken.set(token, set);
+    }
+    set.add(socketId);
+    notifyWatchersOfToken(io, token);
+  }
+
+  io.on('connection', (socket) => {
+    broadcastOnlineCount();
+
+    socket.on('stats:request', () => {
+      if (!statsRequestLimiter.allow(socket.id)) return;
+      socket.emit('stats:online', { onlineCount: io.engine.clientsCount });
+      socket.emit('stats:campus_pulse', getCampusPulsePayload());
+    });
+
+    socket.on('preferences:update', (rawPayload: unknown) => {
+      if (!prefsUpdateLimiter.allow(socket.id)) return;
+      const rawPrefs =
+        isPlainObject(rawPayload) && 'preferences' in rawPayload
+          ? rawPayload.preferences
+          : rawPayload;
+      const sanitized = sanitizePreferences(rawPrefs);
+      lastPrefsBySocketId.set(socket.id, sanitized);
+      broadcastCampusPulse(false);
+    });
+
+    socket.on('identity:register', (payload: unknown) => {
+      if (!identityLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      if (isValidToken(payload.token)) {
+        registerSocketIdentity(socket.id, payload.token);
+      }
+      const watchlist = new Set<string>();
+      if (Array.isArray(payload.friendTokens)) {
+        const limit = Math.min(payload.friendTokens.length, MAX_WATCHLIST_SCAN);
+        for (let i = 0; i < limit; i++) {
+          const ft = payload.friendTokens[i];
+          if (isValidToken(ft)) {
+            watchlist.add(ft);
+            if (watchlist.size >= MAX_WATCHLIST_SIZE) break;
+          }
+        }
+      }
+      friendWatchlistBySocketId.set(socket.id, watchlist);
+      emitFriendStatuses(io, socket.id);
+    });
+
+    socket.on('friends:watch', (payload: unknown) => {
+      if (!identityLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const watchlist = new Set<string>();
+      if (Array.isArray(payload.friendTokens)) {
+        const limit = Math.min(payload.friendTokens.length, MAX_WATCHLIST_SCAN);
+        for (let i = 0; i < limit; i++) {
+          const ft = payload.friendTokens[i];
+          if (isValidToken(ft)) {
+            watchlist.add(ft);
+            if (watchlist.size >= MAX_WATCHLIST_SIZE) break;
+          }
+        }
+      }
+      friendWatchlistBySocketId.set(socket.id, watchlist);
+      emitFriendStatuses(io, socket.id);
+    });
+
+    socket.on('queue:join', async (rawPayload: unknown) => {
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+
+      if (clientIp !== 'unknown' && !ipQueueLimiter.allow(clientIp)) {
+        socket.emit('queue:error', {
+          message: 'Too many match requests. Please wait a few seconds and try again.',
+        });
+        return;
+      }
+
+      const epoch = bumpQueueEpoch(socket.id);
+      const isWrappedPayload =
+        isPlainObject(rawPayload) &&
+        ('preferences' in rawPayload || 'turnstileToken' in rawPayload);
+
+      const rawPrefs = isWrappedPayload
+        ? (rawPayload as { preferences?: unknown }).preferences
+        : rawPayload;
+      const turnstileToken = isWrappedPayload
+        ? (rawPayload as { turnstileToken?: unknown }).turnstileToken
+        : undefined;
+
+      // Optional Cloudflare Turnstile verification (active when TURNSTILE_SECRET_KEY is set)
+      if (TURNSTILE_SECRET_KEY) {
+        const now = Date.now();
+        const verifiedAt = verifiedTurnstileBySocketId.get(socket.id) ?? 0;
+        const hasFreshSessionVerification =
+          now - verifiedAt < TURNSTILE_VERIFIED_TTL_MS;
+        const hasIncomingToken =
+          typeof turnstileToken === 'string' && turnstileToken.trim().length > 0;
+
+        if (hasIncomingToken || !hasFreshSessionVerification) {
+          const check = await verifyTurnstileToken(
+            turnstileToken,
+            TURNSTILE_SECRET_KEY,
+            clientIp,
+          );
+          if (!check.ok) {
+            socket.emit('queue:error', {
+              message:
+                check.error ??
+                'Please complete the human verification check to start chatting.',
+              requiresTurnstile: true,
+            });
+            return;
+          }
+          verifiedTurnstileBySocketId.set(socket.id, now);
+        }
+      }
+
+      // Abort if user canceled, started a newer queue request, or disconnected while Turnstile ran
+      if (
+        !socket.connected ||
+        queueRequestEpochBySocketId.get(socket.id) !== epoch
+      ) {
+        return;
+      }
+
+      clearFallbackTimer(socket.id);
+      teardownRoomForSocket(socket.id, 'stranger_left');
+
+      const prefs = sanitizePreferences(rawPrefs);
+      lastPrefsBySocketId.set(socket.id, prefs);
+      broadcastCampusPulse(false);
+      const userToken = getTokenForSocket(socket.id);
+      const outcome = matchmaker.enqueue(
+        socket.id,
+        prefs,
+        Date.now(),
+        userToken,
+        isPairBlocked,
+      );
+
+      if (outcome.matched) {
+        finalizeMatch(
+          outcome.roomId,
+          outcome.entryA.socketId,
+          outcome.entryB.socketId,
+          outcome.entryA.prefs,
+          outcome.entryB.prefs,
+          outcome.infoForA,
+          outcome.infoForB,
+          false,
+        );
+        return;
+      }
+
+      socket.emit('queue:waiting', { preferences: prefs });
+
+      const timer = setTimeout(() => {
+        fallbackTimersBySocket.delete(socket.id);
+        if (!socket.connected || !matchmaker.has(socket.id)) return;
+
+        const fallbackOutcome = matchmaker.tryMatchWithFallback(
+          socket.id,
+          Date.now(),
+          isPairBlocked,
+        );
+        if (fallbackOutcome.matched) {
+          finalizeMatch(
+            fallbackOutcome.roomId,
+            fallbackOutcome.entryA.socketId,
+            fallbackOutcome.entryB.socketId,
+            fallbackOutcome.entryA.prefs,
+            fallbackOutcome.entryB.prefs,
+            fallbackOutcome.infoForA,
+            fallbackOutcome.infoForB,
+            false,
+          );
+        }
+      }, FALLBACK_MATCH_MS);
+
+      fallbackTimersBySocket.set(socket.id, timer);
+    });
+
+    socket.on('queue:leave', () => {
+      bumpQueueEpoch(socket.id);
+      clearFallbackTimer(socket.id);
+      matchmaker.remove(socket.id);
+    });
+
+    socket.on('chat:message', (payload: unknown) => {
+      if (!isPlainObject(payload)) return;
+        const roomId = roomBySocketId.get(socket.id);
+        if (!roomId) return;
+        const room = roomsById.get(roomId);
+        if (!room) return;
+
+        const now = Date.now();
+        const safetyState = getSafetyState(socket.id, now);
+
+        if (safetyState.cooldownUntil !== null && now < safetyState.cooldownUntil) {
+          const cooldownPayload: SafetyWarningPayload = {
+            message: SAFETY_WARNING_MESSAGE,
+            strikes: safetyState.strikes,
+            maxStrikes: STRIKE_LIMIT,
+            cooldownUntil: safetyState.cooldownUntil,
+          };
+          socket.emit('chat:safety_warning', cooldownPayload);
+          return;
+        }
+
+        const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+        if (
+          !checkRateLimit(socket.id, now) ||
+          (clientIp !== 'unknown' && !ipMessageLimiter.allow(clientIp, now))
+        ) {
+          socket.emit('chat:error', {
+            message: 'You are sending messages too fast. Please wait a moment.',
+          });
+          return;
+        }
+
+        const validation = validateMessageText(payload?.text);
+        if (!validation.ok) {
+          socket.emit('chat:error', { message: validation.error });
+          return;
+        }
+
+        const filtered = filterMessageWithServerRules(validation.text);
+
+        if (filtered.triggered) {
+          safetyState.strikes += 1;
+          if (safetyState.strikes >= STRIKE_LIMIT) {
+            safetyState.cooldownUntil = now + COOLDOWN_DURATION_MS;
+            io.to(getPeerSocketId(room, socket.id)).emit('chat:typing', {
+              isTyping: false,
+            });
+          }
+          const warningPayload: SafetyWarningPayload = {
+            message: SAFETY_WARNING_MESSAGE,
+            strikes: safetyState.strikes,
+            maxStrikes: STRIKE_LIMIT,
+            cooldownUntil: safetyState.cooldownUntil,
+          };
+          socket.emit('chat:safety_warning', warningPayload);
+        }
+
+        const peerId = getPeerSocketId(room, socket.id);
+        const messageId = isValidEntityId(payload.clientMessageId)
+          ? payload.clientMessageId
+          : `msg_${now}_${Math.random().toString(36).slice(2, 8)}`;
+
+        if (room.messages.has(messageId)) return;
+
+        let replyTarget: StoredMessage | undefined;
+        if (isValidEntityId(payload.replyToId)) {
+          replyTarget = room.messages.get(payload.replyToId);
+        }
+
+        const stored: StoredMessage = {
+          id: messageId,
+          senderSocketId: socket.id,
+          text: filtered.sanitizedText,
+          timestamp: now,
+          reactionsBySocket: {},
+        };
+
+        room.messages.set(messageId, stored);
+        if (room.messages.size > MAX_ROOM_MESSAGES_TRACKED) {
+          const oldestKey = room.messages.keys().next().value;
+          if (oldestKey) room.messages.delete(oldestKey);
+        }
+
+        // Increment per-participant message count for Mutual Friend unlock
+        room.sentCountsBySocket[socket.id] =
+          (room.sentCountsBySocket[socket.id] ?? 0) + 1;
+
+        const replyForSender = replyTarget
+          ? {
+              id: replyTarget.id,
+              sender: (replyTarget.senderSocketId === 'system'
+                ? 'system'
+                : replyTarget.senderSocketId === socket.id
+                  ? 'you'
+                  : 'stranger') as 'you' | 'stranger' | 'system',
+              text: truncateSnippet(replyTarget.text),
+            }
+          : undefined;
+
+        const replyForPeer = replyTarget
+          ? {
+              id: replyTarget.id,
+              sender: (replyTarget.senderSocketId === 'system'
+                ? 'system'
+                : replyTarget.senderSocketId === peerId
+                  ? 'you'
+                  : 'stranger') as 'you' | 'stranger' | 'system',
+              text: truncateSnippet(replyTarget.text),
+            }
+          : undefined;
+
+        socket.emit('chat:message', {
+          id: stored.id,
+          sender: 'you',
+          text: stored.text,
+          timestamp: stored.timestamp,
+          replyTo: replyForSender,
+          reactions: {},
+        });
+
+        io.to(peerId).emit('chat:message', {
+          id: stored.id,
+          sender: 'stranger',
+          text: stored.text,
+          timestamp: stored.timestamp,
+          replyTo: replyForPeer,
+          reactions: {},
+        });
+
+        socket.emit('chat:counts', {
+          you: room.sentCountsBySocket[socket.id] ?? 0,
+          stranger: room.sentCountsBySocket[peerId] ?? 0,
+        });
+        io.to(peerId).emit('chat:counts', {
+          you: room.sentCountsBySocket[peerId] ?? 0,
+          stranger: room.sentCountsBySocket[socket.id] ?? 0,
+        });
+      },
+    );
+
+    socket.on('chat:typing', (payload: unknown) => {
+      if (!typingLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const safetyState = getSafetyState(socket.id);
+      if (safetyState.cooldownUntil !== null) return;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('chat:typing', {
+        isTyping: Boolean(payload.isTyping),
+      });
+    });
+
+    socket.on('chat:react', (payload: unknown) => {
+      if (!reactionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      if (
+        !isValidEntityId(payload.messageId) ||
+        !isValidReaction(payload.emoji)
+      ) {
+        return;
+      }
+
+      const msg = room.messages.get(payload.messageId);
+      if (!msg) return;
+
+        if (msg.reactionsBySocket[socket.id] === payload.emoji) {
+          delete msg.reactionsBySocket[socket.id];
+        } else {
+          msg.reactionsBySocket[socket.id] = payload.emoji;
+        }
+
+        const peerId = getPeerSocketId(room, socket.id);
+
+        socket.emit('chat:reaction', {
+          messageId: msg.id,
+          reactions: {
+            you: msg.reactionsBySocket[socket.id],
+            stranger: msg.reactionsBySocket[peerId],
+          },
+        });
+
+        io.to(peerId).emit('chat:reaction', {
+          messageId: msg.id,
+          reactions: {
+            you: msg.reactionsBySocket[peerId],
+            stranger: msg.reactionsBySocket[socket.id],
+          },
+        });
+      },
+    );
+
+    // Mutual "Stay in Touch" Friend Request (unlocked only after 10+ messages each)
+    socket.on('friend:request', () => {
+      if (!friendActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || room.friendsLinked) return;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      const myCount = room.sentCountsBySocket[socket.id] ?? 0;
+      const peerCount = room.sentCountsBySocket[peerId] ?? 0;
+
+      if (
+        myCount < FRIEND_UNLOCK_THRESHOLD ||
+        peerCount < FRIEND_UNLOCK_THRESHOLD
+      ) {
+        socket.emit('chat:error', {
+          message: `Both students need to send at least ${FRIEND_UNLOCK_THRESHOLD} messages each to add as a friend.`,
+        });
+        return;
+      }
+
+      room.friendRequests.add(socket.id);
+
+      if (room.friendRequests.has(peerId)) {
+        room.friendsLinked = true;
+        const myToken = getTokenForSocket(socket.id);
+        const peerToken = getTokenForSocket(peerId);
+        const myPrefs = room.prefsBySocket[socket.id] ?? DEFAULT_PREFERENCES;
+        const peerPrefs = room.prefsBySocket[peerId] ?? DEFAULT_PREFERENCES;
+        const now = Date.now();
+
+        socket.emit('friend:accepted', {
+          token: peerToken,
+          institute:
+            peerPrefs.institute !== ANY_INSTITUTE ? peerPrefs.institute : null,
+          department:
+            peerPrefs.department !== 'Any Department'
+              ? peerPrefs.department
+              : null,
+          shift: peerPrefs.shift !== 'Any' ? peerPrefs.shift : null,
+          addedAt: now,
+        });
+
+        io.to(peerId).emit('friend:accepted', {
+          token: myToken,
+          institute:
+            myPrefs.institute !== ANY_INSTITUTE ? myPrefs.institute : null,
+          department:
+            myPrefs.department !== 'Any Department' ? myPrefs.department : null,
+          shift: myPrefs.shift !== 'Any' ? myPrefs.shift : null,
+          addedAt: now,
+        });
+      } else {
+        socket.emit('friend:request_sent');
+        io.to(peerId).emit('friend:request_received');
+      }
+    });
+
+    socket.on('friend:decline', () => {
+      if (!friendActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      room.friendRequests.delete(peerId);
+      io.to(peerId).emit('friend:declined');
+    });
+
+    // Private direct chat room invite between saved mutual friends
+    socket.on('friend:invite', (payload: unknown) => {
+      if (!inviteLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      if (!isValidToken(payload.friendToken)) return;
+      const myToken = getTokenForSocket(socket.id);
+      if (payload.friendToken === myToken) return;
+
+      if (directInvitesById.size >= MAX_PENDING_INVITES) {
+        socket.emit('friend:invite_error', {
+          message: 'Direct invites are busy right now. Please try again shortly.',
+        });
+        return;
+      }
+
+      if (isPairBlocked(myToken, payload.friendToken)) {
+        socket.emit('friend:invite_error', {
+          message: 'Unable to connect with this user right now.',
+        });
+        return;
+      }
+
+      const targetSocketId = getOnlineSocketForToken(payload.friendToken);
+      if (!targetSocketId) {
+        socket.emit('friend:invite_error', {
+          message: 'Your friend is currently offline.',
+        });
+        return;
+      }
+
+      const myPrefs = lastPrefsBySocketId.get(socket.id) ?? DEFAULT_PREFERENCES;
+      const inviteId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+
+      directInvitesById.set(inviteId, {
+        inviteId,
+        fromSocketId: socket.id,
+        fromToken: myToken,
+        toSocketId: targetSocketId,
+        toToken: payload.friendToken,
+        createdAt: Date.now(),
+      });
+
+      const invitePayload: DirectChatInvite = {
+        inviteId,
+        fromToken: myToken,
+        institute:
+          myPrefs.institute !== ANY_INSTITUTE ? myPrefs.institute : null,
+        department:
+          myPrefs.department !== 'Any Department' ? myPrefs.department : null,
+        shift: myPrefs.shift !== 'Any' ? myPrefs.shift : null,
+      };
+
+      socket.emit('friend:invite_sent', {
+        inviteId,
+        friendToken: payload.friendToken,
+      });
+      io.to(targetSocketId).emit('friend:invite_received', invitePayload);
+    });
+
+    socket.on('friend:invite_accept', (payload: unknown) => {
+      if (!inviteLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      if (!isValidEntityId(payload.inviteId)) return;
+      const invite = directInvitesById.get(payload.inviteId);
+      if (!invite || invite.toSocketId !== socket.id) return;
+      directInvitesById.delete(payload.inviteId);
+
+      if (Date.now() - invite.createdAt >= DIRECT_INVITE_TTL_MS) {
+        socket.emit('friend:invite_error', {
+          message: 'That invite expired. Ask your friend to send a new one.',
+        });
+        return;
+      }
+
+      if (isPairBlocked(invite.fromToken, invite.toToken)) {
+        socket.emit('friend:invite_error', {
+          message: 'Unable to connect with this user right now.',
+        });
+        return;
+      }
+
+      const fromSocket = io.sockets.sockets.get(invite.fromSocketId);
+      if (!fromSocket || !fromSocket.connected) {
+        socket.emit('friend:invite_error', {
+          message: 'Your friend went offline.',
+        });
+        return;
+      }
+
+      bumpQueueEpoch(invite.fromSocketId);
+      bumpQueueEpoch(socket.id);
+      teardownRoomForSocket(invite.fromSocketId, 'stranger_left');
+      teardownRoomForSocket(socket.id, 'stranger_left');
+
+      const prefsA =
+        lastPrefsBySocketId.get(invite.fromSocketId) ?? DEFAULT_PREFERENCES;
+      const prefsB = lastPrefsBySocketId.get(socket.id) ?? DEFAULT_PREFERENCES;
+      const roomId = `direct_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      finalizeMatch(
+        roomId,
+        invite.fromSocketId,
+        socket.id,
+        prefsA,
+        prefsB,
+        buildMatchInfo(roomId, prefsA, prefsB, false, true),
+        buildMatchInfo(roomId, prefsB, prefsA, false, true),
+        true,
+      );
+    });
+
+    socket.on('friend:invite_decline', (payload: unknown) => {
+      if (!inviteLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      if (!isValidEntityId(payload.inviteId)) return;
+      const invite = directInvitesById.get(payload.inviteId);
+      if (!invite || invite.toSocketId !== socket.id) return;
+      directInvitesById.delete(payload.inviteId);
+      io.to(invite.fromSocketId).emit('friend:invite_declined', {
+        inviteId: invite.inviteId,
+        friendToken: invite.toToken,
+      });
+    });
+
+    // Synchronized Polytechnic Icebreaker Deck (drops prompt card into both chats)
+    socket.on('chat:icebreaker', () => {
+      if (!icebreakerLimiter.allow(socket.id)) {
+        socket.emit('chat:error', {
+          message: 'Please wait a moment before drawing another icebreaker.',
+        });
+        return;
+      }
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const now = Date.now();
+      if (now - room.lastIcebreakerAt < 1500) {
+        socket.emit('chat:error', {
+          message: 'Please wait a moment before drawing another icebreaker.',
+        });
+        return;
+      }
+      room.lastIcebreakerAt = now;
+
+      const prompt = pickNextIcebreaker(room.usedIcebreakers);
+      const messageId = `ib_${now}_${Math.random().toString(36).slice(2, 7)}`;
+
+      room.messages.set(messageId, {
+        id: messageId,
+        senderSocketId: 'system',
+        text: prompt.text,
+        timestamp: now,
+        reactionsBySocket: {},
+      });
+
+      const payload = {
+        id: messageId,
+        sender: 'system' as const,
+        kind: 'icebreaker' as const,
+        icebreakerCategory: prompt.category,
+        text: prompt.text,
+        timestamp: now,
+        reactions: {},
+      };
+
+      const [sockA, sockB] = room.participants;
+      io.to(sockA).emit('chat:message', payload);
+      io.to(sockB).emit('chat:message', payload);
+    });
+
+    // Double-Blind Mutual Reveal Card (ONLY reveals when BOTH students accept)
+    socket.on('reveal:request', () => {
+      if (!revealLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || room.campusRevealed) return;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      room.revealRequests.add(socket.id);
+
+      if (room.revealRequests.has(peerId)) {
+        room.campusRevealed = true;
+        const myPrefs = room.prefsBySocket[socket.id] ?? DEFAULT_PREFERENCES;
+        const peerPrefs = room.prefsBySocket[peerId] ?? DEFAULT_PREFERENCES;
+        const now = Date.now();
+
+        const forSelf: CampusRevealPayload = {
+          you: {
+            institute: myPrefs.institute,
+            department: myPrefs.department,
+            shift: myPrefs.shift,
+          },
+          stranger: {
+            institute: peerPrefs.institute,
+            department: peerPrefs.department,
+            shift: peerPrefs.shift,
+          },
+          revealedAt: now,
+        };
+
+        const forPeer: CampusRevealPayload = {
+          you: forSelf.stranger,
+          stranger: forSelf.you,
+          revealedAt: now,
+        };
+
+        socket.emit('reveal:completed', forSelf);
+        io.to(peerId).emit('reveal:completed', forPeer);
+      } else {
+        socket.emit('reveal:sent');
+        io.to(peerId).emit('reveal:requested');
+      }
+    });
+
+    socket.on('reveal:decline', () => {
+      if (!revealLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || room.campusRevealed) return;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      room.revealRequests.delete(peerId);
+      room.revealRequests.delete(socket.id);
+      io.to(peerId).emit('reveal:declined');
+    });
+
+    // Live In-Chat Mini-Game Widget (Tic-Tac-Toe & 5-Question Tech/Polytechnic Trivia Duel)
+    socket.on('game:start', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const gameType = payload.gameType;
+      if (gameType !== 'tictactoe' && gameType !== 'trivia') return;
+
+      if (room.triviaAdvanceTimer) {
+        clearTimeout(room.triviaAdvanceTimer);
+        room.triviaAdvanceTimer = null;
+      }
+
+      const [sockA, sockB] = room.participants;
+      if (gameType === 'tictactoe') {
+        room.game = createTicTacToeGame(
+          sockA,
+          sockB,
+          room.game?.type === 'tictactoe' ? room.game : undefined,
+        );
+      } else {
+        room.game = createTriviaDuel(
+          sockA,
+          sockB,
+          room.game?.type === 'trivia' ? room.game : undefined,
+        );
+      }
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:ttt_move', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'tictactoe') return;
+
+      const cellIndex =
+        typeof payload.cellIndex === 'number' ? payload.cellIndex : -1;
+      const peerId = getPeerSocketId(room, socket.id);
+      const outcome = applyTicTacToeMove(
+        room.game,
+        socket.id,
+        cellIndex,
+        peerId,
+      );
+      if (!outcome.ok) {
+        socket.emit('chat:error', { message: outcome.error });
+        return;
+      }
+      room.game = outcome.state;
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:trivia_answer', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'trivia') return;
+
+      const optionIndex =
+        typeof payload.optionIndex === 'number' ? payload.optionIndex : -1;
+      const outcome = applyTriviaAnswer(
+        room.game,
+        socket.id,
+        optionIndex,
+        room.participants,
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+      emitRoomGameState(room);
+
+      if (outcome.roundResolved) {
+        if (room.triviaAdvanceTimer) clearTimeout(room.triviaAdvanceTimer);
+        room.triviaAdvanceTimer = setTimeout(() => {
+          const activeRoom = roomsById.get(roomId);
+          if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'trivia') {
+            return;
+          }
+          activeRoom.triviaAdvanceTimer = null;
+          activeRoom.game = advanceTriviaQuestion(activeRoom.game);
+          emitRoomGameState(activeRoom);
+        }, 1600);
+      }
+    });
+
+    socket.on('game:rematch', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game) return;
+
+      if (room.triviaAdvanceTimer) {
+        clearTimeout(room.triviaAdvanceTimer);
+        room.triviaAdvanceTimer = null;
+      }
+
+      const [sockA, sockB] = room.participants;
+      if (room.game.type === 'tictactoe') {
+        room.game = createTicTacToeGame(sockA, sockB, room.game);
+      } else {
+        room.game = createTriviaDuel(sockA, sockB, room.game);
+      }
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:close', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      if (room.triviaAdvanceTimer) {
+        clearTimeout(room.triviaAdvanceTimer);
+        room.triviaAdvanceTimer = null;
+      }
+      room.game = null;
+      emitRoomGameState(room);
+    });
+
+    socket.on('chat:leave', () => {
+      bumpQueueEpoch(socket.id);
+      clearFallbackTimer(socket.id);
+      matchmaker.remove(socket.id);
+      teardownRoomForSocket(socket.id, 'stranger_left');
+    });
+
+    socket.on('chat:block', () => {
+      bumpQueueEpoch(socket.id);
+      clearFallbackTimer(socket.id);
+      matchmaker.remove(socket.id);
+      const roomId = roomBySocketId.get(socket.id);
+      if (roomId) {
+        const room = roomsById.get(roomId);
+        if (room) {
+          const peerId = getPeerSocketId(room, socket.id);
+          blockPair(getTokenForSocket(socket.id), getTokenForSocket(peerId));
+        }
+      }
+      teardownRoomForSocket(socket.id, 'blocked');
+    });
+
+    socket.on('chat:report', (payload: unknown) => {
+      bumpQueueEpoch(socket.id);
+      clearFallbackTimer(socket.id);
+      matchmaker.remove(socket.id);
+
+      const rawReason = isPlainObject(payload) ? payload.reason : undefined;
+      const reason: ReportReason = isValidReportReason(rawReason)
+        ? rawReason
+        : 'Abuse or harassment';
+
+      const roomId = roomBySocketId.get(socket.id);
+      if (roomId) {
+        const room = roomsById.get(roomId);
+        if (room) {
+          const peerId = getPeerSocketId(room, socket.id);
+          const reporterToken = getTokenForSocket(socket.id);
+          const reportedToken = getTokenForSocket(peerId);
+
+          // Block pair from re-matching in this session
+          blockPair(reporterToken, reportedToken);
+
+          // Log ONLY the last 20 non-system messages of that chat to the server-side reports store
+          if (reportLimiter.allow(socket.id)) {
+            const lastMessages = Array.from(room.messages.values())
+              .filter((m) => m.senderSocketId !== 'system')
+              .slice(-MAX_REPORT_MESSAGES)
+              .map((m) => ({
+                senderRole: (m.senderSocketId === socket.id
+                  ? 'reporter'
+                  : 'reported') as 'reporter' | 'reported',
+                text: m.text,
+                timestamp: m.timestamp,
+              }));
+
+            reportsStore.push({
+              id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              createdAt: Date.now(),
+              reason,
+              reporterToken,
+              reportedToken,
+              lastMessages,
+            });
+            if (reportsStore.length > MAX_STORED_REPORTS) {
+              reportsStore.shift();
+            }
+          }
+        }
+      }
+
+      teardownRoomForSocket(socket.id, 'reported');
+    });
+
+    socket.on('disconnect', () => {
+      bumpQueueEpoch(socket.id);
+      clearFallbackTimer(socket.id);
+      matchmaker.remove(socket.id);
+      messageTimestampsBySocket.delete(socket.id);
+      safetyBySocketId.delete(socket.id);
+      friendWatchlistBySocketId.delete(socket.id);
+      lastPrefsBySocketId.delete(socket.id);
+      verifiedTurnstileBySocketId.delete(socket.id);
+      queueRequestEpochBySocketId.delete(socket.id);
+      for (const limiter of allSocketLimiters) {
+        limiter.delete(socket.id);
+      }
+
+      const clientIp = ipBySocketId.get(socket.id);
+      if (clientIp) {
+        ipBySocketId.delete(socket.id);
+        const remaining = (activeConnectionsByIp.get(clientIp) ?? 1) - 1;
+        if (remaining <= 0) {
+          activeConnectionsByIp.delete(clientIp);
+        } else {
+          activeConnectionsByIp.set(clientIp, remaining);
+        }
+      }
+
+      const token = tokenBySocketId.get(socket.id);
+      if (token) {
+        tokenBySocketId.delete(socket.id);
+        const set = socketIdsByToken.get(token);
+        if (set) {
+          set.delete(socket.id);
+          if (set.size === 0) socketIdsByToken.delete(token);
+        }
+        notifyWatchersOfToken(io, token);
+      }
+
+      for (const [id, invite] of directInvitesById.entries()) {
+        if (
+          invite.fromSocketId === socket.id ||
+          invite.toSocketId === socket.id
+        ) {
+          directInvitesById.delete(id);
+        }
+      }
+
+      teardownRoomForSocket(socket.id, 'stranger_left');
+      broadcastOnlineCount();
+    });
+  });
+
+  // Lightweight health endpoint for Nginx / Uptime Kuma / PM2 checks
+  app.get('/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      uptime: Math.floor(process.uptime()),
+      onlineCount: io.engine.clientsCount,
+    });
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      onlineCount: io.engine.clientsCount,
+      reportsQueued: reportsStore.length,
+    });
+  });
+
+  app.get('/api/config', (_req, res) => {
+    res.json({
+      turnstileRequired: Boolean(TURNSTILE_SECRET_KEY),
+    });
+  });
+
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath, { maxAge: '1h' }));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  let shuttingDown = false;
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Received ${signal}, shutting down gracefully...`);
+
+    clearInterval(gcInterval);
+    if (campusPulseTimer) {
+      clearTimeout(campusPulseTimer);
+      campusPulseTimer = null;
+    }
+    for (const timer of fallbackTimersBySocket.values()) {
+      clearTimeout(timer);
+    }
+    fallbackTimersBySocket.clear();
+    for (const room of roomsById.values()) {
+      if (room.triviaAdvanceTimer) {
+        clearTimeout(room.triviaAdvanceTimer);
+        room.triviaAdvanceTimer = null;
+      }
+    }
+
+    const forceExitTimer = setTimeout(() => {
+      console.error('Forced shutdown after timeout.');
+      process.exit(1);
+    }, 10_000);
+    forceExitTimer.unref();
+
+    io.close(() => {
+      httpServer.close(() => {
+        clearTimeout(forceExitTimer);
+        process.exit(0);
+      });
+    });
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `Polytechnic Strangers server listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'})`,
+    );
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

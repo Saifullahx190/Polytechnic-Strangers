@@ -1,0 +1,209 @@
+import { useEffect, useState } from 'react';
+import { Moon, Sun, MessageSquare } from 'lucide-react';
+import type { MatchPreferences } from '../shared/constants';
+import { getDepartmentAccent } from '../shared/departmentTheme';
+import { ANY_INSTITUTE } from '../shared/institutes';
+import type { ThemeMode } from '../hooks/useTheme';
+
+interface MatchingScreenProps {
+  onlineCount: number;
+  isSocketConnected: boolean;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  preferences: MatchPreferences;
+  onCancel: () => void;
+}
+
+export function MatchingScreen({
+  onlineCount,
+  isSocketConnected,
+  theme,
+  onToggleTheme,
+  preferences,
+  onCancel,
+}: MatchingScreenProps) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const accent = getDepartmentAccent(preferences.department);
+
+  useEffect(() => {
+    const start = Date.now();
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const mins = Math.floor(elapsedSec / 60);
+  const secs = String(elapsedSec % 60).padStart(2, '0');
+
+  const modeLabel =
+    preferences.matchMode === 'same_institute'
+      ? 'Same Institute'
+      : preferences.matchMode === 'same_department'
+        ? 'Same Department'
+        : 'Any Polytechnic';
+
+  const filterSummaryParts: string[] = [modeLabel];
+  if (preferences.institute !== ANY_INSTITUTE) {
+    filterSummaryParts.push(preferences.institute);
+  }
+  if (preferences.department !== 'Any Department') {
+    filterSummaryParts.push(preferences.department);
+  }
+  if (preferences.shift !== 'Any') {
+    filterSummaryParts.push(preferences.shift);
+  }
+
+  const hasStrictFilter =
+    (preferences.matchMode === 'same_institute' &&
+      preferences.institute !== ANY_INSTITUTE) ||
+    (preferences.matchMode === 'same_department' &&
+      preferences.department !== 'Any Department');
+
+  return (
+    <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-zinc-950/95 text-zinc-900 dark:text-zinc-100 transition-colors">
+      {/* Animated Engineering Blueprint Dot-Grid Layer */}
+      <div className="blueprint-grid-layer" aria-hidden="true" />
+
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-zinc-800/80 bg-stone-50/85 dark:bg-zinc-950/85 backdrop-blur-md">
+        <div className="max-w-5xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`w-2.5 h-2.5 rounded-sm rotate-45 shrink-0 ${accent.swatchClass}`}
+              aria-hidden="true"
+            />
+            <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
+              Polytechnic Strangers
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <div
+              className="inline-flex items-center gap-1.5 sm:gap-2 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
+              aria-live="polite"
+            >
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isSocketConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {isSocketConnected ? (
+                  <>
+                    {onlineCount} Online
+                    <span className="hidden min-[380px]:inline"> Now</span>
+                  </>
+                ) : (
+                  'Connecting…'
+                )}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label={
+                theme === 'dark'
+                  ? 'Switch to light mode'
+                  : 'Switch to dark mode'
+              }
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-5 h-5" />
+              ) : (
+                <Moon className="w-5 h-5" />
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Searching State */}
+      <main className="flex-1 flex flex-col items-center justify-center px-4 pt-12 pb-[max(3rem,env(safe-area-inset-bottom))]">
+        <div className="w-full max-w-md text-center space-y-8 animate-bubble-in">
+          {/* Dynamic Department-Tinted Concentric Radar Pulse */}
+          <div
+            className="relative mx-auto w-24 h-24 flex items-center justify-center"
+            aria-hidden="true"
+          >
+            <span
+              className="absolute inset-0 rounded-full border-2 animate-pulse-ring"
+              style={{ borderColor: `${accent.swatchHex}66` }}
+            />
+            <span
+              className="absolute inset-0 rounded-full border-2 animate-pulse-ring-delayed"
+              style={{ borderColor: `${accent.swatchHex}44` }}
+            />
+            <div
+              className={`relative w-16 h-16 rounded-2xl ${accent.solidBg} text-white flex items-center justify-center shadow-md ring-4 ${accent.ring}`}
+            >
+              <MessageSquare className="w-7 h-7" />
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+              Looking for a Polytechnic stranger...
+            </h1>
+            <p className="font-mono text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+              Searching · {mins}:{secs}
+            </p>
+          </div>
+
+          {/* Selected Filters Summary */}
+          <div className="rounded-2xl bg-white/85 dark:bg-zinc-900/80 backdrop-blur-md border border-zinc-200/90 dark:border-zinc-800 px-5 py-4 space-y-2 text-left shadow-xs">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                Active Filters
+              </p>
+              <span
+                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${accent.accentText}`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${accent.swatchClass}`}
+                  aria-hidden="true"
+                />
+                <span>{accent.shortLabel}</span>
+              </span>
+            </div>
+            <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 leading-relaxed">
+              {filterSummaryParts.join(' · ')}
+            </p>
+            {preferences.interests.length > 0 && (
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                Interests: {preferences.interests.join(', ')}
+              </p>
+            )}
+          </div>
+
+          {hasStrictFilter && elapsedSec < 5 && (
+            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              Checking for an exact match first — will widen to any student after
+              5s.
+            </p>
+          )}
+
+          {elapsedSec >= 5 && (
+            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              Waiting for another student. Tip: open a second browser tab to test
+              a live 1-on-1 chat immediately.
+            </p>
+          )}
+
+          <div>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="min-h-[44px] min-w-[140px] px-6 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white/90 dark:bg-zinc-900/90 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-800 dark:text-zinc-200 transition-all active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
