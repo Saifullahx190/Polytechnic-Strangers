@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -28,7 +28,6 @@ import { DEPARTMENTS, type Department } from '../shared/constants';
 import { ALL_INSTITUTES, ANY_INSTITUTE } from '../shared/institutes';
 import { getShortDepartmentName } from '../shared/departmentTheme';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
-import { exportConfessionCardPng } from '../utils/confessionCardExport';
 import type { ThemeMode } from '../hooks/useTheme';
 import { TurnstileWidget } from './TurnstileWidget';
 
@@ -151,6 +150,16 @@ export function ConfessionsDrawer({
   );
   const [exportToastId, setExportToastId] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const exportToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (exportToastTimerRef.current !== null) {
+        window.clearTimeout(exportToastTimerRef.current);
+        exportToastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Sync default institute/department when drawer opens
   useEffect(() => {
@@ -249,12 +258,23 @@ export function ConfessionsDrawer({
   };
 
   const handleExportPng = async (confession: CampusConfessionPublic) => {
-    const result = await exportConfessionCardPng(confession, lang);
-    if (result !== 'failed') {
-      setExportToastId(confession.id);
-      window.setTimeout(() => {
-        setExportToastId((curr) => (curr === confession.id ? null : curr));
-      }, 2800);
+    try {
+      const { exportConfessionCardPng } = await import(
+        '../utils/confessionCardExport'
+      );
+      const result = await exportConfessionCardPng(confession, lang);
+      if (result !== 'failed') {
+        setExportToastId(confession.id);
+        if (exportToastTimerRef.current !== null) {
+          window.clearTimeout(exportToastTimerRef.current);
+        }
+        exportToastTimerRef.current = window.setTimeout(() => {
+          exportToastTimerRef.current = null;
+          setExportToastId((curr) => (curr === confession.id ? null : curr));
+        }, 2800);
+      }
+    } catch {
+      // Ignore transient module load failure gracefully
     }
   };
 

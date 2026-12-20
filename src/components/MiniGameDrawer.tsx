@@ -64,7 +64,11 @@ export function MiniGameDrawer({
     setTypedInput('');
     setNowMs(Date.now());
     if (typingRoundKey && open) {
-      window.setTimeout(() => typingInputRef.current?.focus(), 40);
+      const focusTimer = window.setTimeout(
+        () => typingInputRef.current?.focus(),
+        40,
+      );
+      return () => window.clearTimeout(focusTimer);
     }
   }, [typingRoundKey, open]);
 

@@ -96,6 +96,7 @@ interface LandingScreenProps {
   onOpenConfessions: () => void;
   tongActiveCount: number;
   onOpenTongAdda: () => void;
+  onOpenToolkit: () => void;
   sponsor?: SponsorConfig | null;
 }
 
@@ -150,6 +151,7 @@ export function LandingScreen({
   onOpenConfessions,
   tongActiveCount,
   onOpenTongAdda,
+  onOpenToolkit,
   sponsor = null,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
@@ -1091,6 +1093,25 @@ export function LandingScreen({
                   </span>
                 </button>
               </div>
+
+              {/* Direct Entry Point: 100% Client-Side Offline BTEB Student Toolkit */}
+              <button
+                type="button"
+                onClick={onOpenToolkit}
+                data-testid="open-bteb-toolkit-btn"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl border border-indigo-300/75 dark:border-indigo-500/35 bg-indigo-50/70 dark:bg-indigo-950/30 hover:border-indigo-500/70 dark:hover:border-indigo-400/60 text-zinc-900 dark:text-indigo-100 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-transform active:scale-[0.99] cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <GraduationCap
+                    className="w-4 h-4 text-indigo-700 dark:text-indigo-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{s.toolkitEntryBtn}</span>
+                </span>
+                <span className="font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
+                  {s.toolkitEntrySub}
+                </span>
+              </button>
             </div>
           </section>
         </div>

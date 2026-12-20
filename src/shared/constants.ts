@@ -178,4 +178,4 @@ export interface SavedChatRecord {
   messages: ChatMessage[];
 }
 
-export type AppScreen = 'landing' | 'matching' | 'chat' | 'tong';
+export type AppScreen = 'landing' | 'matching' | 'chat' | 'tong' | 'toolkit';

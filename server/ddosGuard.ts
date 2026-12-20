@@ -227,3 +227,63 @@ export class HighShieldController {
     return Math.max(1, Math.floor(baseMax / 2));
   }
 }
+
+const STATIC_FILE_EXT_RE =
+  /\.(?:js|mjs|cjs|css|map|png|jpe?g|gif|webp|avif|svg|ico|webmanifest|xml|txt|json|woff2?|ttf|eot)$/i;
+
+/**
+ * Normalizes a request pathname safely (strips query string and trailing slash
+ * except for root `/`).
+ */
+function normalizePathname(rawPath: string): string {
+  const withoutQuery = (rawPath || '/').split('?')[0]?.split('#')[0] ?? '/';
+  if (withoutQuery.length > 1 && withoutQuery.endsWith('/')) {
+    return withoutQuery.slice(0, -1);
+  }
+  return withoutQuery || '/';
+}
+
+/**
+ * Guarantees static assets, PWA/SEO files, and SPA HTML page routes (`/`,
+ * `/toolkit`, `/admin`, `/assets/*`, `/manifest.webmanifest`, `/sw.js`,
+ * `/robots.txt`, `/sitemap.xml`, icons) are strictly exempt from HTTP API
+ * rate-limiters so shared campus Wi-Fi NAT users never hit false 429 blocks.
+ * Only `/api/*` and `/socket.io/*` endpoints are subject to rate limiting.
+ */
+export function isRateLimitExemptStaticOrPageRoute(rawPath: string): boolean {
+  const pathname = normalizePathname(rawPath);
+  if (
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/socket.io' ||
+    pathname.startsWith('/socket.io/')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Determines whether a GET request should receive the SPA `index.html` shell.
+ * Returns `true` for SPA routes (`/`, `/toolkit`, `/admin`) and `false` for
+ * `/api/*`, `/socket.io/*`, `/assets/*`, or any file path with a static asset
+ * extension so missing lazy JS chunks or unknown API routes return clean 404s.
+ */
+export function shouldServeSpaFallback(rawPath: string): boolean {
+  const pathname = normalizePathname(rawPath);
+  if (
+    pathname === '/api' ||
+    pathname.startsWith('/api/') ||
+    pathname === '/socket.io' ||
+    pathname.startsWith('/socket.io/') ||
+    pathname === '/assets' ||
+    pathname.startsWith('/assets/')
+  ) {
+    return false;
+  }
+  if (STATIC_FILE_EXT_RE.test(pathname)) {
+    return false;
+  }
+  return true;
+}
+

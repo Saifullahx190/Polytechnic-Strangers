@@ -29,7 +29,7 @@ test('TongAddaManager auto-fills up to 4 seats, creates new table on 5th student
     socketId: 's1',
     cooldownKey: '10.0.0.1',
     topic: 'general',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Dhaka Polytechnic Institute',
     now: t0,
   });
@@ -42,7 +42,7 @@ test('TongAddaManager auto-fills up to 4 seats, creates new table on 5th student
     socketId: 's2',
     cooldownKey: '10.0.0.2',
     topic: 'general',
-    department: 'Electrical Technology (EEE)',
+    department: 'Electrical',
     institute: 'Chattogram Polytechnic Institute',
     now: t0 + 100,
   });
@@ -50,7 +50,7 @@ test('TongAddaManager auto-fills up to 4 seats, creates new table on 5th student
     socketId: 's3',
     cooldownKey: '10.0.0.3',
     topic: 'general',
-    department: 'Civil Technology',
+    department: 'Civil',
     institute: 'Rajshahi Polytechnic Institute',
     now: t0 + 200,
   });
@@ -58,7 +58,7 @@ test('TongAddaManager auto-fills up to 4 seats, creates new table on 5th student
     socketId: 's4',
     cooldownKey: '10.0.0.4',
     topic: 'general',
-    department: 'Mechanical Technology',
+    department: 'Mechanical',
     institute: 'Khulna Polytechnic Institute',
     now: t0 + 300,
   });
@@ -74,7 +74,7 @@ test('TongAddaManager auto-fills up to 4 seats, creates new table on 5th student
     socketId: 's5',
     cooldownKey: '10.0.0.5',
     topic: 'general',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Sylhet Polytechnic Institute',
     now: t0 + 400,
   });
@@ -105,7 +105,7 @@ test('TongAddaManager democratic Vote Kick requires 2 distinct voters and applie
     socketId: 's1',
     cooldownKey: '10.1.0.1',
     topic: 'cst_coding',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Dhaka Polytechnic Institute',
     now: t0,
   });
@@ -113,7 +113,7 @@ test('TongAddaManager democratic Vote Kick requires 2 distinct voters and applie
     socketId: 's2',
     cooldownKey: '10.1.0.2',
     topic: 'cst_coding',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Dhaka Polytechnic Institute',
     now: t0 + 10,
   });
@@ -121,7 +121,7 @@ test('TongAddaManager democratic Vote Kick requires 2 distinct voters and applie
     socketId: 's3',
     cooldownKey: '10.1.0.3',
     topic: 'cst_coding',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Dhaka Polytechnic Institute',
     now: t0 + 20,
   });
@@ -175,7 +175,7 @@ test('TongAddaManager democratic Vote Kick requires 2 distinct voters and applie
     socketId: 's2-new',
     cooldownKey: '10.1.0.2',
     topic: 'general',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Dhaka Polytechnic Institute',
     now: t0 + 60_000,
   });
@@ -189,7 +189,7 @@ test('TongAddaManager democratic Vote Kick requires 2 distinct voters and applie
     socketId: 's2-after',
     cooldownKey: '10.1.0.2',
     topic: 'general',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Dhaka Polytechnic Institute',
     now: t0 + 60 + TONG_KICK_COOLDOWN_MS + 1_000,
   });
@@ -204,7 +204,7 @@ test('TongAddaManager excludeTableId switches student cleanly away from their cu
     socketId: 'a',
     cooldownKey: '10.2.0.1',
     topic: 'gaming_chill',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Any Polytechnic',
     now: t0,
   });
@@ -215,7 +215,7 @@ test('TongAddaManager excludeTableId switches student cleanly away from their cu
     socketId: 'a',
     cooldownKey: '10.2.0.1',
     topic: 'gaming_chill',
-    department: 'Computer Science & Technology (CST)',
+    department: 'CST / Computer',
     institute: 'Any Polytechnic',
     excludeTableId: first.tableId,
     now: t0 + 100,

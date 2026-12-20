@@ -114,6 +114,19 @@ export const BlueprintSketchpad: React.FC<BlueprintSketchpadProps> = ({
     redraw();
   }, [redraw]);
 
+  // Release canvas backing store and drawing refs on unmount
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    return () => {
+      isDrawingRef.current = false;
+      activePointsRef.current = [];
+      if (canvas) {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
+    };
+  }, []);
+
   const flushChunk = useCallback(
     (keepOverlapPoint: boolean) => {
       const pts = activePointsRef.current;

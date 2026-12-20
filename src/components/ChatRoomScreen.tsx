@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -73,8 +73,18 @@ import type { ThemeMode } from '../hooks/useTheme';
 import { useVisualViewport } from '../hooks/useVisualViewport';
 import { MessageBubble } from './MessageBubble';
 import { CampusRevealCard } from './CampusRevealCard';
-import { MiniGameDrawer } from './MiniGameDrawer';
-import { BlueprintSketchpad } from './BlueprintSketchpad';
+import { BlueprintLazyFallback } from './BlueprintLazyFallback';
+
+const LazyMiniGameDrawer = lazy(() =>
+  import('./MiniGameDrawer').then((m) => ({
+    default: m.MiniGameDrawer,
+  })),
+);
+const LazyBlueprintSketchpad = lazy(() =>
+  import('./BlueprintSketchpad').then((m) => ({
+    default: m.BlueprintSketchpad,
+  })),
+);
 
 export type FriendRequestState =
   | 'idle'
@@ -1054,32 +1064,52 @@ export function ChatRoomScreen({
           )}
       </header>
 
-      {/* Collapsible Live In-Chat Mini-Game Drawer (Tic-Tac-Toe, Tech Quiz Duel, Speed Typing Sprint, Truth or Dare & Vibe Check) */}
-      <MiniGameDrawer
-        open={gameDrawerOpen}
-        game={roomGame}
-        disabled={strangerDisconnected}
-        onStartGame={onStartGame}
-        onTicTacToeMove={onTicTacToeMove}
-        onTriviaAnswer={onTriviaAnswer}
-        onTypingProgress={onTypingProgress}
-        onTruthOrDareSpin={onTruthOrDareSpin}
-        onVibeCheckAnswer={onVibeCheckAnswer}
-        onRematch={onGameRematch}
-        onCloseGameForRoom={onCloseGameForRoom}
-        onCollapse={onCollapseGameDrawer}
-      />
+      {/* Collapsible Live In-Chat Mini-Game Drawer (lazy-loaded on demand) */}
+      {gameDrawerOpen && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="inline"
+              label="Loading Mini-Games…"
+            />
+          }
+        >
+          <LazyMiniGameDrawer
+            open={gameDrawerOpen}
+            game={roomGame}
+            disabled={strangerDisconnected}
+            onStartGame={onStartGame}
+            onTicTacToeMove={onTicTacToeMove}
+            onTriviaAnswer={onTriviaAnswer}
+            onTypingProgress={onTypingProgress}
+            onTruthOrDareSpin={onTruthOrDareSpin}
+            onVibeCheckAnswer={onVibeCheckAnswer}
+            onRematch={onGameRematch}
+            onCloseGameForRoom={onCloseGameForRoom}
+            onCollapse={onCollapseGameDrawer}
+          />
+        </Suspense>
+      )}
 
-      {/* Collapsible Live Shared Blueprint Sketchpad */}
+      {/* Collapsible Live Shared Blueprint Sketchpad (lazy-loaded on demand) */}
       {sketchpadOpen && !strangerDisconnected && (
-        <BlueprintSketchpad
-          strokes={sketchStrokes}
-          disabled={strangerDisconnected || !isSocketConnected}
-          lang={lang}
-          onEmitStroke={onEmitStroke}
-          onClearBoard={onClearSketchpad}
-          onClose={onCollapseSketchpad}
-        />
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="inline"
+              label="Loading Blueprint Sketchpad…"
+            />
+          }
+        >
+          <LazyBlueprintSketchpad
+            strokes={sketchStrokes}
+            disabled={strangerDisconnected || !isSocketConnected}
+            lang={lang}
+            onEmitStroke={onEmitStroke}
+            onClearBoard={onClearSketchpad}
+            onClose={onCollapseSketchpad}
+          />
+        </Suspense>
       )}
 
       {/* Reconnecting Banner when mobile internet drops */}

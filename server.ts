@@ -129,8 +129,10 @@ import {
   buildSecurityHeaders,
   isAllowedWebSocketOrigin,
   isPreviewIframeHost,
+  isRateLimitExemptStaticOrPageRoute,
   parseAllowedOrigins,
   parseMaxTotalConnections,
+  shouldServeSpaFallback,
 } from './server/ddosGuard.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1840,16 +1842,18 @@ async function startServer() {
         broadcastCampusPulse(false);
 
         const escalation = evaluateStrikeEscalation(safetyState.strikes, now);
-        safetyState.strikes = escalation.nextStrikes;
+        safetyState.strikes = escalation.strikes;
         safetyState.cooldownUntil = escalation.cooldownUntil;
 
         const warningPayload: SafetyWarningPayload = {
           message: SAFETY_WARNING_MESSAGE,
-          strikes: escalation.nextStrikes,
+          strikes: escalation.strikes,
           maxStrikes: STRIKE_LIMIT,
           cooldownUntil: escalation.cooldownUntil,
           action: escalation.action,
-          bannedUntil: escalation.bannedUntil,
+          bannedUntil: escalation.banDurationMs
+            ? now + escalation.banDurationMs
+            : null,
         };
         socket.emit('tong:safety_warning', warningPayload);
 
@@ -3596,6 +3600,12 @@ async function startServer() {
     });
   });
 
+  // Unknown /api/* endpoints always return clean JSON 404 (never SPA HTML)
+  app.use('/api', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.status(404).json({ error: 'Not found' });
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -3603,13 +3613,18 @@ async function startServer() {
       appType: 'spa',
     });
     app.use((req, res, next) => {
-      if (
-        req.path === '/' ||
-        req.path === '/index.html' ||
-        req.path === '/manifest.webmanifest' ||
-        req.path === '/sw.js'
-      ) {
-        res.setHeader('Cache-Control', 'no-cache');
+      // Static assets and SPA page routes are strictly exempt from HTTP rate limiters
+      if (isRateLimitExemptStaticOrPageRoute(req.path)) {
+        if (
+          req.path === '/' ||
+          req.path === '/toolkit' ||
+          req.path === '/admin' ||
+          req.path === '/index.html' ||
+          req.path === '/manifest.webmanifest' ||
+          req.path === '/sw.js'
+        ) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
       }
       next();
     });
@@ -3618,7 +3633,7 @@ async function startServer() {
     const distPath = path.resolve(__dirname, 'dist');
     const assetsPath = path.join(distPath, 'assets');
 
-    // Hashed Vite assets: aggressive 1-year immutable caching
+    // Hashed Vite lazy chunks & assets: aggressive 1-year immutable caching (zero rate limiting)
     app.use(
       '/assets',
       express.static(assetsPath, {
@@ -3642,6 +3657,18 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'manifest.webmanifest'));
     });
 
+    app.get('/robots.txt', (_req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.sendFile(path.join(distPath, 'robots.txt'));
+    });
+
+    app.get('/sitemap.xml', (_req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.sendFile(path.join(distPath, 'sitemap.xml'));
+    });
+
     app.use(
       express.static(distPath, {
         index: false,
@@ -3649,7 +3676,11 @@ async function startServer() {
       }),
     );
 
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (!shouldServeSpaFallback(req.path)) {
+        res.status(404).end();
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });

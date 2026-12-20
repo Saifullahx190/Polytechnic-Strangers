@@ -168,6 +168,51 @@ export interface UiStrings {
   tongSafetyBarHint: string;
   tongPlaceholder: string;
   tongSeatTapHint: string;
+  // BTEB Student Toolkit (CGPA Calculator + Polytechnic ID Flex Card)
+  toolkitEntryBtn: string;
+  toolkitEntrySub: string;
+  toolkitTitle: string;
+  toolkitSubtitle: string;
+  toolkitOfflineNote: string;
+  toolkitTabCgpa: string;
+  toolkitTabFlex: string;
+  toolkitProbidhan2022: string;
+  toolkitProbidhan2016: string;
+  toolkitSemesterLabel: string;
+  toolkitWeightLabel: string;
+  toolkitGpaPlaceholder: string;
+  toolkitInvalidGpa: string;
+  toolkitClearAll: string;
+  toolkitLoadSample: string;
+  toolkitCumulativeCgpa: string;
+  toolkitFinalCgpa: string;
+  toolkitEarnedTotal: string;
+  toolkitCompletedWeight: string;
+  toolkitBtebGrade: string;
+  toolkitTargetTitle: string;
+  toolkitTargetSub: string;
+  toolkitTargetLabel: string;
+  toolkitTargetAchievable: string;
+  toolkitTargetImpossible: string;
+  toolkitTargetSecured: string;
+  toolkitTargetCompleted: string;
+  toolkitTargetEmpty: string;
+  toolkitTargetInvalid: string;
+  toolkitMaxPossible: string;
+  toolkitCardOptionalMeta: string;
+  toolkitExportCgpaBtn: string;
+  toolkitShareBtn: string;
+  toolkitCardSavedNotice: string;
+  toolkitCardSharedNotice: string;
+  toolkitFlexTitle: string;
+  toolkitFlexSub: string;
+  toolkitFlexCodenameLabel: string;
+  toolkitFlexCodenameHint: string;
+  toolkitFlexSemesterLabel: string;
+  toolkitFlexMottoLabel: string;
+  toolkitFlexPreviewLabel: string;
+  toolkitExportFlexBtn: string;
+  toolkitBackToChat: string;
 }
 
 const EN_STRINGS: UiStrings = {
@@ -334,6 +379,52 @@ const EN_STRINGS: UiStrings = {
   tongSafetyBarHint: 'Tap any other seat above to vote-kick disruptive behavior.',
   tongPlaceholder: 'Chat with the table…',
   tongSeatTapHint: 'Tap seat to moderate',
+  toolkitEntryBtn: '🎓 BTEB Toolkit / CGPA',
+  toolkitEntrySub: 'Offline',
+  toolkitTitle: 'BTEB Student Toolkit',
+  toolkitSubtitle:
+    'Official Probidhan 2022 & 2016 CGPA Calculator, Target Planner & 9:16 Polytechnic ID Flex Card',
+  toolkitOfflineNote: '100% client-side · Works offline · Zero data uploaded',
+  toolkitTabCgpa: 'CGPA Calculator',
+  toolkitTabFlex: 'Polytechnic ID Flex Card',
+  toolkitProbidhan2022: 'Probidhan 2022',
+  toolkitProbidhan2016: 'Probidhan 2016',
+  toolkitSemesterLabel: 'Semester',
+  toolkitWeightLabel: 'Weight',
+  toolkitGpaPlaceholder: '0.00–4.00',
+  toolkitInvalidGpa: 'Enter 0.00 to 4.00',
+  toolkitClearAll: 'Clear',
+  toolkitLoadSample: 'Demo Fill',
+  toolkitCumulativeCgpa: 'Cumulative CGPA',
+  toolkitFinalCgpa: 'Final Weighted CGPA',
+  toolkitEarnedTotal: 'Earned 8-Sem Total',
+  toolkitCompletedWeight: 'Completed Weight',
+  toolkitBtebGrade: 'BTEB Grade',
+  toolkitTargetTitle: 'Target CGPA Planner',
+  toolkitTargetSub: 'Find the average GPA needed across your remaining semesters',
+  toolkitTargetLabel: 'Desired Final CGPA',
+  toolkitTargetAchievable: 'Required avg GPA in remaining semesters',
+  toolkitTargetImpossible: 'Target exceeds 4.00 scale',
+  toolkitTargetSecured: 'Already secured with your completed semesters!',
+  toolkitTargetCompleted: 'All 8 semesters entered — your final CGPA is complete.',
+  toolkitTargetEmpty: 'Enter a target like 3.50 or 3.75 to see your roadmap.',
+  toolkitTargetInvalid: 'Target CGPA must be between 0.00 and 4.00.',
+  toolkitMaxPossible: 'Max possible final CGPA',
+  toolkitCardOptionalMeta: 'Optional Campus Badge on PNG (Zero Name Stored)',
+  toolkitExportCgpaBtn: 'Save 4:5 CGPA Card (PNG)',
+  toolkitShareBtn: 'Share PNG',
+  toolkitCardSavedNotice: 'Blueprint PNG card saved to your device!',
+  toolkitCardSharedNotice: 'Blueprint PNG card shared!',
+  toolkitFlexTitle: 'Polytechnic ID Flex Card',
+  toolkitFlexSub:
+    'Create a 9:16 Dark Blueprint Story card for Facebook Stories & Polytechnic groups',
+  toolkitFlexCodenameLabel: 'Anonymous Codename',
+  toolkitFlexCodenameHint: 'No phone numbers, links, @handles, or real names.',
+  toolkitFlexSemesterLabel: 'Current Semester',
+  toolkitFlexMottoLabel: 'Polytechnic Motto / Tagline',
+  toolkitFlexPreviewLabel: 'Live 9:16 Story Preview',
+  toolkitExportFlexBtn: 'Download 9:16 Story PNG',
+  toolkitBackToChat: 'Back to Chat',
 };
 
 const BN_STRINGS: UiStrings = {
@@ -500,6 +591,52 @@ const BN_STRINGS: UiStrings = {
   tongSafetyBarHint: 'অশালীন আচরণে উপরের সিট ব্যাজে ট্যাপ করে ভোট-কিক করুন।',
   tongPlaceholder: 'টেবিলে মেসেজ লিখুন…',
   tongSeatTapHint: 'মডারেট করতে ট্যাপ',
+  toolkitEntryBtn: '🎓 বিটিইবি টুলকিট / সিজিপিএ',
+  toolkitEntrySub: 'অফলাইন',
+  toolkitTitle: 'বিটিইবি স্টুডেন্ট টুলকিট',
+  toolkitSubtitle:
+    'অফিশিয়াল প্রবিধান ২০২২ ও ২০১৬ সিজিপিএ ক্যালকুলেটর, টার্গেট প্ল্যানার ও ৯:১৬ পলিটেকনিক আইডি ফ্লেক্স কার্ড',
+  toolkitOfflineNote: '১০০% অফলাইন রেডি · কোনো তথ্য সার্ভারে যায় না',
+  toolkitTabCgpa: 'সিজিপিএ ক্যালকুলেটর',
+  toolkitTabFlex: 'পলিটেকনিক আইডি কার্ড',
+  toolkitProbidhan2022: 'প্রবিধান ২০২২',
+  toolkitProbidhan2016: 'প্রবিধান ২০১৬',
+  toolkitSemesterLabel: 'সেমিস্টার',
+  toolkitWeightLabel: 'ওয়েট',
+  toolkitGpaPlaceholder: '০.০০–৪.০০',
+  toolkitInvalidGpa: '০.০০ থেকে ৪.০০ লিখুন',
+  toolkitClearAll: 'রিসেট',
+  toolkitLoadSample: 'ডেমো দেখুন',
+  toolkitCumulativeCgpa: 'বর্তমান সিজিপিএ',
+  toolkitFinalCgpa: 'চূড়ান্ত ওয়েটেড সিজিপিএ',
+  toolkitEarnedTotal: '৮-সেমিস্টার অর্জিত পয়েন্ট',
+  toolkitCompletedWeight: 'সম্পন্ন ওয়েট',
+  toolkitBtebGrade: 'বিটিইবি গ্রেড',
+  toolkitTargetTitle: 'টার্গেট সিজিপিএ প্ল্যানার',
+  toolkitTargetSub: 'বাকি সেমিস্টারগুলোতে গড়ে কত জিপিএ লাগবে হিসাব করুন',
+  toolkitTargetLabel: 'লক্ষ্য চূড়ান্ত সিজিপিএ',
+  toolkitTargetAchievable: 'বাকি সেমিস্টারগুলোতে প্রয়োজনীয় গড় GPA',
+  toolkitTargetImpossible: 'এই টার্গেট ৪.০০ স্কেলের বেশি',
+  toolkitTargetSecured: 'আপনার সম্পন্ন সেমিস্টারেই এই টার্গেট অর্জিত!',
+  toolkitTargetCompleted: '৮টি সেমিস্টারই যুক্ত হয়েছে — চূড়ান্ত ফলাফল তৈরি।',
+  toolkitTargetEmpty: 'রোডম্যাপ দেখতে ৩.৫০ বা ৩.৭৫ এর মতো টার্গেট লিখুন।',
+  toolkitTargetInvalid: 'টার্গেট সিজিপিএ ০.০০ থেকে ৪.০০ এর মধ্যে হতে হবে।',
+  toolkitMaxPossible: 'সর্বোচ্চ সম্ভাব্য সিজিপিএ',
+  toolkitCardOptionalMeta: 'কার্ডে ঐচ্ছিক ক্যাম্পাস ব্যাজ (নাম লাগে না)',
+  toolkitExportCgpaBtn: '৪:৫ সিজিপিএ কার্ড সেভ (PNG)',
+  toolkitShareBtn: 'শেয়ার PNG',
+  toolkitCardSavedNotice: 'ব্লুপ্রিন্ট PNG কার্ড ডিভাইসে সেভ হয়েছে!',
+  toolkitCardSharedNotice: 'ব্লুপ্রিন্ট PNG কার্ড শেয়ার হয়েছে!',
+  toolkitFlexTitle: 'পলিটেকনিক আইডি ফ্লেক্স কার্ড',
+  toolkitFlexSub:
+    'ফেসবুক স্টোরি ও পলিটেকনিক গ্রুপের জন্য ৯:১৬ ডার্ক ব্লুপ্রিন্ট স্টোরি কার্ড বানান',
+  toolkitFlexCodenameLabel: 'অ্যানোনিমাস কোডনেম',
+  toolkitFlexCodenameHint: 'ফোন নম্বর, লিংক, @হ্যান্ডেল বা আসল নাম দেওয়া নিষিদ্ধ।',
+  toolkitFlexSemesterLabel: 'বর্তমান সেমিস্টার',
+  toolkitFlexMottoLabel: 'পলিটেকনিক মোটো / ট্যাগলাইন',
+  toolkitFlexPreviewLabel: 'লাইভ ৯:১৬ স্টোরি প্রিভিউ',
+  toolkitExportFlexBtn: '৯:১৬ স্টোরি PNG ডাউনলোড',
+  toolkitBackToChat: 'চ্যাটে ফিরুন',
 };
 
 export function getUiStrings(lang: UiLanguage): UiStrings {

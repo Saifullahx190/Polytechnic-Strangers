@@ -7,7 +7,7 @@ function getAudioContext(): AudioContext | null {
     (window as unknown as { webkitAudioContext?: typeof AudioContext })
       .webkitAudioContext;
   if (!AudioContextCtor) return null;
-  if (!audioCtx) {
+  if (!audioCtx || audioCtx.state === 'closed') {
     audioCtx = new AudioContextCtor();
   }
   if (audioCtx.state === 'suspended') {
@@ -51,6 +51,14 @@ function playTone(
 
     osc.connect(gain);
     gain.connect(ctx.destination);
+    osc.onended = () => {
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // Ignore already-disconnected audio nodes
+      }
+    };
 
     osc.start(now);
     osc.stop(now + durationSec + 0.025);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import {
   DEFAULT_PREFERENCES,
@@ -76,29 +76,75 @@ import {
   saveChatLocally,
   saveFriends,
 } from './utils/localStorageVault';
-import { exportChatAsPng } from './utils/chatImageExport';
-import { exportStoryCardPng } from './utils/storyCardExport';
 import { LandingScreen } from './components/LandingScreen';
 import { MatchingScreen } from './components/MatchingScreen';
-import {
-  ChatRoomScreen,
-  type FriendRequestState,
-  type RevealRequestState,
+import type {
+  FriendRequestState,
+  RevealRequestState,
 } from './components/ChatRoomScreen';
-import { RulesModal, type RulesTab } from './components/RulesModal';
-import { SafetyHelpModal } from './components/SafetyHelpModal';
-import { TransparencyModal } from './components/TransparencyModal';
-import { ReportModal } from './components/ReportModal';
-import { FriendsDrawer } from './components/FriendsDrawer';
-import { SavedChatsDrawer } from './components/SavedChatsDrawer';
-import {
-  ConfessionsDrawer,
-  type PostConfessionPayload,
-} from './components/ConfessionsDrawer';
-import { TongTopicModal } from './components/TongTopicModal';
-import { TongAddaScreen } from './components/TongAddaScreen';
-import { AdminDashboard } from './components/AdminDashboard';
+import type { RulesTab } from './components/RulesModal';
+import type { PostConfessionPayload } from './components/ConfessionsDrawer';
+import type { ToolkitTab } from './components/BtebToolkitScreen';
+import { BlueprintLazyFallback } from './components/BlueprintLazyFallback';
 import { OfflineIndicator } from './components/PWAInstallButton';
+
+const loadChatRoomScreen = () => import('./components/ChatRoomScreen');
+const LazyChatRoomScreen = lazy(() =>
+  loadChatRoomScreen().then((m) => ({ default: m.ChatRoomScreen })),
+);
+const LazyRulesModal = lazy(() =>
+  import('./components/RulesModal').then((m) => ({ default: m.RulesModal })),
+);
+const LazySafetyHelpModal = lazy(() =>
+  import('./components/SafetyHelpModal').then((m) => ({
+    default: m.SafetyHelpModal,
+  })),
+);
+const LazyTransparencyModal = lazy(() =>
+  import('./components/TransparencyModal').then((m) => ({
+    default: m.TransparencyModal,
+  })),
+);
+const LazyReportModal = lazy(() =>
+  import('./components/ReportModal').then((m) => ({ default: m.ReportModal })),
+);
+const LazyFriendsDrawer = lazy(() =>
+  import('./components/FriendsDrawer').then((m) => ({
+    default: m.FriendsDrawer,
+  })),
+);
+const LazySavedChatsDrawer = lazy(() =>
+  import('./components/SavedChatsDrawer').then((m) => ({
+    default: m.SavedChatsDrawer,
+  })),
+);
+
+const LazyConfessionsDrawer = lazy(() =>
+  import('./components/ConfessionsDrawer').then((m) => ({
+    default: m.ConfessionsDrawer,
+  })),
+);
+const LazyTongTopicModal = lazy(() =>
+  import('./components/TongTopicModal').then((m) => ({
+    default: m.TongTopicModal,
+  })),
+);
+const LazyTongAddaScreen = lazy(() =>
+  import('./components/TongAddaScreen').then((m) => ({
+    default: m.TongAddaScreen,
+  })),
+);
+const LazyBtebToolkitScreen = lazy(() =>
+  import('./components/BtebToolkitScreen').then((m) => ({
+    default: m.BtebToolkitScreen,
+  })),
+);
+const LazyAdminDashboard = lazy(() =>
+  import('./components/AdminDashboard').then((m) => ({
+    default: m.AdminDashboard,
+  })),
+);
+import { isToolkitLocation } from './shared/btebToolkit';
 import {
   type TongChatMessage,
   type TongSeatNumber,
@@ -231,15 +277,59 @@ export default function App() {
     [],
   );
 
-  useEffect(() => {
-    const handlePopState = () => {
-      setIsAdminRoute(window.location.pathname === '/admin');
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  const [screen, setScreen] = useState<AppScreen>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      window.location.pathname !== '/admin' &&
+      isToolkitLocation(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+      )
+    ) {
+      return 'toolkit';
+    }
+    return 'landing';
+  });
 
-  const [screen, setScreen] = useState<AppScreen>('landing');
+  const [toolkitInitialTab, setToolkitInitialTab] = useState<ToolkitTab>(() => {
+    if (typeof window === 'undefined') return 'cgpa';
+    const hash = window.location.hash.replace(/^#/, '').toLowerCase();
+    const view = new URLSearchParams(window.location.search)
+      .get('view')
+      ?.toLowerCase();
+    return hash === 'flex' || view === 'flex' ? 'flex' : 'cgpa';
+  });
+
+  useEffect(() => {
+    const syncRouteFromUrl = () => {
+      const admin = window.location.pathname === '/admin';
+      setIsAdminRoute(admin);
+      if (admin) return;
+      if (
+        isToolkitLocation(
+          window.location.pathname,
+          window.location.search,
+          window.location.hash,
+        )
+      ) {
+        const hash = window.location.hash.replace(/^#/, '').toLowerCase();
+        const view = new URLSearchParams(window.location.search)
+          .get('view')
+          ?.toLowerCase();
+        setToolkitInitialTab(hash === 'flex' || view === 'flex' ? 'flex' : 'cgpa');
+        setScreen('toolkit');
+      } else if (screenRef.current === 'toolkit') {
+        setScreen('landing');
+      }
+    };
+    window.addEventListener('popstate', syncRouteFromUrl);
+    window.addEventListener('hashchange', syncRouteFromUrl);
+    return () => {
+      window.removeEventListener('popstate', syncRouteFromUrl);
+      window.removeEventListener('hashchange', syncRouteFromUrl);
+    };
+  }, []);
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [campusPulse, setCampusPulse] = useState<CampusPulsePayload>({
     topDepartments: [],
@@ -725,8 +815,8 @@ export default function App() {
     socket.on('tong:safety_warning', (warning: SafetyWarningPayload) => {
       if (!warning || !warning.message) return;
       setTongSafetyWarning(warning);
-      if (warning.cooldownMs && warning.cooldownMs > 0) {
-        setTongCooldownUntil(Date.now() + warning.cooldownMs);
+      if (warning.cooldownUntil && warning.cooldownUntil > Date.now()) {
+        setTongCooldownUntil(warning.cooldownUntil);
       }
     });
 
@@ -743,7 +833,10 @@ export default function App() {
         tongTypingTimersRef.current.clear();
         setScreen('landing');
         setTongError(
-          payload?.message ?? getUiStrings(langRef.current).tongKickedNotice,
+          payload?.message ??
+            (langRef.current === 'bn'
+              ? 'টেবিলমেটদের ভোটে আপনাকে সরানো হয়েছে (৫ মিনিট কুলডাউন)।'
+              : 'You were vote-kicked from this table (5-minute cooldown).'),
         );
         setTongTopicModalOpen(true);
         playLeaveSound(soundEnabledRef.current);
@@ -1043,15 +1136,40 @@ export default function App() {
     );
 
     return () => {
+      for (const timerId of tongTypingTimersRef.current.values()) {
+        window.clearTimeout(timerId);
+      }
+      tongTypingTimersRef.current.clear();
+      socket.removeAllListeners();
       socket.disconnect();
       socketRef.current = null;
     };
   }, [isAdminRoute, resetActiveRoomState]);
 
+  // Keep page <title> and canonical link aligned with SPA route
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isToolkit = !isAdminRoute && screen === 'toolkit';
+    document.title = isAdminRoute
+      ? 'Moderation Admin — Polytechnic Strangers'
+      : isToolkit
+        ? 'BTEB CGPA Calculator (Probidhan 2022 & 2016) & Polytechnic ID Card — Polytechnic Strangers'
+        : 'Polytechnic Strangers — Anonymous Campus Chat, Tong Adda & BTEB CGPA Calculator';
+
+    const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (canonical) {
+      canonical.href = isToolkit
+        ? 'https://polytechnicstrangers.bd/toolkit'
+        : 'https://polytechnicstrangers.bd/';
+    }
+  }, [isAdminRoute, screen]);
+
   const enterMatchmaking = useCallback(() => {
     resetActiveRoomState(null);
     setQueueError(null);
     setScreen('matching');
+    // Pre-warm 1-on-1 ChatRoomScreen chunk in the background while matching
+    void loadChatRoomScreen();
     socketRef.current?.emit('queue:join', {
       preferences: preferencesRef.current,
       turnstileToken: turnstileTokenRef.current ?? undefined,
@@ -1373,6 +1491,36 @@ export default function App() {
     [enterMatchmaking],
   );
 
+  const handleOpenToolkit = useCallback((tab: ToolkitTab = 'cgpa') => {
+    setToolkitInitialTab(tab);
+    setScreen('toolkit');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/toolkit') {
+      try {
+        window.history.pushState(null, '', '/toolkit');
+      } catch {
+        // Ignore history restrictions in sandboxed environments
+      }
+    }
+  }, []);
+
+  const handleCloseToolkit = useCallback(() => {
+    setScreen('landing');
+    if (
+      typeof window !== 'undefined' &&
+      isToolkitLocation(
+        window.location.pathname,
+        window.location.search,
+        window.location.hash,
+      )
+    ) {
+      try {
+        window.history.pushState(null, '', '/');
+      } catch {
+        // Ignore history restrictions in sandboxed environments
+      }
+    }
+  }, []);
+
   const handleLeaveToHome = useCallback(() => {
     socketRef.current?.emit('chat:leave');
     socketRef.current?.emit('queue:leave');
@@ -1409,12 +1557,18 @@ export default function App() {
   }, [messages, currentContextLine]);
 
   const handleSaveChatAsPicture = useCallback(() => {
-    const ok = exportChatAsPng(messages, currentContextLine, theme);
-    if (ok) {
-      setActionFeedback('Chat image downloaded.');
-    } else {
-      setChatError('Could not create chat picture right now.');
-    }
+    void import('./utils/chatImageExport')
+      .then(({ exportChatAsPng }) => {
+        const ok = exportChatAsPng(messages, currentContextLine, theme);
+        if (ok) {
+          setActionFeedback('Chat image downloaded.');
+        } else {
+          setChatError('Could not create chat picture right now.');
+        }
+      })
+      .catch(() => {
+        setChatError('Could not create chat picture right now.');
+      });
   }, [messages, currentContextLine, theme]);
 
   const handleExportStoryCard = useCallback(() => {
@@ -1427,21 +1581,32 @@ export default function App() {
       messageCounts.you + messageCounts.stranger,
       messages.filter((m) => m.sender !== 'system').length,
     );
-    const ok = exportStoryCardPng({
-      durationMs: Math.max(1000, Date.now() - sessionStartedAtRef.current),
-      messagesExchanged,
-      chemistryPoints: chemistry.points,
-      miniGameWins: sessionGameWinsRef.current,
-      chatMode: matchInfo?.chatMode ?? preferences.chatMode ?? 'adda',
-      departmentLabel:
-        dept !== 'Any Department' ? getShortDepartmentName(dept) : null,
-      accentHex: accent.swatchHex,
-    });
-    if (ok) {
-      setActionFeedback('9:16 Story Card downloaded!');
-    } else {
-      setChatError('Could not create 9:16 Story Card right now.');
-    }
+    const durationMs = Math.max(1000, Date.now() - sessionStartedAtRef.current);
+    const miniGameWins = sessionGameWinsRef.current;
+    const chatMode = matchInfo?.chatMode ?? preferences.chatMode ?? 'adda';
+    const departmentLabel =
+      dept !== 'Any Department' ? getShortDepartmentName(dept) : null;
+
+    void import('./utils/storyCardExport')
+      .then(({ exportStoryCardPng }) => {
+        const ok = exportStoryCardPng({
+          durationMs,
+          messagesExchanged,
+          chemistryPoints: chemistry.points,
+          miniGameWins,
+          chatMode,
+          departmentLabel,
+          accentHex: accent.swatchHex,
+        });
+        if (ok) {
+          setActionFeedback('9:16 Story Card downloaded!');
+        } else {
+          setChatError('Could not create 9:16 Story Card right now.');
+        }
+      })
+      .catch(() => {
+        setChatError('Could not create 9:16 Story Card right now.');
+      });
   }, [
     matchInfo,
     messages,
@@ -1488,14 +1653,23 @@ export default function App() {
 
   if (isAdminRoute) {
     return (
-      <AdminDashboard
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onBackToApp={() => {
-          window.history.pushState({}, '', '/');
-          setIsAdminRoute(false);
-        }}
-      />
+      <Suspense
+        fallback={
+          <BlueprintLazyFallback
+            variant="fullscreen"
+            label="Loading Moderation Console…"
+          />
+        }
+      >
+        <LazyAdminDashboard
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onBackToApp={() => {
+            window.history.pushState({}, '', '/');
+            setIsAdminRoute(false);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -1578,6 +1752,7 @@ export default function App() {
             setTongError(null);
             setTongTopicModalOpen(true);
           }}
+          onOpenToolkit={() => handleOpenToolkit('cgpa')}
           sponsor={SPONSOR_CONFIG}
         />
       )}
@@ -1597,229 +1772,316 @@ export default function App() {
       )}
 
       {screen === 'chat' && matchInfo && (
-        <ChatRoomScreen
-          key={matchInfo.roomId}
-          matchInfo={matchInfo}
-          isSocketConnected={isSocketConnected}
-          userDepartment={preferences.department}
-          userInstitute={preferences.institute}
-          messages={messages}
-          strangerTyping={strangerTyping}
-          strangerDisconnected={strangerDisconnected}
-          disconnectNotice={disconnectNotice}
-          chatError={chatError}
-          onDismissError={() => setChatError(null)}
-          safetyWarning={safetyWarning}
-          onDismissSafetyWarning={() => setSafetyWarning(null)}
-          cooldownUntil={cooldownUntil}
-          onCooldownComplete={() => {
-            setCooldownUntil(null);
-            setSafetyWarning(null);
-          }}
-          soundEnabled={soundEnabled}
-          onToggleSound={() => setSoundEnabled((prev) => !prev)}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onSendMessage={handleSendMessage}
-          onTypingChange={handleTypingChange}
-          onReact={handleReact}
-          onMarkSeen={handleMarkSeen}
-          onNextStranger={handleNextStranger}
-          onOpenReportModal={() => setReportModalOpen(true)}
-          onBlockStranger={handleBlockStranger}
-          onLeaveToHome={handleLeaveToHome}
-          onOpenRules={openRules}
-          onOpenHelp={() => setSafetyHelpOpen(true)}
-          messageCounts={messageCounts}
-          friendRequestState={friendRequestState}
-          isAlreadyFriend={friendRequestState === 'accepted'}
-          onSendFriendRequest={() => socketRef.current?.emit('friend:request')}
-          onAcceptFriendRequest={() =>
-            socketRef.current?.emit('friend:request')
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Opening encrypted adda room…"
+            />
           }
-          onDeclineFriendRequest={() => {
-            socketRef.current?.emit('friend:decline');
-            setFriendRequestState('declined');
-          }}
-          onSaveChatLocally={handleSaveChatLocally}
-          onSaveChatAsPicture={handleSaveChatAsPicture}
-          onExportStoryCard={handleExportStoryCard}
-          onShareCampusInvite={(inst) => void handleShareCampusInvite(inst)}
-          remainingDailySaves={remainingDailySaves}
-          actionFeedback={actionFeedback}
-          onDismissActionFeedback={() => setActionFeedback(null)}
-          onTriggerIcebreaker={handleTriggerIcebreaker}
-          revealState={revealState}
-          campusReveal={campusReveal}
-          onRequestReveal={handleRequestReveal}
-          onDeclineReveal={handleDeclineReveal}
-          roomGame={roomGame}
-          gameDrawerOpen={gameDrawerOpen}
-          onToggleGameDrawer={() =>
-            setGameDrawerOpen((prev) => {
-              const next = !prev;
-              if (next) setSketchpadOpen(false);
-              return next;
-            })
-          }
-          onCollapseGameDrawer={() => setGameDrawerOpen(false)}
-          onStartGame={handleStartGame}
-          onTicTacToeMove={handleTicTacToeMove}
-          onTriviaAnswer={handleTriviaAnswer}
-          onTypingProgress={handleTypingProgress}
-          onTruthOrDareSpin={handleTruthOrDareSpin}
-          onVibeCheckAnswer={handleVibeCheckAnswer}
-          onGameRematch={handleGameRematch}
-          onCloseGameForRoom={handleCloseGameForRoom}
-          lang={lang}
-          onToggleLang={toggleLang}
-          chemistry={chemistry}
-          onSendStamp={handleSendStamp}
-          sketchStrokes={sketchStrokes}
-          sketchpadOpen={sketchpadOpen}
-          onToggleSketchpad={handleToggleSketchpad}
-          onCollapseSketchpad={() => setSketchpadOpen(false)}
-          onEmitStroke={handleEmitStroke}
-          onClearSketchpad={handleClearSketchpad}
-          isNightOwl={nightOwl.isNightOwl}
-          rainPlaying={nightOwl.rainPlaying}
-          onToggleRain={nightOwl.toggleRain}
-        />
+        >
+          <LazyChatRoomScreen
+            key={matchInfo.roomId}
+            matchInfo={matchInfo}
+            isSocketConnected={isSocketConnected}
+            userDepartment={preferences.department}
+            userInstitute={preferences.institute}
+            messages={messages}
+            strangerTyping={strangerTyping}
+            strangerDisconnected={strangerDisconnected}
+            disconnectNotice={disconnectNotice}
+            chatError={chatError}
+            onDismissError={() => setChatError(null)}
+            safetyWarning={safetyWarning}
+            onDismissSafetyWarning={() => setSafetyWarning(null)}
+            cooldownUntil={cooldownUntil}
+            onCooldownComplete={() => {
+              setCooldownUntil(null);
+              setSafetyWarning(null);
+            }}
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled((prev) => !prev)}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onSendMessage={handleSendMessage}
+            onTypingChange={handleTypingChange}
+            onReact={handleReact}
+            onMarkSeen={handleMarkSeen}
+            onNextStranger={handleNextStranger}
+            onOpenReportModal={() => setReportModalOpen(true)}
+            onBlockStranger={handleBlockStranger}
+            onLeaveToHome={handleLeaveToHome}
+            onOpenRules={openRules}
+            onOpenHelp={() => setSafetyHelpOpen(true)}
+            messageCounts={messageCounts}
+            friendRequestState={friendRequestState}
+            isAlreadyFriend={friendRequestState === 'accepted'}
+            onSendFriendRequest={() => socketRef.current?.emit('friend:request')}
+            onAcceptFriendRequest={() =>
+              socketRef.current?.emit('friend:request')
+            }
+            onDeclineFriendRequest={() => {
+              socketRef.current?.emit('friend:decline');
+              setFriendRequestState('declined');
+            }}
+            onSaveChatLocally={handleSaveChatLocally}
+            onSaveChatAsPicture={handleSaveChatAsPicture}
+            onExportStoryCard={handleExportStoryCard}
+            onShareCampusInvite={(inst) => void handleShareCampusInvite(inst)}
+            remainingDailySaves={remainingDailySaves}
+            actionFeedback={actionFeedback}
+            onDismissActionFeedback={() => setActionFeedback(null)}
+            onTriggerIcebreaker={handleTriggerIcebreaker}
+            revealState={revealState}
+            campusReveal={campusReveal}
+            onRequestReveal={handleRequestReveal}
+            onDeclineReveal={handleDeclineReveal}
+            roomGame={roomGame}
+            gameDrawerOpen={gameDrawerOpen}
+            onToggleGameDrawer={() =>
+              setGameDrawerOpen((prev) => {
+                const next = !prev;
+                if (next) setSketchpadOpen(false);
+                return next;
+              })
+            }
+            onCollapseGameDrawer={() => setGameDrawerOpen(false)}
+            onStartGame={handleStartGame}
+            onTicTacToeMove={handleTicTacToeMove}
+            onTriviaAnswer={handleTriviaAnswer}
+            onTypingProgress={handleTypingProgress}
+            onTruthOrDareSpin={handleTruthOrDareSpin}
+            onVibeCheckAnswer={handleVibeCheckAnswer}
+            onGameRematch={handleGameRematch}
+            onCloseGameForRoom={handleCloseGameForRoom}
+            lang={lang}
+            onToggleLang={toggleLang}
+            chemistry={chemistry}
+            onSendStamp={handleSendStamp}
+            sketchStrokes={sketchStrokes}
+            sketchpadOpen={sketchpadOpen}
+            onToggleSketchpad={handleToggleSketchpad}
+            onCollapseSketchpad={() => setSketchpadOpen(false)}
+            onEmitStroke={handleEmitStroke}
+            onClearSketchpad={handleClearSketchpad}
+            isNightOwl={nightOwl.isNightOwl}
+            rainPlaying={nightOwl.rainPlaying}
+            onToggleRain={nightOwl.toggleRain}
+          />
+        </Suspense>
       )}
 
-      <RulesModal
-        open={rulesModalOpen}
-        initialTab={rulesModalTab}
-        onClose={() => setRulesModalOpen(false)}
-      />
+      {rulesModalOpen && (
+        <Suspense fallback={<BlueprintLazyFallback variant="drawer" />}>
+          <LazyRulesModal
+            open={rulesModalOpen}
+            initialTab={rulesModalTab}
+            onClose={() => setRulesModalOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <SafetyHelpModal
-        open={safetyHelpOpen}
-        onClose={() => setSafetyHelpOpen(false)}
-      />
+      {safetyHelpOpen && (
+        <Suspense fallback={<BlueprintLazyFallback variant="drawer" />}>
+          <LazySafetyHelpModal
+            open={safetyHelpOpen}
+            onClose={() => setSafetyHelpOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <TransparencyModal
-        open={transparencyModalOpen}
-        onClose={() => setTransparencyModalOpen(false)}
-        lang={lang}
-        liveSummary={campusPulse.safetyStats}
-      />
+      {transparencyModalOpen && (
+        <Suspense fallback={<BlueprintLazyFallback variant="drawer" />}>
+          <LazyTransparencyModal
+            open={transparencyModalOpen}
+            onClose={() => setTransparencyModalOpen(false)}
+            lang={lang}
+            liveSummary={campusPulse.safetyStats}
+          />
+        </Suspense>
+      )}
 
-      <ReportModal
-        open={reportModalOpen}
-        onClose={() => setReportModalOpen(false)}
-        onSubmitReport={handleSubmitReport}
-      />
+      {reportModalOpen && (
+        <Suspense fallback={<BlueprintLazyFallback variant="drawer" />}>
+          <LazyReportModal
+            open={reportModalOpen}
+            onClose={() => setReportModalOpen(false)}
+            onSubmitReport={handleSubmitReport}
+          />
+        </Suspense>
+      )}
 
-      <FriendsDrawer
-        open={friendsDrawerOpen}
-        onClose={() => setFriendsDrawerOpen(false)}
-        userToken={userToken}
-        friends={friends}
-        onlineMap={friendOnlineMap}
-        onRenameFriend={handleRenameFriend}
-        onRemoveFriend={handleRemoveFriend}
-        onInviteFriend={handleInviteFriend}
-        onRestoreBackup={handleRestoreBackup}
-        invitePendingToken={invitePendingToken}
-        inviteFeedback={inviteFeedback}
-      />
+      {friendsDrawerOpen && (
+        <Suspense fallback={<BlueprintLazyFallback variant="drawer" />}>
+          <LazyFriendsDrawer
+            open={friendsDrawerOpen}
+            onClose={() => setFriendsDrawerOpen(false)}
+            userToken={userToken}
+            friends={friends}
+            onlineMap={friendOnlineMap}
+            onRenameFriend={handleRenameFriend}
+            onRemoveFriend={handleRemoveFriend}
+            onInviteFriend={handleInviteFriend}
+            onRestoreBackup={handleRestoreBackup}
+            invitePendingToken={invitePendingToken}
+            inviteFeedback={inviteFeedback}
+          />
+        </Suspense>
+      )}
 
-      <SavedChatsDrawer
-        open={savedChatsDrawerOpen}
-        onClose={() => setSavedChatsDrawerOpen(false)}
-        savedChats={savedChats}
-        remainingToday={remainingDailySaves}
-        onDeleteChat={(chatId) => setSavedChats(deleteSavedChat(chatId))}
-      />
+      {savedChatsDrawerOpen && (
+        <Suspense fallback={<BlueprintLazyFallback variant="drawer" />}>
+          <LazySavedChatsDrawer
+            open={savedChatsDrawerOpen}
+            onClose={() => setSavedChatsDrawerOpen(false)}
+            savedChats={savedChats}
+            remainingToday={remainingDailySaves}
+            onDeleteChat={(chatId) => setSavedChats(deleteSavedChat(chatId))}
+          />
+        </Suspense>
+      )}
 
       {screen === 'tong' && tongTable && (
-        <TongAddaScreen
-          key={tongTable.tableId}
-          table={tongTable}
-          messages={tongMessages}
-          typingSeats={tongTypingSeats}
-          isSocketConnected={isSocketConnected}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          lang={lang}
-          onToggleLang={toggleLang}
-          tongError={tongError}
-          onDismissError={() => setTongError(null)}
-          safetyWarning={tongSafetyWarning}
-          onDismissSafetyWarning={() => setTongSafetyWarning(null)}
-          cooldownUntil={tongCooldownUntil}
-          onSendMessage={handleSendTongMessage}
-          onTypingChange={handleTongTypingChange}
-          onSwitchTable={handleSwitchTongTable}
-          onVoteKick={handleVoteKick}
-          onLeaveToHome={handleLeaveTongToHome}
-        />
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Loading টং আড্ডা Table…"
+            />
+          }
+        >
+          <LazyTongAddaScreen
+            key={tongTable.tableId}
+            table={tongTable}
+            messages={tongMessages}
+            typingSeats={tongTypingSeats}
+            isSocketConnected={isSocketConnected}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            lang={lang}
+            onToggleLang={toggleLang}
+            tongError={tongError}
+            onDismissError={() => setTongError(null)}
+            safetyWarning={tongSafetyWarning}
+            onDismissSafetyWarning={() => setTongSafetyWarning(null)}
+            cooldownUntil={tongCooldownUntil}
+            onSendMessage={handleSendTongMessage}
+            onTypingChange={handleTongTypingChange}
+            onSwitchTable={handleSwitchTongTable}
+            onVoteKick={handleVoteKick}
+            onLeaveToHome={handleLeaveTongToHome}
+          />
+        </Suspense>
       )}
 
-      <TongTopicModal
-        open={tongTopicModalOpen}
-        onClose={() => setTongTopicModalOpen(false)}
-        lang={lang}
-        theme={theme}
-        agreedToRules={agreedToRules}
-        onChangeAgreed={setAgreedToRules}
-        topicCounts={tongTopicCounts}
-        selectedTopic={selectedTongTopic}
-        onSelectTopic={setSelectedTongTopic}
-        onJoinTopic={handleJoinTongTopic}
-        error={tongError}
-        onClearError={() => setTongError(null)}
-        turnstileSiteKey={TURNSTILE_SITE_KEY}
-        turnstileToken={turnstileToken}
-        turnstileResetKey={turnstileResetKey}
-        onTurnstileToken={(token) => {
-          setTurnstileToken(token);
-          setTongError(null);
-        }}
-        onTurnstileExpire={() => setTurnstileToken(null)}
-        onTurnstileError={() => {
-          setTurnstileToken(null);
-          setTongError(
-            'Verification check could not load. Please check your connection and try again.',
-          );
-        }}
-      />
+      {screen === 'toolkit' && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Loading BTEB Student Toolkit…"
+            />
+          }
+        >
+          <LazyBtebToolkitScreen
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            lang={lang}
+            onToggleLang={toggleLang}
+            defaultInstitute={preferences.institute}
+            defaultDepartment={preferences.department}
+            defaultShift={preferences.shift}
+            initialTab={toolkitInitialTab}
+            onBackToHome={handleCloseToolkit}
+          />
+        </Suspense>
+      )}
 
-      <ConfessionsDrawer
-        open={confessionsDrawerOpen}
-        onClose={() => setConfessionsDrawerOpen(false)}
-        lang={lang}
-        defaultInstitute={preferences.institute}
-        defaultDepartment={preferences.department}
-        confessions={confessions}
-        isSocketConnected={isSocketConnected}
-        error={confessionError}
-        successNotice={confessionSuccess}
-        cooldownUntil={confessionCooldownUntil}
-        onClearFeedback={() => {
-          setConfessionError(null);
-          setConfessionSuccess(null);
-        }}
-        onPostConfession={handlePostConfession}
-        onReactConfession={handleReactConfession}
-        onReportConfession={handleReportConfession}
-        theme={theme}
-        turnstileSiteKey={TURNSTILE_SITE_KEY}
-        turnstileToken={turnstileToken}
-        turnstileResetKey={turnstileResetKey}
-        onTurnstileToken={(token) => {
-          setTurnstileToken(token);
-          setConfessionError(null);
-        }}
-        onTurnstileExpire={() => setTurnstileToken(null)}
-        onTurnstileError={() => {
-          setTurnstileToken(null);
-          setConfessionError(
-            'Verification check could not load. Please check your connection and try again.',
-          );
-        }}
-      />
+      {tongTopicModalOpen && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="drawer"
+              label="Loading টং আড্ডা Topics…"
+            />
+          }
+        >
+          <LazyTongTopicModal
+            open={tongTopicModalOpen}
+            onClose={() => setTongTopicModalOpen(false)}
+            lang={lang}
+            theme={theme}
+            agreedToRules={agreedToRules}
+            onChangeAgreed={setAgreedToRules}
+            topicCounts={tongTopicCounts}
+            selectedTopic={selectedTongTopic}
+            onSelectTopic={setSelectedTongTopic}
+            onJoinTopic={handleJoinTongTopic}
+            error={tongError}
+            onClearError={() => setTongError(null)}
+            turnstileSiteKey={TURNSTILE_SITE_KEY}
+            turnstileToken={turnstileToken}
+            turnstileResetKey={turnstileResetKey}
+            onTurnstileToken={(token) => {
+              setTurnstileToken(token);
+              setTongError(null);
+            }}
+            onTurnstileExpire={() => setTurnstileToken(null)}
+            onTurnstileError={() => {
+              setTurnstileToken(null);
+              setTongError(
+                'Verification check could not load. Please check your connection and try again.',
+              );
+            }}
+          />
+        </Suspense>
+      )}
+
+      {confessionsDrawerOpen && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="drawer"
+              label="Loading Campus Confessions…"
+            />
+          }
+        >
+          <LazyConfessionsDrawer
+            open={confessionsDrawerOpen}
+            onClose={() => setConfessionsDrawerOpen(false)}
+            lang={lang}
+            defaultInstitute={preferences.institute}
+            defaultDepartment={preferences.department}
+            confessions={confessions}
+            isSocketConnected={isSocketConnected}
+            error={confessionError}
+            successNotice={confessionSuccess}
+            cooldownUntil={confessionCooldownUntil}
+            onClearFeedback={() => {
+              setConfessionError(null);
+              setConfessionSuccess(null);
+            }}
+            onPostConfession={handlePostConfession}
+            onReactConfession={handleReactConfession}
+            onReportConfession={handleReportConfession}
+            theme={theme}
+            turnstileSiteKey={TURNSTILE_SITE_KEY}
+            turnstileToken={turnstileToken}
+            turnstileResetKey={turnstileResetKey}
+            onTurnstileToken={(token) => {
+              setTurnstileToken(token);
+              setConfessionError(null);
+            }}
+            onTurnstileExpire={() => setTurnstileToken(null)}
+            onTurnstileError={() => {
+              setTurnstileToken(null);
+              setConfessionError(
+                'Verification check could not load. Please check your connection and try again.',
+              );
+            }}
+          />
+        </Suspense>
+      )}
 
       <OfflineIndicator lang={lang} />
     </>

@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   DEFAULT_MAX_TOTAL_CONNECTIONS,
   HighShieldController,
   buildSecurityHeaders,
   isAllowedWebSocketOrigin,
   isPreviewIframeHost,
+  isRateLimitExemptStaticOrPageRoute,
   parseAllowedOrigins,
   parseMaxTotalConnections,
+  shouldServeSpaFallback,
 } from './ddosGuard';
 import {
   SlidingWindowLimiter,
@@ -200,3 +204,99 @@ test('buildSecurityHeaders enforces strict anti-clickjacking & CSP headers on pr
     ),
   );
 });
+
+test('isRateLimitExemptStaticOrPageRoute exempts static/SEO/PWA/HTML routes and covers only /api and /socket.io', () => {
+  const exemptPaths = [
+    '/',
+    '/toolkit',
+    '/toolkit/',
+    '/admin',
+    '/assets/index-abc123.js',
+    '/assets/BtebToolkitScreen-xyz.js',
+    '/manifest.webmanifest',
+    '/sw.js',
+    '/robots.txt',
+    '/sitemap.xml',
+    '/icon.svg',
+    '/favicon.svg',
+    '/pwa-192x192.png',
+    '/apple-touch-icon.png',
+  ];
+  for (const p of exemptPaths) {
+    assert.equal(
+      isRateLimitExemptStaticOrPageRoute(p),
+      true,
+      `Expected ${p} to be strictly exempt from HTTP rate limiters`,
+    );
+  }
+
+  const rateLimitedPaths = [
+    '/api',
+    '/api/health',
+    '/api/poll',
+    '/api/confessions',
+    '/api/admin/login',
+    '/socket.io',
+    '/socket.io/?EIO=4&transport=websocket',
+  ];
+  for (const p of rateLimitedPaths) {
+    assert.equal(
+      isRateLimitExemptStaticOrPageRoute(p),
+      false,
+      `Expected ${p} to remain under strict rate limiting`,
+    );
+  }
+});
+
+test('shouldServeSpaFallback serves HTML only for SPA page routes and returns false for missing chunks, static files, and /api', () => {
+  assert.equal(shouldServeSpaFallback('/'), true);
+  assert.equal(shouldServeSpaFallback('/toolkit'), true);
+  assert.equal(shouldServeSpaFallback('/toolkit?view=flex'), true);
+  assert.equal(shouldServeSpaFallback('/admin'), true);
+
+  assert.equal(shouldServeSpaFallback('/assets/missing-chunk.js'), false);
+  assert.equal(shouldServeSpaFallback('/assets/style.css'), false);
+  assert.equal(shouldServeSpaFallback('/api/unknown'), false);
+  assert.equal(shouldServeSpaFallback('/socket.io/'), false);
+  assert.equal(shouldServeSpaFallback('/robots.txt'), false);
+  assert.equal(shouldServeSpaFallback('/sitemap.xml'), false);
+  assert.equal(shouldServeSpaFallback('/sw.js'), false);
+  assert.equal(shouldServeSpaFallback('/favicon.ico'), false);
+});
+
+test('SEO release certification: robots.txt, sitemap.xml, and index.html JSON-LD WebApplication are valid', () => {
+  const root = process.cwd();
+  const robots = fs.readFileSync(path.join(root, 'public/robots.txt'), 'utf8');
+  assert.ok(robots.includes('Allow: /'));
+  assert.ok(robots.includes('Allow: /toolkit'));
+  assert.ok(robots.includes('Disallow: /admin'));
+  assert.ok(robots.includes('Disallow: /api/'));
+  assert.ok(robots.includes('Sitemap: https://polytechnicstrangers.bd/sitemap.xml'));
+
+  const sitemap = fs.readFileSync(path.join(root, 'public/sitemap.xml'), 'utf8');
+  assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/</loc>'));
+  assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/toolkit</loc>'));
+
+  const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+  assert.ok(html.includes('<link rel="canonical" href="https://polytechnicstrangers.bd/" />'));
+  assert.ok(html.includes('property="og:url" content="https://polytechnicstrangers.bd/"'));
+  assert.ok(html.includes('name="twitter:card" content="summary_large_image"'));
+
+  const ldMatch = html.match(
+    /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
+  );
+  assert.ok(ldMatch && ldMatch[1], 'index.html must include JSON-LD structured data');
+  const jsonLd = JSON.parse(ldMatch[1]) as {
+    '@type'?: string;
+    name?: string;
+    url?: string;
+    description?: string;
+    inLanguage?: string[];
+  };
+  assert.equal(jsonLd['@type'], 'WebApplication');
+  assert.equal(jsonLd.name, 'Polytechnic Strangers');
+  assert.equal(jsonLd.url, 'https://polytechnicstrangers.bd/');
+  assert.ok(jsonLd.description?.includes('Probidhan 2022'));
+  assert.ok(jsonLd.inLanguage?.includes('bn'));
+});
+

@@ -1,0 +1,10 @@
+# Polytechnic Strangers — https://polytechnicstrangers.bd
+User-agent: *
+Allow: /
+Allow: /toolkit
+Disallow: /admin
+Disallow: /admin/
+Disallow: /api/
+Disallow: /socket.io/
+
+Sitemap: https://polytechnicstrangers.bd/sitemap.xml
