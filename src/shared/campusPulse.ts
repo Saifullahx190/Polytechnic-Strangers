@@ -1,5 +1,6 @@
 import type { Department } from './constants.ts';
 import { ANY_INSTITUTE } from './institutes.ts';
+import type { SafetyTransparencySummary } from './transparency.ts';
 
 export interface CampusPulseItem {
   department: Department;
@@ -17,6 +18,7 @@ export interface CampusPulsePayload {
   topDepartments: CampusPulseItem[];
   topInstitutes: CampusLeaderboardItem[];
   totalActive: number;
+  safetyStats?: SafetyTransparencySummary;
 }
 
 /**

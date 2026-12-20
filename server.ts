@@ -29,15 +29,24 @@ import {
   applyTicTacToeMove,
   applyTriviaAnswer,
   applyTypingProgress,
+  applyVibeCheckAnswer,
   createTicTacToeGame,
   createTriviaDuel,
+  createTruthOrDareGame,
   createTypingSprint,
+  createVibeCheckGame,
   finalizeTypingSprint,
   serializeTicTacToeForSocket,
   serializeTriviaForSocket,
+  serializeTruthOrDareForSocket,
   serializeTypingForSocket,
+  serializeVibeCheckForSocket,
+  spinTruthOrDare,
   type RoomGameServerState,
+  type TruthOrDareSpinChoice,
 } from './src/shared/miniGames.ts';
+import { DailyPollStore } from './src/shared/dailyPoll.ts';
+import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
   isValidEntityId,
   isValidReaction,
@@ -202,6 +211,13 @@ const ipQueueLimiter = new SlidingWindowLimiter(
 const campusVibeStore = new CampusVibeStore();
 const ipVibeLimiter = new SlidingWindowLimiter(60_000, 3);
 
+// Daily National Polytechnic Poll (rotates automatically at 00:00 BD Time UTC+6)
+const dailyPollStore = new DailyPollStore();
+
+// Live Public Safety & Transparency anonymized counters (zero PII)
+const safetyTransparency = new SafetyTransparencyTracker();
+const transparencyApiLimiter = new SlidingWindowLimiter(10_000, 30);
+
 // Per-socket anti-spam limiters for all non-message events
 const typingLimiter = new SlidingWindowLimiter(3_000, 10);
 const reactionLimiter = new SlidingWindowLimiter(4_000, 12);
@@ -219,6 +235,8 @@ const stampLimiter = new SlidingWindowLimiter(10_000, 4);
 const vibePostBurstLimiter = new SlidingWindowLimiter(10_000, 4);
 const seenLimiter = new SlidingWindowLimiter(2_000, 12);
 const typingGameLimiter = new SlidingWindowLimiter(2_000, 28);
+const pollVoteLimiter = new SlidingWindowLimiter(10_000, 4);
+const todSpinLimiter = new SlidingWindowLimiter(3_000, 4);
 
 // Zero-tolerance anti-harassment IP bans, 2-report tracker & private /admin auth
 const ipBanStore = new IpBanStore();
@@ -243,6 +261,8 @@ const allSocketLimiters = [
   vibePostBurstLimiter,
   seenLimiter,
   typingGameLimiter,
+  pollVoteLimiter,
+  todSpinLimiter,
 ];
 
 function isValidToken(value: unknown): value is string {
@@ -449,13 +469,29 @@ async function startServer() {
         activeInstitutes.push(prefs.institute);
       }
     }
-    return computeCampusPulse(
+    const activeBansCount = ipBanStore.listActiveBans().length;
+    let activeCooldownsCount = 0;
+    const now = Date.now();
+    for (const s of safetyBySocketId.values()) {
+      if (s.cooldownUntil !== null && s.cooldownUntil > now) {
+        activeCooldownsCount += 1;
+      }
+    }
+
+    const pulse = computeCampusPulse(
       activeDepartments,
       io.engine.clientsCount,
       4,
       activeInstitutes,
       5,
     );
+    return {
+      ...pulse,
+      safetyStats: safetyTransparency.getSummary(
+        activeBansCount + activeCooldownsCount,
+        now,
+      ),
+    };
   }
 
   function broadcastCampusPulse(immediate = false) {
@@ -495,6 +531,7 @@ async function startServer() {
     ipQueueLimiter.prune(now);
     ipVibeLimiter.prune(now);
     adminLoginLimiter.prune(now);
+    transparencyApiLimiter.prune(now);
     for (const limiter of allSocketLimiters) {
       limiter.prune(now);
     }
@@ -612,6 +649,11 @@ async function startServer() {
     for (const [ip, count] of liveIpCounts.entries()) {
       activeConnectionsByIp.set(ip, count);
     }
+
+    // 8. Auto-rotate Daily National Polytechnic Poll at 00:00 Bangladesh Time (UTC+6)
+    if (dailyPollStore.ensureCurrentDay(now)) {
+      io.emit('poll:update', dailyPollStore.getPublicSnapshot(now));
+    }
   }
 
   const gcInterval = setInterval(runServerGarbageCollection, GC_INTERVAL_MS);
@@ -642,7 +684,7 @@ async function startServer() {
         'game:state',
         serializeTriviaForSocket(room.game, sockB, sockA),
       );
-    } else {
+    } else if (room.game.type === 'typing') {
       io.to(sockA).emit(
         'game:state',
         serializeTypingForSocket(room.game, sockA, sockB),
@@ -650,6 +692,24 @@ async function startServer() {
       io.to(sockB).emit(
         'game:state',
         serializeTypingForSocket(room.game, sockB, sockA),
+      );
+    } else if (room.game.type === 'truth_or_dare') {
+      io.to(sockA).emit(
+        'game:state',
+        serializeTruthOrDareForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeTruthOrDareForSocket(room.game, sockB, sockA),
+      );
+    } else {
+      io.to(sockA).emit(
+        'game:state',
+        serializeVibeCheckForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeVibeCheckForSocket(room.game, sockB, sockA),
       );
     }
   }
@@ -876,17 +936,62 @@ async function startServer() {
   io.on('connection', (socket) => {
     broadcastOnlineCount();
     socket.emit('vibes:list', campusVibeStore.getActive());
+    socket.emit(
+      'poll:state',
+      dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
+    );
 
     socket.on('stats:request', () => {
       if (!statsRequestLimiter.allow(socket.id)) return;
       socket.emit('stats:online', { onlineCount: io.engine.clientsCount });
       socket.emit('stats:campus_pulse', getCampusPulsePayload());
       socket.emit('vibes:list', campusVibeStore.getActive());
+      socket.emit(
+        'poll:state',
+        dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
+      );
     });
 
     socket.on('vibes:request', () => {
       if (!statsRequestLimiter.allow(socket.id)) return;
       socket.emit('vibes:list', campusVibeStore.getActive());
+    });
+
+    socket.on('poll:vote', (payload: unknown) => {
+      if (!pollVoteLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const now = Date.now();
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
+
+      const pollId =
+        typeof payload.pollId === 'string' ? payload.pollId.trim() : '';
+      const optionId =
+        typeof payload.optionId === 'string' ? payload.optionId.trim() : '';
+      if (!pollId || !optionId || pollId.length > 64 || optionId.length > 64) {
+        return;
+      }
+
+      const voterKey = tokenBySocketId.get(socket.id) ?? socket.id;
+      const result = dailyPollStore.castVote({
+        voterKey,
+        ip: clientIp === 'unknown' ? undefined : clientIp,
+        pollId,
+        optionId,
+        nowMs: now,
+      });
+
+      if (!result.ok) {
+        socket.emit('poll:state', result.snapshot);
+        socket.emit('poll:error', { message: result.message });
+        return;
+      }
+
+      socket.emit('poll:state', result.snapshot);
+      socket.broadcast.emit('poll:update', result.publicUpdate);
     });
 
     socket.on('vibes:post', (payload: unknown) => {
@@ -924,6 +1029,8 @@ async function startServer() {
       }
       const filtered = filterMessageWithServerRules(validation.text);
       if (filtered.triggered) {
+        safetyTransparency.recordMessageAutoBlocked(now);
+        broadcastCampusPulse(false);
         socket.emit('vibes:error', {
           message:
             'Phone numbers, links, and abusive words are not allowed in Campus Vibes.',
@@ -984,6 +1091,10 @@ async function startServer() {
       }
       friendWatchlistBySocketId.set(socket.id, watchlist);
       emitFriendStatuses(io, socket.id);
+      socket.emit(
+        'poll:state',
+        dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
+      );
     });
 
     socket.on('friends:watch', (payload: unknown) => {
@@ -1183,7 +1294,13 @@ async function startServer() {
 
         const filtered = filterMessageWithServerRules(validation.text);
 
+        if (filtered.flaggedBlur) {
+          safetyTransparency.recordMessageAutoBlurred(now);
+        }
+
         if (filtered.triggered) {
+          safetyTransparency.recordMessageAutoBlocked(now);
+          broadcastCampusPulse(false);
           const escalation = evaluateStrikeEscalation(safetyState.strikes, now);
           safetyState.strikes = escalation.strikes;
 
@@ -1734,7 +1851,7 @@ async function startServer() {
       io.to(peerId).emit('reveal:declined');
     });
 
-    // Live In-Chat Mini-Game Widget (Tic-Tac-Toe, 5-Question Tech Quiz Duel & 20s Speed Typing Sprint)
+    // Live In-Chat Mini-Game Widget (Tic-Tac-Toe, Tech Quiz Duel, Speed Typing Sprint, Truth or Dare & Vibe Check 3Q)
     socket.on('game:start', (payload: unknown) => {
       if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
       const roomId = roomBySocketId.get(socket.id);
@@ -1746,7 +1863,9 @@ async function startServer() {
       if (
         gameType !== 'tictactoe' &&
         gameType !== 'trivia' &&
-        gameType !== 'typing'
+        gameType !== 'typing' &&
+        gameType !== 'truth_or_dare' &&
+        gameType !== 'vibe_check'
       ) {
         return;
       }
@@ -1775,7 +1894,7 @@ async function startServer() {
           room.game?.type === 'trivia' ? room.game : undefined,
         );
         emitRoomGameState(room);
-      } else {
+      } else if (gameType === 'typing') {
         room.game = createTypingSprint(
           sockA,
           sockB,
@@ -1783,6 +1902,20 @@ async function startServer() {
         );
         emitRoomGameState(room);
         scheduleTypingFinishTimer(roomId, TYPING_SPRINT_DURATION_MS);
+      } else if (gameType === 'truth_or_dare') {
+        room.game = createTruthOrDareGame(
+          sockA,
+          sockB,
+          room.game?.type === 'truth_or_dare' ? room.game : undefined,
+        );
+        emitRoomGameState(room);
+      } else {
+        room.game = createVibeCheckGame(
+          sockA,
+          sockB,
+          room.game?.type === 'vibe_check' ? room.game : undefined,
+        );
+        emitRoomGameState(room);
       }
     });
 
@@ -1873,6 +2006,56 @@ async function startServer() {
       }
     });
 
+    socket.on('game:tod_spin', (payload: unknown) => {
+      if (!todSpinLimiter.allow(socket.id) || !gameActionLimiter.allow(socket.id)) {
+        return;
+      }
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'truth_or_dare') return;
+
+      let choice: TruthOrDareSpinChoice = 'random';
+      if (isPlainObject(payload)) {
+        if (payload.choice === 'truth' || payload.choice === 'dare') {
+          choice = payload.choice;
+        }
+      }
+
+      const peerId = getPeerSocketId(room, socket.id);
+      room.game = spinTruthOrDare(room.game, socket.id, peerId, choice);
+      emitRoomGameState(room);
+      bumpRoomChemistry(room, 6);
+    });
+
+    socket.on('game:vibe_answer', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'vibe_check') return;
+
+      const questionIndex =
+        typeof payload.questionIndex === 'number' ? payload.questionIndex : -1;
+      const pick = payload.pick === 'A' || payload.pick === 'B' ? payload.pick : null;
+      if (!pick) return;
+
+      const outcome = applyVibeCheckAnswer(
+        room.game,
+        socket.id,
+        questionIndex,
+        pick,
+        room.participants,
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+      emitRoomGameState(room);
+      if (outcome.revealedNow) {
+        bumpRoomChemistry(room, 10);
+      }
+    });
+
     socket.on('game:rematch', () => {
       if (!gameActionLimiter.allow(socket.id)) return;
       const roomId = roomBySocketId.get(socket.id);
@@ -1896,10 +2079,16 @@ async function startServer() {
       } else if (room.game.type === 'trivia') {
         room.game = createTriviaDuel(sockA, sockB, room.game);
         emitRoomGameState(room);
-      } else {
+      } else if (room.game.type === 'typing') {
         room.game = createTypingSprint(sockA, sockB, room.game);
         emitRoomGameState(room);
         scheduleTypingFinishTimer(roomId, TYPING_SPRINT_DURATION_MS);
+      } else if (room.game.type === 'truth_or_dare') {
+        room.game = createTruthOrDareGame(sockA, sockB, room.game);
+        emitRoomGameState(room);
+      } else {
+        room.game = createVibeCheckGame(sockA, sockB, room.game);
+        emitRoomGameState(room);
       }
     });
 
@@ -2207,6 +2396,31 @@ async function startServer() {
     res.json({
       turnstileRequired: Boolean(TURNSTILE_SECRET_KEY),
     });
+  });
+
+  // Public, strictly non-PII live safety & transparency stats
+  app.get('/api/transparency', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !transparencyApiLimiter.allow(clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+    const now = Date.now();
+    const activeBansCount = ipBanStore.listActiveBans(now).length;
+    let activeCooldownsCount = 0;
+    for (const s of safetyBySocketId.values()) {
+      if (s.cooldownUntil !== null && s.cooldownUntil > now) {
+        activeCooldownsCount += 1;
+      }
+    }
+    res.setHeader('Cache-Control', 'public, max-age=5');
+    res.json(
+      safetyTransparency.getSnapshot({
+        activeAutomatedShields: activeBansCount + activeCooldownsCount,
+        serverUptimeSec: Math.floor(process.uptime()),
+        nowMs: now,
+      }),
+    );
   });
 
   // Private Admin Moderation API (/api/admin/*)

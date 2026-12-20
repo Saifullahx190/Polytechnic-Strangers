@@ -3,13 +3,17 @@ import {
   ArrowRight,
   Bookmark,
   ChevronDown,
+  CloudRain,
   Coffee,
   ExternalLink,
   GraduationCap,
+  Link2,
   Moon,
+  ShieldCheck,
   Sun,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import {
   DEPARTMENTS,
@@ -30,12 +34,14 @@ import {
 } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
 import type { CampusVibe } from '../shared/vibes';
+import type { DailyPollSnapshot } from '../shared/dailyPoll';
 import type { SponsorConfig } from '../shared/sponsor';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 import { InstituteSelector } from './InstituteSelector';
 import { TurnstileWidget } from './TurnstileWidget';
 import { CampusVibeTicker } from './CampusVibeTicker';
+import { DailyPollCard } from './DailyPollCard';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface LandingScreenProps {
@@ -73,6 +79,18 @@ interface LandingScreenProps {
   vibeCooldownUntil: number | null;
   onPostVibe: (text: string) => void;
   onClearVibeError: () => void;
+  dailyPoll: DailyPollSnapshot | null;
+  dailyPollError: string | null;
+  onVoteDailyPoll: (pollId: string, optionId: string) => void;
+  isNightOwl: boolean;
+  bstClock: string;
+  rainPlaying: boolean;
+  onToggleRain: () => void;
+  inviteWelcomeInstitute: string | null;
+  onDismissInviteWelcome: () => void;
+  campusInviteToast: string | null;
+  onShareCampusInvite: () => void;
+  onOpenTransparency: () => void;
   sponsor?: SponsorConfig | null;
 }
 
@@ -111,6 +129,18 @@ export function LandingScreen({
   vibeCooldownUntil,
   onPostVibe,
   onClearVibeError,
+  dailyPoll,
+  dailyPollError,
+  onVoteDailyPoll,
+  isNightOwl,
+  bstClock,
+  rainPlaying,
+  onToggleRain,
+  inviteWelcomeInstitute,
+  onDismissInviteWelcome,
+  campusInviteToast,
+  onShareCampusInvite,
+  onOpenTransparency,
   sponsor = null,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
@@ -144,19 +174,33 @@ export function LandingScreen({
   return (
     <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-zinc-950/95 text-zinc-900 dark:text-zinc-100 transition-colors">
       {/* Animated Architectural / Engineering Blueprint Dot-Grid Layer */}
-      <div className="blueprint-grid-layer" aria-hidden="true" />
+      <div
+        className={`blueprint-grid-layer ${isNightOwl ? 'night-owl-grid' : ''}`}
+        aria-hidden="true"
+      />
 
       {/* Top Bar */}
       <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-zinc-800/80 bg-stone-50/85 dark:bg-zinc-950/85 backdrop-blur-md">
         <div className="max-w-5xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span
-              className={`w-2.5 h-2.5 rounded-sm rotate-45 shrink-0 transition-colors duration-300 ${activeAccent.swatchClass}`}
+              className={`w-2.5 h-2.5 rounded-sm rotate-45 shrink-0 transition-colors duration-300 ${
+                isNightOwl ? 'bg-amber-400' : activeAccent.swatchClass
+              }`}
               aria-hidden="true"
             />
             <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
               Polytechnic Strangers
             </span>
+            {isNightOwl && (
+              <span
+                data-testid="header-night-owl-pill"
+                className="hidden sm:inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/10 dark:bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0"
+              >
+                <span aria-hidden="true">🌙</span>
+                <span>{s.nightOwlStatus}</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
@@ -222,6 +266,86 @@ export function LandingScreen({
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 lg:py-12 space-y-6">
+        {/* Smart Campus Invite Welcome Banner (?inst=<slug>) */}
+        {inviteWelcomeInstitute && (
+          <div
+            role="status"
+            data-testid="campus-invite-welcome"
+            className="animate-bubble-in rounded-2xl border border-teal-300/80 dark:border-teal-800/80 bg-teal-50/90 dark:bg-teal-950/50 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-xs"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="w-8 h-8 rounded-xl bg-teal-600/15 dark:bg-teal-400/15 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0">
+                <Link2 className="w-4 h-4" aria-hidden="true" />
+              </span>
+              <p className="text-xs sm:text-sm text-teal-950 dark:text-teal-100 leading-snug">
+                {s.inviteWelcomePrefix}{' '}
+                <strong className="font-semibold">
+                  {inviteWelcomeInstitute}
+                </strong>{' '}
+                {s.inviteWelcomeSuffix}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="dismiss-invite-welcome-btn"
+              onClick={onDismissInviteWelcome}
+              aria-label={s.closeLabel}
+              className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-teal-800 dark:text-teal-200 hover:bg-teal-200/60 dark:hover:bg-teal-900/60 transition-colors shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Automatic Midnight "Night Owl Lab" Bar (10:00 PM – 3:00 AM BST, UTC+6) */}
+        {isNightOwl && (
+          <div
+            data-testid="night-owl-banner"
+            className="animate-bubble-in rounded-2xl border border-amber-300/75 dark:border-amber-400/25 bg-gradient-to-r from-indigo-50/90 via-white/90 to-amber-50/85 dark:from-indigo-950/75 dark:via-zinc-900/85 dark:to-amber-950/45 backdrop-blur-md px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="w-8 h-8 rounded-xl bg-amber-500/15 dark:bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-base shrink-0"
+                aria-hidden="true"
+              >
+                🌙
+              </span>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <p className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-amber-100 leading-tight">
+                    {s.nightOwlBadge}
+                  </p>
+                  <span className="font-mono text-[11px] font-medium text-amber-800 dark:text-amber-300/90 tabular-nums">
+                    {bstClock}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              data-testid="lofi-rain-toggle-btn"
+              aria-pressed={rainPlaying}
+              onClick={onToggleRain}
+              className={`min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                rainPlaying
+                  ? 'border-amber-500/70 bg-amber-500/20 dark:bg-amber-400/20 text-amber-950 dark:text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.22)]'
+                  : 'border-zinc-300/90 dark:border-indigo-400/30 bg-white/85 dark:bg-zinc-950/60 text-zinc-800 dark:text-indigo-200 hover:border-amber-400/60'
+              }`}
+            >
+              <CloudRain
+                className={`w-4 h-4 shrink-0 ${
+                  rainPlaying
+                    ? 'text-amber-700 dark:text-amber-300'
+                    : 'text-indigo-600 dark:text-indigo-300'
+                }`}
+                aria-hidden="true"
+              />
+              <span>{rainPlaying ? s.lofiRainOn : s.lofiRainLabel}</span>
+            </button>
+          </div>
+        )}
+
         {incomingInvite && (
           <div
             role="status"
@@ -428,6 +552,15 @@ export function LandingScreen({
                 </p>
               )}
             </div>
+
+            {/* Daily National Polytechnic Poll (Rotates daily at 00:00 BD Time UTC+6) */}
+            <DailyPollCard
+              poll={dailyPoll}
+              connected={isSocketConnected}
+              lang={lang}
+              pollError={dailyPollError}
+              onVote={onVoteDailyPoll}
+            />
 
             {/* Quick Access: Your Friends & Saved Chats */}
             <div className="flex flex-wrap items-center gap-2.5">
@@ -679,6 +812,31 @@ export function LandingScreen({
                 }
               />
 
+              {/* Smart Campus Invite Share Row (visible once an institute is picked) */}
+              {preferences.institute !== ANY_INSTITUTE && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="invite-campus-btn"
+                    onClick={onShareCampusInvite}
+                    className="min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/15 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 text-teal-800 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{s.inviteCampus}</span>
+                  </button>
+
+                  {campusInviteToast && (
+                    <span
+                      role="status"
+                      data-testid="campus-invite-toast"
+                      className="animate-bubble-in text-xs font-medium text-emerald-700 dark:text-emerald-300"
+                    >
+                      ✓ {campusInviteToast}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Department Dropdown */}
                 <div className="space-y-2">
@@ -910,25 +1068,34 @@ export function LandingScreen({
               </span>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              data-testid="safety-transparency-btn"
+              onClick={onOpenTransparency}
+              className="min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{s.safetyTransparencyBtn}</span>
+            </button>
             <button
               type="button"
               onClick={() => onOpenRules('rules')}
-              className="hover:text-zinc-900 dark:hover:text-zinc-200 underline-offset-2 hover:underline cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center hover:text-zinc-900 dark:hover:text-zinc-200 underline-offset-2 hover:underline cursor-pointer"
             >
               {s.communityRules}
             </button>
             <button
               type="button"
               onClick={() => onOpenRules('privacy')}
-              className="hover:text-zinc-900 dark:hover:text-zinc-200 underline-offset-2 hover:underline cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center hover:text-zinc-900 dark:hover:text-zinc-200 underline-offset-2 hover:underline cursor-pointer"
             >
               {s.privacyZeroHistory}
             </button>
             <button
               type="button"
               onClick={onOpenHelp}
-              className="font-medium text-teal-700 dark:text-teal-400 hover:underline underline-offset-2 cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center font-medium text-teal-700 dark:text-teal-400 hover:underline underline-offset-2 cursor-pointer"
             >
               {s.needHelp}
             </button>

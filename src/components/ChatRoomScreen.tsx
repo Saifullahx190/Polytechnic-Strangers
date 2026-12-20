@@ -8,12 +8,15 @@ import {
   Building2,
   Check,
   Clock,
+  CloudRain,
+  Dices,
   Flag,
   Flame,
   Gamepad2,
   ImageDown,
   Languages,
   LifeBuoy,
+  Link2,
   Lock,
   LogOut,
   Moon,
@@ -30,6 +33,7 @@ import {
   VolumeX,
   WifiOff,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   FRIEND_UNLOCK_THRESHOLD,
@@ -44,7 +48,13 @@ import {
   type SafetyWarningPayload,
 } from '../shared/constants';
 import { getDepartmentAccent } from '../shared/departmentTheme';
-import type { RoomGameClientView } from '../shared/miniGames';
+import { ANY_INSTITUTE } from '../shared/institutes';
+import type {
+  RoomGameClientView,
+  RoomGameType,
+  TruthOrDareSpinChoice,
+  VibeCheckPick,
+} from '../shared/miniGames';
 import {
   CHEMISTRY_STAMP_UNLOCK_POINTS,
   VIBE_STAMPS,
@@ -84,6 +94,7 @@ interface ChatRoomScreenProps {
   matchInfo: MatchInfo;
   isSocketConnected: boolean;
   userDepartment: Department;
+  userInstitute: string;
   messages: ChatMessage[];
   strangerTyping: boolean;
   strangerDisconnected: boolean;
@@ -117,6 +128,7 @@ interface ChatRoomScreenProps {
   onSaveChatLocally: () => void;
   onSaveChatAsPicture: () => void;
   onExportStoryCard: () => void;
+  onShareCampusInvite: (instituteOverride?: string) => void;
   remainingDailySaves: number;
   actionFeedback: string | null;
   onDismissActionFeedback: () => void;
@@ -130,10 +142,12 @@ interface ChatRoomScreenProps {
   gameDrawerOpen: boolean;
   onToggleGameDrawer: () => void;
   onCollapseGameDrawer: () => void;
-  onStartGame: (gameType: 'tictactoe' | 'trivia' | 'typing') => void;
+  onStartGame: (gameType: RoomGameType) => void;
   onTicTacToeMove: (cellIndex: number) => void;
   onTriviaAnswer: (optionIndex: number) => void;
   onTypingProgress: (typedText: string) => void;
+  onTruthOrDareSpin: (choice?: TruthOrDareSpinChoice) => void;
+  onVibeCheckAnswer: (questionIndex: number, pick: VibeCheckPick) => void;
   onGameRematch: () => void;
   onCloseGameForRoom: () => void;
   // V2 Features: Language, Adda Chemistry, Vibe Stamps, Blueprint Sketchpad
@@ -147,12 +161,16 @@ interface ChatRoomScreenProps {
   onCollapseSketchpad: () => void;
   onEmitStroke: (stroke: SketchStroke) => void;
   onClearSketchpad: () => void;
+  isNightOwl: boolean;
+  rainPlaying: boolean;
+  onToggleRain: () => void;
 }
 
 export function ChatRoomScreen({
   matchInfo,
   isSocketConnected,
   userDepartment,
+  userInstitute,
   messages,
   strangerTyping,
   strangerDisconnected,
@@ -186,6 +204,7 @@ export function ChatRoomScreen({
   onSaveChatLocally,
   onSaveChatAsPicture,
   onExportStoryCard,
+  onShareCampusInvite,
   remainingDailySaves,
   actionFeedback,
   onDismissActionFeedback,
@@ -202,6 +221,8 @@ export function ChatRoomScreen({
   onTicTacToeMove,
   onTriviaAnswer,
   onTypingProgress,
+  onTruthOrDareSpin,
+  onVibeCheckAnswer,
   onGameRematch,
   onCloseGameForRoom,
   lang,
@@ -214,6 +235,9 @@ export function ChatRoomScreen({
   onCollapseSketchpad,
   onEmitStroke,
   onClearSketchpad,
+  isNightOwl,
+  rainPlaying,
+  onToggleRain,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
   const [draft, setDraft] = useState('');
@@ -567,6 +591,15 @@ export function ChatRoomScreen({
                     <span>{sessionAccent.shortLabel}</span>
                   </span>
                 )}
+                {isNightOwl && (
+                  <span
+                    data-testid="chat-night-owl-badge"
+                    className="hidden md:inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 shrink-0"
+                  >
+                    <span aria-hidden="true">🌙</span>
+                    <span>{s.nightOwlStatus}</span>
+                  </span>
+                )}
               </div>
               <p
                 data-testid="stranger-status-meta"
@@ -694,6 +727,27 @@ export function ChatRoomScreen({
                       : friendRequestState === 'received'
                         ? 'Accept'
                         : 'Add Friend'}
+                </span>
+              </button>
+            )}
+
+            {isNightOwl && (
+              <button
+                type="button"
+                data-testid="chat-lofi-rain-btn"
+                onClick={onToggleRain}
+                aria-label={rainPlaying ? s.lofiRainOn : s.lofiRainLabel}
+                aria-pressed={rainPlaying}
+                title={rainPlaying ? `🌧️ ${s.lofiRainOn}` : `🌧️ ${s.lofiRainLabel}`}
+                className={`min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] px-2 flex items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold transition-all active:scale-[0.96] shrink-0 cursor-pointer ${
+                  rainPlaying
+                    ? 'border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+                    : 'border-zinc-200 dark:border-zinc-800 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-950/50'
+                }`}
+              >
+                <CloudRain className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline whitespace-nowrap">
+                  {rainPlaying ? s.lofiRainOn : s.lofiRainLabel}
                 </span>
               </button>
             )}
@@ -1000,7 +1054,7 @@ export function ChatRoomScreen({
           )}
       </header>
 
-      {/* Collapsible Live In-Chat Mini-Game Drawer (Tic-Tac-Toe, Tech Quiz Duel & Speed Typing Sprint) */}
+      {/* Collapsible Live In-Chat Mini-Game Drawer (Tic-Tac-Toe, Tech Quiz Duel, Speed Typing Sprint, Truth or Dare & Vibe Check) */}
       <MiniGameDrawer
         open={gameDrawerOpen}
         game={roomGame}
@@ -1009,6 +1063,8 @@ export function ChatRoomScreen({
         onTicTacToeMove={onTicTacToeMove}
         onTriviaAnswer={onTriviaAnswer}
         onTypingProgress={onTypingProgress}
+        onTruthOrDareSpin={onTruthOrDareSpin}
+        onVibeCheckAnswer={onVibeCheckAnswer}
         onRematch={onGameRematch}
         onCloseGameForRoom={onCloseGameForRoom}
         onCollapse={onCollapseGameDrawer}
@@ -1114,41 +1170,60 @@ export function ChatRoomScreen({
             )}
 
             {/* Stranger Disconnected Notice */}
-            {strangerDisconnected && (
-              <div
-                data-testid="stranger-disconnected-notice"
-                className="animate-bubble-in my-2 mx-auto w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 text-center space-y-3"
-              >
-                <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                  {disconnectNotice ?? 'Stranger has disconnected.'}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onNextStranger}
-                    className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold transition-colors cursor-pointer"
-                  >
-                    {s.findNextStranger}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="export-story-card-postchat-btn"
-                    onClick={onExportStoryCard}
-                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                  >
-                    <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{s.storyCardAction}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onLeaveToHome}
-                    className="min-h-[44px] px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
-                  >
-                    {s.home}
-                  </button>
+            {strangerDisconnected && (() => {
+              const inviteTargetInstitute =
+                userInstitute !== ANY_INSTITUTE
+                  ? userInstitute
+                  : (matchInfo.matchedInstitute ??
+                      matchInfo.strangerInstitute ??
+                      null);
+              return (
+                <div
+                  data-testid="stranger-disconnected-notice"
+                  className="animate-bubble-in my-2 mx-auto w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 text-center space-y-3"
+                >
+                  <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+                    {disconnectNotice ?? 'Stranger has disconnected.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onNextStranger}
+                      className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                      {s.findNextStranger}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="export-story-card-postchat-btn"
+                      onClick={onExportStoryCard}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>{s.storyCardAction}</span>
+                    </button>
+                    {inviteTargetInstitute && (
+                      <button
+                        type="button"
+                        data-testid="invite-campus-postchat-btn"
+                        onClick={() => onShareCampusInvite(inviteTargetInstitute)}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:border-teal-500/50 bg-stone-50 dark:bg-zinc-950 text-zinc-800 dark:text-zinc-200 text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Link2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
+                        <span>{s.inviteCampus}</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onLeaveToHome}
+                      className="min-h-[44px] px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+                    >
+                      {s.home}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <div ref={messagesEndRef} />
           </div>
@@ -1380,18 +1455,75 @@ export function ChatRoomScreen({
 
               <button
                 type="button"
+                data-testid="tod-toolbar-btn"
+                disabled={inputLocked}
+                aria-expanded={gameDrawerOpen && roomGame?.type === 'truth_or_dare'}
+                onClick={() => {
+                  if (roomGame?.type === 'truth_or_dare') {
+                    onToggleGameDrawer();
+                  } else {
+                    onStartGame('truth_or_dare');
+                  }
+                }}
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                  roomGame?.type === 'truth_or_dare'
+                    ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                <Dices
+                  className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{s.truthOrDare}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="vibe-check-toolbar-btn"
+                disabled={inputLocked}
+                aria-expanded={gameDrawerOpen && roomGame?.type === 'vibe_check'}
+                onClick={() => {
+                  if (roomGame?.type === 'vibe_check') {
+                    onToggleGameDrawer();
+                  } else {
+                    onStartGame('vibe_check');
+                  }
+                }}
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                  roomGame?.type === 'vibe_check'
+                    ? 'border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                <Zap
+                  className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{s.vibeCheckShort}</span>
+              </button>
+
+              <button
+                type="button"
                 data-testid="games-toggle-btn"
                 aria-expanded={gameDrawerOpen}
                 onClick={onToggleGameDrawer}
                 className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
-                  gameDrawerOpen || roomGame
+                  (gameDrawerOpen &&
+                    roomGame?.type !== 'truth_or_dare' &&
+                    roomGame?.type !== 'vibe_check') ||
+                  (roomGame &&
+                    roomGame.type !== 'truth_or_dare' &&
+                    roomGame.type !== 'vibe_check')
                     ? `${sessionAccent.softBg} ${sessionAccent.softBorder} ${sessionAccent.accentText}`
                     : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
                 }`}
               >
                 <Gamepad2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  {roomGame
+                  {roomGame &&
+                  roomGame.type !== 'truth_or_dare' &&
+                  roomGame.type !== 'vibe_check'
                     ? roomGame.type === 'tictactoe'
                       ? 'Tic-Tac-Toe'
                       : roomGame.type === 'trivia'
@@ -1399,14 +1531,16 @@ export function ChatRoomScreen({
                         : s.speedSprint
                     : s.miniGames}
                 </span>
-                {roomGame && (
-                  <span
-                    data-testid="games-toolbar-score"
-                    className="font-mono text-[11px] font-semibold tabular-nums ml-0.5"
-                  >
-                    {roomGame.score.you}–{roomGame.score.stranger}
-                  </span>
-                )}
+                {roomGame &&
+                  roomGame.type !== 'truth_or_dare' &&
+                  roomGame.type !== 'vibe_check' && (
+                    <span
+                      data-testid="games-toolbar-score"
+                      className="font-mono text-[11px] font-semibold tabular-nums ml-0.5"
+                    >
+                      {roomGame.score.you}–{roomGame.score.stranger}
+                    </span>
+                  )}
               </button>
 
               <button

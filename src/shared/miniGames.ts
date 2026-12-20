@@ -118,17 +118,117 @@ export interface TypingSprintClientView {
   score: { you: number; stranger: number };
 }
 
+export type TruthOrDareMode = 'truth' | 'dare';
+export type TruthOrDareSpinChoice = 'random' | TruthOrDareMode;
+
+export interface TruthOrDarePrompt {
+  id: string;
+  mode: TruthOrDareMode;
+  tag: string;
+  text: string;
+}
+
+export interface TruthOrDareSpinRecord {
+  spinId: number;
+  mode: TruthOrDareMode;
+  promptId: string;
+  tag: string;
+  text: string;
+  targetSocketId: string;
+  spunBySocketId: string;
+  spunAt: number;
+}
+
+export interface TruthOrDareServerState {
+  type: 'truth_or_dare';
+  round: number;
+  spinCount: number;
+  wheelDegrees: number;
+  usedPromptIds: string[];
+  lastSpin: TruthOrDareSpinRecord | null;
+  scoresBySocket: Record<string, number>;
+}
+
+export interface TruthOrDareClientView {
+  type: 'truth_or_dare';
+  round: number;
+  spinCount: number;
+  wheelDegrees: number;
+  lastSpin: {
+    spinId: number;
+    mode: TruthOrDareMode;
+    tag: string;
+    text: string;
+    targetRole: 'you' | 'stranger';
+    spunBy: 'you' | 'stranger';
+    spunAt: number;
+  } | null;
+  score: { you: number; stranger: number };
+}
+
+export type VibeCheckPick = 'A' | 'B';
+
+export interface VibeCheckQuestion {
+  id: string;
+  prompt: string;
+  optionA: string;
+  optionB: string;
+}
+
+export interface VibeCheckServerState {
+  type: 'vibe_check';
+  round: number;
+  questions: VibeCheckQuestion[];
+  answersBySocket: Record<string, (VibeCheckPick | null)[]>;
+  revealed: boolean;
+  matchedCount: number;
+  compatibilityPct: number;
+  verdict: string;
+  usedQuestionIds: string[];
+  scoresBySocket: Record<string, number>;
+}
+
+export interface VibeCheckClientView {
+  type: 'vibe_check';
+  round: number;
+  questions: VibeCheckQuestion[];
+  yourPicks: (VibeCheckPick | null)[];
+  yourAnsweredCount: number;
+  yourLocked: boolean;
+  strangerAnsweredCount: number;
+  strangerLocked: boolean;
+  revealed: boolean;
+  strangerPicks: (VibeCheckPick | null)[] | null;
+  matchedCount: number | null;
+  compatibilityPct: number | null;
+  verdict: string | null;
+  score: { you: number; stranger: number };
+}
+
+export type RoomGameType =
+  | 'tictactoe'
+  | 'trivia'
+  | 'typing'
+  | 'truth_or_dare'
+  | 'vibe_check';
+
 export type RoomGameServerState =
   | TicTacToeServerState
   | TriviaServerState
-  | TypingSprintServerState;
+  | TypingSprintServerState
+  | TruthOrDareServerState
+  | VibeCheckServerState;
+
 export type RoomGameClientView =
   | TicTacToeClientView
   | TriviaClientView
-  | TypingSprintClientView;
+  | TypingSprintClientView
+  | TruthOrDareClientView
+  | VibeCheckClientView;
 
 export const TRIVIA_QUESTIONS_PER_MATCH = 5;
 export const TYPING_SPRINT_DURATION_MS = 20_000;
+export const VIBE_CHECK_QUESTIONS_PER_ROUND = 3;
 
 export const POLYTECHNIC_TYPING_PROMPTS: readonly TypingPrompt[] = [
   {
@@ -836,4 +936,581 @@ export function serializeTypingForSocket(
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// Synchronized "Truth or Dare — Polytechnic Edition" Spinner
+// ---------------------------------------------------------------------------
+
+export const TRUTH_OR_DARE_PROMPTS: readonly TruthOrDarePrompt[] = [
+  // TRUTHS (Safe, witty BD Polytechnic campus life)
+  {
+    id: 'tod-t-excuse',
+    mode: 'truth',
+    tag: 'Class Life',
+    text: 'ক্লাসে স্যার ধরার পর সবচেয়ে বড় কী অজুহাত দিয়েছো?',
+  },
+  {
+    id: 'tod-t-proxy',
+    mode: 'truth',
+    tag: 'Attendance',
+    text: 'কখনো বন্ধুর হয়ে প্রক্সি দিতে গিয়ে স্যারের হাতে ধরা পড়েছো? কী হয়েছিল?',
+  },
+  {
+    id: 'tod-t-referred',
+    mode: 'truth',
+    tag: 'BTEB Exam',
+    text: 'সত্যি করে বলো — কোন সাবজেক্টের নাম শুনলেই এখনো রেফার্ড খাওয়ার ভয় লাগে?',
+  },
+  {
+    id: 'tod-t-viva',
+    mode: 'truth',
+    tag: 'Lab Viva',
+    text: 'ল্যাব ভাইভা বোর্ডে না জেনেও সবচেয়ে কনফিডেন্টলি কোন ভুল উত্তর দিয়েছিলে?',
+  },
+  {
+    id: 'tod-t-sleep',
+    mode: 'truth',
+    tag: 'Campus Sleep',
+    text: 'সবচেয়ে অদ্ভুত কোন ক্লাস বা ল্যাবে বসে ঘুমিয়ে পড়েছিলে?',
+  },
+  {
+    id: 'tod-t-project',
+    mode: 'truth',
+    tag: 'Project Night',
+    text: 'সেমিস্টার প্রজেক্ট নিজে করেছো নাকি সিনিয়র/বন্ধু/ChatGPT-এর ভরসায় চালিয়েছো?',
+  },
+  {
+    id: 'tod-t-canteen',
+    mode: 'truth',
+    tag: 'Canteen Adda',
+    text: 'ক্যান্টিনে বন্ধুর পকেট থেকে না বলে কতবার চা-সিঙ্গারা খেয়েছো?',
+  },
+  {
+    id: 'tod-t-dept-regret',
+    mode: 'truth',
+    tag: 'Department',
+    text: 'সুযোগ পেলে কি নিজের ডিপার্টমেন্ট বদলাতে, নাকি এটাই বেস্ট?',
+  },
+  {
+    id: 'tod-t-duet-dream',
+    mode: 'truth',
+    tag: 'Future Goal',
+    text: 'ডিপ্লোমা শেষে আসল প্ল্যান কী — DUET, চাকরি, ফ্রিল্যান্সিং, নাকি বিদেশ?',
+  },
+  {
+    id: 'tod-t-shift-secret',
+    mode: 'truth',
+    tag: 'Shift Wars',
+    text: 'সকালে অ্যালার্ম বন্ধ করে ১ম শিফটের ক্লাস কয়বার মিস করেছো এই সেমিস্টারে?',
+  },
+  {
+    id: 'tod-t-crush-campus',
+    mode: 'truth',
+    tag: 'Campus Story',
+    text: 'ক্যাম্পাসে সবচেয়ে স্মরণীয় বা মজার কোন ঘটনা এখনো মনে পড়লে হাসি পায়?',
+  },
+  {
+    id: 'tod-t-drawing',
+    mode: 'truth',
+    tag: 'Drawing Sheet',
+    text: 'ড্রয়িং শিট সাবমিশনের আগের রাতে কয়টা পর্যন্ত জেগে ছিলে?',
+  },
+
+  // DARES (Safe, text-friendly, hilarious BD Polytechnic challenges)
+  {
+    id: 'tod-d-roast-dept',
+    mode: 'dare',
+    tag: 'Dept Roast',
+    text: 'নিজের ডিপার্টমেন্টকে মাত্র ৩ শব্দে রোস্ট করো!',
+  },
+  {
+    id: 'tod-d-viva-act',
+    mode: 'dare',
+    tag: 'Viva Roleplay',
+    text: 'পরের ২টা মেসেজ এমনভাবে লেখো যেন তুমি এক্সটারনাল ভাইভা স্যার!',
+  },
+  {
+    id: 'tod-d-pure-bangla',
+    mode: 'dare',
+    tag: 'Shuddho Bangla',
+    text: 'পরের ৩টা মেসেজ কোনো ইংরেজি শব্দ ছাড়া একদম শুদ্ধ বাংলায় লেখো!',
+  },
+  {
+    id: 'tod-d-hype-campus',
+    mode: 'dare',
+    tag: 'Campus Pitch',
+    text: 'তোমার পলিটেকনিক ক্যাম্পাসকে ১ লাইনের সিনেমার ডায়ালগের মতো প্রমোট করো!',
+  },
+  {
+    id: 'tod-d-no-vowel',
+    mode: 'dare',
+    tag: 'Tech Riddle',
+    text: 'তোমার ডিপার্টমেন্টের নাম না বলে শুধু ৩টা হিন্ট দাও — অপরিচিত বন্ধু গেস করবে!',
+  },
+  {
+    id: 'tod-d-exam-poem',
+    mode: 'dare',
+    tag: 'Exam Shairi',
+    text: 'বোর্ড পরীক্ষার আগের রাত নিয়ে ২ লাইনের মজার ছড়া বানিয়ে পাঠাও!',
+  },
+  {
+    id: 'tod-d-budget-menu',
+    mode: 'dare',
+    tag: 'Hostel Chef',
+    text: 'মাত্র ৫০ টাকায় তোমার স্বপ্নের ক্যাম্পাস ক্যান্টিন মেনু সাজিয়ে লেখো!',
+  },
+  {
+    id: 'tod-d-unpopular',
+    mode: 'dare',
+    tag: 'Hot Take',
+    text: 'পলিটেকনিক লাইফ নিয়ে এমন একটা আনপপুলার অপিনিয়ন দাও যেটা শুনে সবাই চমকে যাবে!',
+  },
+  {
+    id: 'tod-d-code-life',
+    mode: 'dare',
+    tag: 'Engineer Logic',
+    text: 'তোমার আজকের মুড একটা `if / else` কোড বা সার্কিট লজিক দিয়ে ব্যাখ্যা করো!',
+  },
+  {
+    id: 'tod-d-compliment',
+    mode: 'dare',
+    tag: 'Good Vibes',
+    text: 'অন্য ডিপার্টমেন্টের শিক্ষার্থীদের জন্য ১টা দারুণ কমপ্লিমেন্ট লেখো!',
+  },
+  {
+    id: 'tod-d-shift-slogan',
+    mode: 'dare',
+    tag: 'Shift Pride',
+    text: 'তোমার শিফটের জন্য একটা পাওয়ারফুল স্লোগান বানিয়ে চ্যাটে পাঠাও!',
+  },
+  {
+    id: 'tod-d-emoji-story',
+    mode: 'dare',
+    tag: 'No Words',
+    text: 'কোনো শব্দ না লিখে শুধু ৫টা ইমোজি দিয়ে তোমার শেষ সেমিস্টারের গল্প বলো!',
+  },
+];
+
+// 6-slice wheel alternating Truth (0,2,4) and Dare (1,3,5) clockwise from 12 o'clock.
+// Pointer sits fixed at 12 o'clock (0 deg). Target rotation mod 360 to center slice k is (360 - (k * 60 + 30)) % 360.
+const TRUTH_WHEEL_ANGLES = [330, 210, 90] as const;
+const DARE_WHEEL_ANGLES = [270, 150, 30] as const;
+
+export function createTruthOrDareGame(
+  sockA: string,
+  sockB: string,
+  previous?: TruthOrDareServerState,
+): TruthOrDareServerState {
+  return {
+    type: 'truth_or_dare',
+    round: (previous?.round ?? 0) + 1,
+    spinCount: 0,
+    wheelDegrees: previous?.wheelDegrees ?? 0,
+    usedPromptIds: previous ? [...previous.usedPromptIds] : [],
+    lastSpin: null,
+    scoresBySocket: {
+      [sockA]: previous?.scoresBySocket[sockA] ?? 0,
+      [sockB]: previous?.scoresBySocket[sockB] ?? 0,
+    },
+  };
+}
+
+export function spinTruthOrDare(
+  state: TruthOrDareServerState,
+  spinnerSocketId: string,
+  peerSocketId: string,
+  choice: TruthOrDareSpinChoice = 'random',
+  now = Date.now(),
+  rng: () => number = Math.random,
+): TruthOrDareServerState {
+  const mode: TruthOrDareMode =
+    choice === 'truth' || choice === 'dare'
+      ? choice
+      : rng() < 0.5
+        ? 'truth'
+        : 'dare';
+
+  const modePool = TRUTH_OR_DARE_PROMPTS.filter((p) => p.mode === mode);
+  const usedSet = new Set(state.usedPromptIds);
+  let candidates = modePool.filter((p) => !usedSet.has(p.id));
+  let nextUsedPromptIds = [...state.usedPromptIds];
+
+  if (candidates.length === 0) {
+    // All prompts in this mode were seen; recycle this mode's prompts cleanly
+    const modeIds = new Set(modePool.map((p) => p.id));
+    nextUsedPromptIds = nextUsedPromptIds.filter((id) => !modeIds.has(id));
+    candidates = modePool;
+  }
+
+  const promptIdx = Math.min(
+    candidates.length - 1,
+    Math.floor(rng() * candidates.length),
+  );
+  const chosenPrompt = candidates[promptIdx];
+  nextUsedPromptIds.push(chosenPrompt.id);
+
+  // Alternate target player cleanly after the first spin so both strangers get turns
+  const targetSocketId = state.lastSpin
+    ? state.lastSpin.targetSocketId === spinnerSocketId
+      ? peerSocketId
+      : spinnerSocketId
+    : rng() < 0.5
+      ? spinnerSocketId
+      : peerSocketId;
+
+  // Monotonically advance wheelDegrees by >= 3 full rotations (1080 deg) to land dead-center on a matching slice
+  const sliceAngles = mode === 'truth' ? TRUTH_WHEEL_ANGLES : DARE_WHEEL_ANGLES;
+  const targetAngle =
+    sliceAngles[Math.min(sliceAngles.length - 1, Math.floor(rng() * sliceAngles.length))];
+  const currentMod = ((state.wheelDegrees % 360) + 360) % 360;
+  const deltaToTarget = (targetAngle - currentMod + 360) % 360;
+  const nextWheelDegrees = state.wheelDegrees + 1080 + deltaToTarget;
+
+  const nextSpinCount = state.spinCount + 1;
+  const nextScores = { ...state.scoresBySocket };
+  nextScores[targetSocketId] = (nextScores[targetSocketId] ?? 0) + 1;
+
+  return {
+    ...state,
+    spinCount: nextSpinCount,
+    wheelDegrees: nextWheelDegrees,
+    usedPromptIds: nextUsedPromptIds,
+    scoresBySocket: nextScores,
+    lastSpin: {
+      spinId: nextSpinCount,
+      mode,
+      promptId: chosenPrompt.id,
+      tag: chosenPrompt.tag,
+      text: chosenPrompt.text,
+      targetSocketId,
+      spunBySocketId: spinnerSocketId,
+      spunAt: now,
+    },
+  };
+}
+
+export function serializeTruthOrDareForSocket(
+  state: TruthOrDareServerState,
+  socketId: string,
+  peerSocketId: string,
+): TruthOrDareClientView {
+  return {
+    type: 'truth_or_dare',
+    round: state.round,
+    spinCount: state.spinCount,
+    wheelDegrees: state.wheelDegrees,
+    lastSpin: state.lastSpin
+      ? {
+          spinId: state.lastSpin.spinId,
+          mode: state.lastSpin.mode,
+          tag: state.lastSpin.tag,
+          text: state.lastSpin.text,
+          targetRole:
+            state.lastSpin.targetSocketId === socketId ? 'you' : 'stranger',
+          spunBy:
+            state.lastSpin.spunBySocketId === socketId ? 'you' : 'stranger',
+          spunAt: state.lastSpin.spunAt,
+        }
+      : null,
+    score: {
+      you: state.scoresBySocket[socketId] ?? 0,
+      stranger: state.scoresBySocket[peerSocketId] ?? 0,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Rapid "3-Question Vibe Check" Game (Double-Blind Secret A/B -> Synced Flip)
+// ---------------------------------------------------------------------------
+
+export const VIBE_CHECK_QUESTION_BANK: readonly VibeCheckQuestion[] = [
+  {
+    id: 'vc-tea-coffee',
+    prompt: 'চা নাকি কফি?',
+    optionA: 'গরম চা (Cha)',
+    optionB: 'কড়া কফি (Coffee)',
+  },
+  {
+    id: 'vc-night-morning',
+    prompt: 'রাত জাগা নাকি ভোর?',
+    optionA: 'রাত জাগা (Night Owl)',
+    optionB: 'ভোরের পাখি (Early Bird)',
+  },
+  {
+    id: 'vc-theory-lab',
+    prompt: 'থিওরি নাকি প্র্যাকটিক্যাল ল্যাব?',
+    optionA: 'থিওরি ক্লাস',
+    optionB: 'প্র্যাকটিক্যাল ল্যাব',
+  },
+  {
+    id: 'vc-shift',
+    prompt: '১ম শিফট নাকি ২য় শিফট?',
+    optionA: '১ম শিফট (Morning)',
+    optionB: '২য় শিফট (Afternoon)',
+  },
+  {
+    id: 'vc-bench',
+    prompt: 'ফ্রন্ট বেঞ্চ নাকি ব্যাক বেঞ্চ?',
+    optionA: 'ফ্রন্ট বেঞ্চ',
+    optionB: 'ব্যাক বেঞ্চ',
+  },
+  {
+    id: 'vc-exam-prep',
+    prompt: 'রেগুলার পড়া নাকি পরীক্ষার আগের রাত?',
+    optionA: 'রেগুলার স্টাডি',
+    optionB: 'আগের রাতে ওয়ান-শট',
+  },
+  {
+    id: 'vc-snack',
+    prompt: 'ক্যান্টিনে সিঙ্গারা নাকি ঝালমুড়ি?',
+    optionA: 'গরম সিঙ্গারা',
+    optionB: 'মসলা ঝালমুড়ি',
+  },
+  {
+    id: 'vc-future',
+    prompt: 'DUET এডমিশন নাকি সরাসরি টেক/জব?',
+    optionA: 'DUET এডমিশন',
+    optionB: 'টেক ক্যারিয়ার / জব',
+  },
+  {
+    id: 'vc-living',
+    prompt: 'হোস্টেল/মেস লাইফ নাকি বাসা?',
+    optionA: 'হোস্টেল / মেস লাইফ',
+    optionB: 'বাসা থেকে যাতায়াত',
+  },
+  {
+    id: 'vc-weather',
+    prompt: 'বর্ষার ক্যাম্পাস নাকি শীতের সকাল?',
+    optionA: 'বর্ষার ক্যাম্পাস',
+    optionB: 'শীতের সকাল',
+  },
+  {
+    id: 'vc-tech-track',
+    prompt: 'কোডিং/সফটওয়্যার নাকি সার্কিট/হার্ডওয়্যার?',
+    optionA: 'কোডিং ও সফটওয়্যার',
+    optionB: 'সার্কিট ও হার্ডওয়্যার',
+  },
+  {
+    id: 'vc-music',
+    prompt: 'বাংলা ব্যান্ড রক নাকি লো-ফাই চিল?',
+    optionA: 'বাংলা ব্যান্ড / রক',
+    optionB: 'লো-ফাই / চিল ভাইব',
+  },
+  {
+    id: 'vc-study-mode',
+    prompt: 'একা পড়া নাকি গ্রুপ স্টাডি?',
+    optionA: 'একা নিরিবিলি পড়া',
+    optionB: 'বন্ধুদের সাথে গ্রুপ স্টাডি',
+  },
+  {
+    id: 'vc-sports',
+    prompt: 'ক্রিকেট নাকি ফুটবল?',
+    optionA: 'ক্রিকেট',
+    optionB: 'ফুটবল',
+  },
+  {
+    id: 'vc-weekend',
+    prompt: 'ক্যাম্পাস ট্যুর নাকি রুমে গেমিং/মুভি?',
+    optionA: 'বাইরে ঘুরতে যাওয়া',
+    optionB: 'রুমে গেমিং / মুভি',
+  },
+];
+
+export function computeVibeCompatibility(
+  picksA: (VibeCheckPick | null)[],
+  picksB: (VibeCheckPick | null)[],
+): { matchedCount: number; compatibilityPct: number; verdict: string } {
+  const total = Math.max(1, Math.min(picksA.length, picksB.length));
+  let matchedCount = 0;
+  for (let i = 0; i < total; i += 1) {
+    if (picksA[i] !== null && picksA[i] === picksB[i]) {
+      matchedCount += 1;
+    }
+  }
+  const compatibilityPct = Math.round((matchedCount / total) * 100);
+  let verdict = 'Plot Twist Duo — চা-আড্ডায় তর্ক জমবে!';
+  if (compatibilityPct === 100) {
+    verdict = '100% Campus Soulmates — একদম সেম ওয়েভলেন্থ!';
+  } else if (compatibilityPct >= 67) {
+    verdict = 'Solid Lab Partners — দারুণ ভাইব ম্যাচ!';
+  } else if (compatibilityPct >= 33) {
+    verdict = 'Cha-Adda Opposites — আলাদা টেস্ট, জম্পেশ আড্ডা!';
+  }
+  return { matchedCount, compatibilityPct, verdict };
+}
+
+export function createVibeCheckGame(
+  sockA: string,
+  sockB: string,
+  previous?: VibeCheckServerState,
+  rng: () => number = Math.random,
+): VibeCheckServerState {
+  const prevUsed = new Set(previous?.usedQuestionIds ?? []);
+  let pool = VIBE_CHECK_QUESTION_BANK.filter((q) => !prevUsed.has(q.id));
+  let nextUsed = [...(previous?.usedQuestionIds ?? [])];
+
+  if (pool.length < VIBE_CHECK_QUESTIONS_PER_ROUND) {
+    pool = [...VIBE_CHECK_QUESTION_BANK];
+    nextUsed = [];
+  }
+
+  // On the very first round, keep the iconic 3 signature questions prominently available
+  // while still shuffling smoothly on subsequent rounds for high replayability.
+  let chosen: VibeCheckQuestion[];
+  if (!previous) {
+    const rest = shuffleWithRng(pool.slice(3), rng);
+    chosen = [...pool.slice(0, 3), ...rest].slice(
+      0,
+      VIBE_CHECK_QUESTIONS_PER_ROUND,
+    );
+  } else {
+    chosen = shuffleWithRng(pool, rng).slice(0, VIBE_CHECK_QUESTIONS_PER_ROUND);
+  }
+
+  for (const q of chosen) {
+    nextUsed.push(q.id);
+  }
+
+  const emptyPicks: (VibeCheckPick | null)[] = Array.from(
+    { length: VIBE_CHECK_QUESTIONS_PER_ROUND },
+    () => null,
+  );
+
+  return {
+    type: 'vibe_check',
+    round: (previous?.round ?? 0) + 1,
+    questions: chosen,
+    answersBySocket: {
+      [sockA]: [...emptyPicks],
+      [sockB]: [...emptyPicks],
+    },
+    revealed: false,
+    matchedCount: 0,
+    compatibilityPct: 0,
+    verdict: '',
+    usedQuestionIds: nextUsed,
+    scoresBySocket: {
+      [sockA]: previous?.scoresBySocket[sockA] ?? 0,
+      [sockB]: previous?.scoresBySocket[sockB] ?? 0,
+    },
+  };
+}
+
+export function applyVibeCheckAnswer(
+  state: VibeCheckServerState,
+  socketId: string,
+  questionIndex: number,
+  pick: VibeCheckPick,
+  participants: [string, string],
+):
+  | { ok: true; state: VibeCheckServerState; revealedNow: boolean }
+  | { ok: false; error: string } {
+  if (state.revealed) {
+    return { ok: false, error: 'This Vibe Check is already revealed.' };
+  }
+  if (!participants.includes(socketId)) {
+    return { ok: false, error: 'Not a participant in this Vibe Check.' };
+  }
+  if (
+    !Number.isInteger(questionIndex) ||
+    questionIndex < 0 ||
+    questionIndex >= state.questions.length
+  ) {
+    return { ok: false, error: 'Invalid question index.' };
+  }
+  if (pick !== 'A' && pick !== 'B') {
+    return { ok: false, error: 'Invalid Vibe Check choice.' };
+  }
+
+  const existingPicks = state.answersBySocket[socketId] ?? [null, null, null];
+  const nextOwnPicks = [...existingPicks];
+  nextOwnPicks[questionIndex] = pick;
+
+  const nextAnswersBySocket: Record<string, (VibeCheckPick | null)[]> = {
+    ...state.answersBySocket,
+    [socketId]: nextOwnPicks,
+  };
+
+  const [sockA, sockB] = participants;
+  const picksA = nextAnswersBySocket[sockA] ?? [null, null, null];
+  const picksB = nextAnswersBySocket[sockB] ?? [null, null, null];
+
+  const bothLocked =
+    picksA.length === state.questions.length &&
+    picksB.length === state.questions.length &&
+    picksA.every((p) => p !== null) &&
+    picksB.every((p) => p !== null);
+
+  if (bothLocked) {
+    const result = computeVibeCompatibility(picksA, picksB);
+    const nextScores = { ...state.scoresBySocket };
+    nextScores[sockA] = (nextScores[sockA] ?? 0) + result.matchedCount;
+    nextScores[sockB] = (nextScores[sockB] ?? 0) + result.matchedCount;
+
+    return {
+      ok: true,
+      revealedNow: true,
+      state: {
+        ...state,
+        answersBySocket: nextAnswersBySocket,
+        revealed: true,
+        matchedCount: result.matchedCount,
+        compatibilityPct: result.compatibilityPct,
+        verdict: result.verdict,
+        scoresBySocket: nextScores,
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    revealedNow: false,
+    state: {
+      ...state,
+      answersBySocket: nextAnswersBySocket,
+    },
+  };
+}
+
+export function serializeVibeCheckForSocket(
+  state: VibeCheckServerState,
+  socketId: string,
+  peerSocketId: string,
+): VibeCheckClientView {
+  const yourPicks = state.answersBySocket[socketId] ?? [null, null, null];
+  const peerPicks = state.answersBySocket[peerSocketId] ?? [null, null, null];
+  const yourAnsweredCount = yourPicks.filter((p) => p !== null).length;
+  const strangerAnsweredCount = peerPicks.filter((p) => p !== null).length;
+
+  return {
+    type: 'vibe_check',
+    round: state.round,
+    questions: state.questions,
+    yourPicks: [...yourPicks],
+    yourAnsweredCount,
+    yourLocked: yourAnsweredCount === state.questions.length,
+    strangerAnsweredCount,
+    strangerLocked: strangerAnsweredCount === state.questions.length,
+    revealed: state.revealed,
+    // Strictly double-blind: never transmit stranger's picks until BOTH lock all 3 answers
+    strangerPicks: state.revealed ? [...peerPicks] : null,
+    matchedCount: state.revealed ? state.matchedCount : null,
+    compatibilityPct: state.revealed ? state.compatibilityPct : null,
+    verdict: state.revealed ? state.verdict : null,
+    score: {
+      you: state.scoresBySocket[socketId] ?? 0,
+      stranger: state.scoresBySocket[peerSocketId] ?? 0,
+    },
+  };
+}
+
+function shuffleWithRng<T>(items: readonly T[], rng: () => number): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 

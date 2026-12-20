@@ -92,6 +92,37 @@ export interface UiStrings {
   storyCardAction: string;
   speedSprint: string;
   poweredBy: string;
+  // Daily Poll, Truth or Dare & Vibe Check (3Q)
+  dailyPollTitle: string;
+  dailyPollVotes: string;
+  dailyPollTapHint: string;
+  dailyPollVotedHint: string;
+  truthOrDare: string;
+  vibeCheckShort: string;
+  // Night Owl Lab, Smart Campus Invite & Safety Transparency
+  nightOwlBadge: string;
+  nightOwlStatus: string;
+  lofiRainLabel: string;
+  lofiRainOn: string;
+  inviteCampus: string;
+  inviteCopied: string;
+  inviteShared: string;
+  inviteWelcomePrefix: string;
+  inviteWelcomeSuffix: string;
+  safetyTransparencyBtn: string;
+  transparencyTitle: string;
+  transparencyLiveSub: string;
+  transparencyBlockedLabel: string;
+  transparencySinceStart: string;
+  transparencyShieldsLabel: string;
+  transparencyBlurredToday: string;
+  transparencyHowItWorks: string;
+  transparencyAutoBlurDesc: string;
+  transparencyThreeStrikeDesc: string;
+  transparencyHelplinesTitle: string;
+  helplineEmergency: string;
+  callNow: string;
+  closeLabel: string;
 }
 
 const EN_STRINGS: UiStrings = {
@@ -178,6 +209,37 @@ const EN_STRINGS: UiStrings = {
   storyCardAction: 'Share 9:16 Story Card',
   speedSprint: 'Speed Sprint',
   poweredBy: 'Powered by',
+  dailyPollTitle: "Today's Campus Poll",
+  dailyPollVotes: 'votes today',
+  dailyPollTapHint: 'Anonymous · 1 vote/day',
+  dailyPollVotedHint: 'Voted · Live BD results',
+  truthOrDare: 'Truth or Dare',
+  vibeCheckShort: 'Vibe Check',
+  nightOwlBadge: 'Night Owl Lab · Late-Night Adda',
+  nightOwlStatus: 'Night Owl',
+  lofiRainLabel: 'Lo-Fi Rain',
+  lofiRainOn: 'Rain On',
+  inviteCampus: 'Invite Campus',
+  inviteCopied: 'Campus invite link copied!',
+  inviteShared: 'Campus invite link shared!',
+  inviteWelcomePrefix: 'Joining via',
+  inviteWelcomeSuffix: 'invite',
+  safetyTransparencyBtn: 'Safety & Transparency',
+  transparencyTitle: 'Safety & Transparency',
+  transparencyLiveSub: 'Live Anonymized Stats',
+  transparencyBlockedLabel: 'Spam & Abuse Auto-Blocked (Today)',
+  transparencySinceStart: 'since server start',
+  transparencyShieldsLabel: 'Active Automated Shields',
+  transparencyBlurredToday: 'auto-blurred today',
+  transparencyHowItWorks: 'How Automated Shields Protect You',
+  transparencyAutoBlurDesc:
+    'Auto-Blur Shield instantly obscures suspicious messages before you see them, letting you tap to view or report safely.',
+  transparencyThreeStrikeDesc:
+    '3-Strike Auto-Ban pauses repeat offenders after 2 warnings and enforces an automatic network ban on the 3rd strike — with zero stored chat logs.',
+  transparencyHelplinesTitle: 'Bangladesh 24/7 Support Helplines',
+  helplineEmergency: 'National Emergency',
+  callNow: 'Call',
+  closeLabel: 'Close',
 };
 
 const BN_STRINGS: UiStrings = {
@@ -264,6 +326,37 @@ const BN_STRINGS: UiStrings = {
   storyCardAction: '৯:১৬ স্টোরি কার্ড সেভ',
   speedSprint: 'স্পিড স্প্রিন্ট',
   poweredBy: 'সহযোগিতায়',
+  dailyPollTitle: 'আজকের ক্যাম্পাস পোল',
+  dailyPollVotes: 'ভোট আজকে',
+  dailyPollTapHint: 'অ্যানোনিমাস · দিনে ১ ভোট',
+  dailyPollVotedHint: 'ভোট সম্পন্ন · লাইভ ফলাফল',
+  truthOrDare: 'ট্রুথ অর ডেয়ার',
+  vibeCheckShort: 'ভাইব চেক',
+  nightOwlBadge: 'নাইট আউল ল্যাব · গভীর রাতের আড্ডা',
+  nightOwlStatus: 'নাইট আউল',
+  lofiRainLabel: 'লো-ফাই বৃষ্টি',
+  lofiRainOn: 'বৃষ্টি চালু',
+  inviteCampus: 'ক্যাম্পাস ইনভাইট',
+  inviteCopied: 'ক্যাম্পাস ইনভাইট লিংক কপি হয়েছে!',
+  inviteShared: 'ক্যাম্পাস ইনভাইট লিংক শেয়ার হয়েছে!',
+  inviteWelcomePrefix: 'যুক্ত হচ্ছেন',
+  inviteWelcomeSuffix: 'ইনভাইট লিংকের মাধ্যমে',
+  safetyTransparencyBtn: 'সেফটি ও ট্রান্সপারেন্সি',
+  transparencyTitle: 'সেফটি ও ট্রান্সপারেন্সি',
+  transparencyLiveSub: 'লাইভ অ্যানোনিমাস পরিসংখ্যান',
+  transparencyBlockedLabel: 'অটো-ব্লকড স্প্যাম ও হয়রানি (আজ)',
+  transparencySinceStart: 'সার্ভার চালুর পর থেকে',
+  transparencyShieldsLabel: 'সক্রিয় অটোমেটেড শিল্ড',
+  transparencyBlurredToday: 'টি আজ অটো-ব্লার হয়েছে',
+  transparencyHowItWorks: 'অটোমেটেড সেফটি শিল্ড যেভাবে কাজ করে',
+  transparencyAutoBlurDesc:
+    'অটো-ব্লার শিল্ড সন্দেহজনক মেসেজ দেখার আগেই ঝাপসা করে দেয় — যাতে আপনি চাইলে দেখতে বা সরাসরি রিপোর্ট করতে পারেন।',
+  transparencyThreeStrikeDesc:
+    '৩-স্ট্রাইক অটো-ব্যান ২য় সতর্কতার পর মেসেজ বন্ধ করে এবং ৩য় স্ট্রাইকে স্বয়ংক্রিয় ব্যান দেয় — কোনো চ্যাট লগ সংরক্ষণ ছাড়াই।',
+  transparencyHelplinesTitle: 'বাংলাদেশ ২৪/৭ সহায়তা হেল্পলাইন',
+  helplineEmergency: 'জাতীয় জরুরি সেবা',
+  callNow: 'কল করুন',
+  closeLabel: 'বন্ধ করুন',
 };
 
 export function getUiStrings(lang: UiLanguage): UiStrings {

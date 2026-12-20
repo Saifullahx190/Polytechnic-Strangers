@@ -17,8 +17,17 @@ import {
   type SavedChatRecord,
 } from './shared/constants';
 import type { CampusPulsePayload } from './shared/campusPulse';
-import type { RoomGameClientView } from './shared/miniGames';
+import type {
+  RoomGameClientView,
+  RoomGameType,
+  TruthOrDareSpinChoice,
+  VibeCheckPick,
+} from './shared/miniGames';
 import type { CampusVibe } from './shared/vibes';
+import type {
+  DailyPollPublicUpdate,
+  DailyPollSnapshot,
+} from './shared/dailyPoll';
 import {
   MAX_ROOM_STROKES,
   type SketchStroke,
@@ -38,8 +47,15 @@ import {
   getShortDepartmentName,
 } from './shared/departmentTheme';
 import { resolveSponsorConfig } from './shared/sponsor';
+import {
+  buildCampusInviteUrl,
+  parseCampusInviteParams,
+  shareOrCopyCampusInvite,
+} from './shared/campusInvite';
+import { getUiStrings } from './shared/i18n';
 import { useTheme } from './hooks/useTheme';
 import { useLanguage } from './hooks/useLanguage';
+import { useNightOwl } from './hooks/useNightOwl';
 import {
   playLeaveSound,
   playMatchSound,
@@ -67,6 +83,7 @@ import {
 } from './components/ChatRoomScreen';
 import { RulesModal, type RulesTab } from './components/RulesModal';
 import { SafetyHelpModal } from './components/SafetyHelpModal';
+import { TransparencyModal } from './components/TransparencyModal';
 import { ReportModal } from './components/ReportModal';
 import { FriendsDrawer } from './components/FriendsDrawer';
 import { SavedChatsDrawer } from './components/SavedChatsDrawer';
@@ -74,6 +91,7 @@ import { AdminDashboard } from './components/AdminDashboard';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
 const SOUND_STORAGE_KEY = 'ps_sound_enabled';
+const DAILY_POLL_STORAGE_KEY = 'ps_daily_poll_vote_v1';
 const TURNSTILE_SITE_KEY = (
   import.meta.env.VITE_TURNSTILE_SITE_KEY ?? ''
 ).trim();
@@ -81,6 +99,87 @@ const SPONSOR_CONFIG = resolveSponsorConfig(
   import.meta.env.VITE_SPONSOR_NAME,
   import.meta.env.VITE_SPONSOR_URL,
 );
+
+interface SavedDailyPollVote {
+  dateKey: string;
+  pollId: string;
+  optionId: string;
+}
+
+function readSavedDailyPollVote(): SavedDailyPollVote | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(DAILY_POLL_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedDailyPollVote>;
+    if (
+      typeof parsed?.dateKey === 'string' &&
+      typeof parsed?.pollId === 'string' &&
+      typeof parsed?.optionId === 'string'
+    ) {
+      return {
+        dateKey: parsed.dateKey,
+        pollId: parsed.pollId,
+        optionId: parsed.optionId,
+      };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function persistDailyPollVote(vote: SavedDailyPollVote) {
+  try {
+    window.localStorage.setItem(DAILY_POLL_STORAGE_KEY, JSON.stringify(vote));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function mergePollWithLocalVote(
+  incoming: DailyPollSnapshot | DailyPollPublicUpdate,
+  prev: DailyPollSnapshot | null,
+): DailyPollSnapshot {
+  const saved = readSavedDailyPollVote();
+  const incomingHasVote =
+    'hasVoted' in incoming && incoming.hasVoted && incoming.selectedOptionId;
+  let selectedOptionId: string | null = incomingHasVote
+    ? incoming.selectedOptionId
+    : null;
+
+  if (
+    !selectedOptionId &&
+    saved &&
+    saved.dateKey === incoming.dateKey &&
+    saved.pollId === incoming.pollId
+  ) {
+    selectedOptionId = saved.optionId;
+  } else if (
+    !selectedOptionId &&
+    prev &&
+    prev.dateKey === incoming.dateKey &&
+    prev.pollId === incoming.pollId &&
+    prev.hasVoted &&
+    prev.selectedOptionId
+  ) {
+    selectedOptionId = prev.selectedOptionId;
+  }
+
+  if (selectedOptionId) {
+    persistDailyPollVote({
+      dateKey: incoming.dateKey,
+      pollId: incoming.pollId,
+      optionId: selectedOptionId,
+    });
+  }
+
+  return {
+    ...incoming,
+    hasVoted: selectedOptionId !== null,
+    selectedOptionId,
+  };
+}
 
 function getInitialSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -96,9 +195,19 @@ function getInitialSoundEnabled(): boolean {
 export default function App() {
   const { theme, toggleTheme } = useTheme();
   const { lang, toggleLang } = useLanguage();
+  const nightOwl = useNightOwl();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(
     () =>
       typeof window !== 'undefined' && window.location.pathname === '/admin',
+  );
+
+  // Parse optional ?inst=<slug>&mode=<adda|study> Smart Campus Invite params once
+  const initialInvite = useMemo(
+    () =>
+      typeof window !== 'undefined'
+        ? parseCampusInviteParams(window.location.search)
+        : { institute: null, chatMode: null },
+    [],
   );
 
   useEffect(() => {
@@ -125,8 +234,23 @@ export default function App() {
     null,
   );
 
-  const [preferences, setPreferences] =
-    useState<MatchPreferences>(DEFAULT_PREFERENCES);
+  // Daily National Polytechnic Poll (BD Time UTC+6)
+  const [dailyPoll, setDailyPoll] = useState<DailyPollSnapshot | null>(null);
+  const [dailyPollError, setDailyPollError] = useState<string | null>(null);
+
+  // Smart Campus Invite welcome banner & copy confirmation toast
+  const [inviteWelcomeInstitute, setInviteWelcomeInstitute] = useState<
+    string | null
+  >(initialInvite.institute);
+  const [campusInviteToast, setCampusInviteToast] = useState<string | null>(
+    null,
+  );
+
+  const [preferences, setPreferences] = useState<MatchPreferences>(() => ({
+    ...DEFAULT_PREFERENCES,
+    institute: initialInvite.institute ?? DEFAULT_PREFERENCES.institute,
+    chatMode: initialInvite.chatMode ?? DEFAULT_PREFERENCES.chatMode,
+  }));
   const [agreedToRules, setAgreedToRules] = useState<boolean>(false);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetKey, setTurnstileResetKey] = useState<number>(0);
@@ -136,6 +260,8 @@ export default function App() {
   const [rulesModalOpen, setRulesModalOpen] = useState<boolean>(false);
   const [rulesModalTab, setRulesModalTab] = useState<RulesTab>('rules');
   const [safetyHelpOpen, setSafetyHelpOpen] = useState<boolean>(false);
+  const [transparencyModalOpen, setTransparencyModalOpen] =
+    useState<boolean>(false);
   const [reportModalOpen, setReportModalOpen] = useState<boolean>(false);
   const [friendsDrawerOpen, setFriendsDrawerOpen] = useState<boolean>(false);
   const [savedChatsDrawerOpen, setSavedChatsDrawerOpen] =
@@ -379,6 +505,20 @@ export default function App() {
       },
     );
 
+    socket.on('poll:state', (snapshot: DailyPollSnapshot) => {
+      if (!snapshot || !Array.isArray(snapshot.options)) return;
+      setDailyPoll((prev) => mergePollWithLocalVote(snapshot, prev));
+    });
+
+    socket.on('poll:update', (update: DailyPollPublicUpdate) => {
+      if (!update || !Array.isArray(update.options)) return;
+      setDailyPoll((prev) => mergePollWithLocalVote(update, prev));
+    });
+
+    socket.on('poll:error', (payload: { message?: string }) => {
+      if (payload?.message) setDailyPollError(payload.message);
+    });
+
     socket.on('chat:matched', (info: MatchInfo) => {
       resetActiveRoomState(info);
       setFriendsDrawerOpen(false);
@@ -517,6 +657,19 @@ export default function App() {
         (prev?.type !== 'typing' || !prev.finished || prev.round !== state.round);
       if (wonTtt || wonTrivia || wonTyping) {
         sessionGameWinsRef.current += 1;
+      }
+
+      const newlySpunTod =
+        state.type === 'truth_or_dare' &&
+        state.lastSpin !== null &&
+        (prev?.type !== 'truth_or_dare' ||
+          prev.lastSpin?.spinId !== state.lastSpin.spinId);
+      const newlyRevealedVibe =
+        state.type === 'vibe_check' &&
+        state.revealed &&
+        (prev?.type !== 'vibe_check' || !prev.revealed || prev.round !== state.round);
+      if (newlySpunTod || newlyRevealedVibe) {
+        playStampSound(soundEnabledRef.current);
       }
 
       setRoomGame(state);
@@ -762,7 +915,7 @@ export default function App() {
   }, []);
 
   const handleStartGame = useCallback(
-    (gameType: 'tictactoe' | 'trivia' | 'typing') => {
+    (gameType: RoomGameType) => {
       setSketchpadOpen(false);
       setGameDrawerOpen(true);
       socketRef.current?.emit('game:start', { gameType });
@@ -782,6 +935,20 @@ export default function App() {
     socketRef.current?.emit('game:typing_progress', { typedText });
   }, []);
 
+  const handleTruthOrDareSpin = useCallback(
+    (choice: TruthOrDareSpinChoice = 'random') => {
+      socketRef.current?.emit('game:tod_spin', { choice });
+    },
+    [],
+  );
+
+  const handleVibeCheckAnswer = useCallback(
+    (questionIndex: number, pick: VibeCheckPick) => {
+      socketRef.current?.emit('game:vibe_answer', { questionIndex, pick });
+    },
+    [],
+  );
+
   const handleGameRematch = useCallback(() => {
     socketRef.current?.emit('game:rematch');
   }, []);
@@ -794,6 +961,52 @@ export default function App() {
     setVibeError(null);
     socketRef.current?.emit('vibes:post', { text });
   }, []);
+
+  const handleVoteDailyPoll = useCallback((pollId: string, optionId: string) => {
+    setDailyPollError(null);
+    socketRef.current?.emit('poll:vote', { pollId, optionId });
+  }, []);
+
+  const handleShareCampusInvite = useCallback(
+    async (instituteOverride?: string) => {
+      const targetInstitute =
+        instituteOverride ?? preferencesRef.current.institute;
+      const mode = preferencesRef.current.chatMode ?? 'adda';
+      const origin =
+        typeof window !== 'undefined'
+          ? window.location.origin
+          : 'https://polytechnicstrangers.bd';
+      const url = buildCampusInviteUrl(origin, targetInstitute, mode);
+      if (!url) return;
+
+      const result = await shareOrCopyCampusInvite({
+        url,
+        institute: targetInstitute,
+        chatMode: mode,
+      });
+      const strings = getUiStrings(lang);
+      const feedbackText =
+        result === 'shared'
+          ? strings.inviteShared
+          : result === 'copied'
+            ? strings.inviteCopied
+            : null;
+      if (!feedbackText) return;
+
+      if (screenRef.current === 'chat') {
+        setActionFeedback(feedbackText);
+      } else {
+        setCampusInviteToast(feedbackText);
+      }
+    },
+    [lang],
+  );
+
+  useEffect(() => {
+    if (!campusInviteToast) return;
+    const timer = window.setTimeout(() => setCampusInviteToast(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [campusInviteToast]);
 
   const handleToggleSketchpad = useCallback(() => {
     setSketchpadOpen((prev) => {
@@ -1026,6 +1239,18 @@ export default function App() {
           vibeCooldownUntil={vibeCooldownUntil}
           onPostVibe={handlePostVibe}
           onClearVibeError={() => setVibeError(null)}
+          dailyPoll={dailyPoll}
+          dailyPollError={dailyPollError}
+          onVoteDailyPoll={handleVoteDailyPoll}
+          isNightOwl={nightOwl.isNightOwl}
+          bstClock={nightOwl.bstClock}
+          rainPlaying={nightOwl.rainPlaying}
+          onToggleRain={nightOwl.toggleRain}
+          inviteWelcomeInstitute={inviteWelcomeInstitute}
+          onDismissInviteWelcome={() => setInviteWelcomeInstitute(null)}
+          campusInviteToast={campusInviteToast}
+          onShareCampusInvite={() => void handleShareCampusInvite()}
+          onOpenTransparency={() => setTransparencyModalOpen(true)}
           sponsor={SPONSOR_CONFIG}
         />
       )}
@@ -1050,6 +1275,7 @@ export default function App() {
           matchInfo={matchInfo}
           isSocketConnected={isSocketConnected}
           userDepartment={preferences.department}
+          userInstitute={preferences.institute}
           messages={messages}
           strangerTyping={strangerTyping}
           strangerDisconnected={strangerDisconnected}
@@ -1091,6 +1317,7 @@ export default function App() {
           onSaveChatLocally={handleSaveChatLocally}
           onSaveChatAsPicture={handleSaveChatAsPicture}
           onExportStoryCard={handleExportStoryCard}
+          onShareCampusInvite={(inst) => void handleShareCampusInvite(inst)}
           remainingDailySaves={remainingDailySaves}
           actionFeedback={actionFeedback}
           onDismissActionFeedback={() => setActionFeedback(null)}
@@ -1113,6 +1340,8 @@ export default function App() {
           onTicTacToeMove={handleTicTacToeMove}
           onTriviaAnswer={handleTriviaAnswer}
           onTypingProgress={handleTypingProgress}
+          onTruthOrDareSpin={handleTruthOrDareSpin}
+          onVibeCheckAnswer={handleVibeCheckAnswer}
           onGameRematch={handleGameRematch}
           onCloseGameForRoom={handleCloseGameForRoom}
           lang={lang}
@@ -1125,6 +1354,9 @@ export default function App() {
           onCollapseSketchpad={() => setSketchpadOpen(false)}
           onEmitStroke={handleEmitStroke}
           onClearSketchpad={handleClearSketchpad}
+          isNightOwl={nightOwl.isNightOwl}
+          rainPlaying={nightOwl.rainPlaying}
+          onToggleRain={nightOwl.toggleRain}
         />
       )}
 
@@ -1137,6 +1369,13 @@ export default function App() {
       <SafetyHelpModal
         open={safetyHelpOpen}
         onClose={() => setSafetyHelpOpen(false)}
+      />
+
+      <TransparencyModal
+        open={transparencyModalOpen}
+        onClose={() => setTransparencyModalOpen(false)}
+        lang={lang}
+        liveSummary={campusPulse.safetyStats}
       />
 
       <ReportModal
