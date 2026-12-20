@@ -123,6 +123,29 @@ export interface UiStrings {
   helplineEmergency: string;
   callNow: string;
   closeLabel: string;
+  // 24-Hour Ephemeral Campus Confessions Wall
+  confessionsEntryBtn: string;
+  confessionsTitle: string;
+  confessionsSubtitle: string;
+  confessionsEphemeralBadge: string;
+  confessionsWriteBtn: string;
+  confessionsHideFormBtn: string;
+  confessionsPlaceholder: string;
+  confessionsCategoryLabel: string;
+  confessionsPostBtn: string;
+  confessionsPostingBtn: string;
+  confessionsAllCategories: string;
+  confessionsSortNewest: string;
+  confessionsSortRelatable: string;
+  confessionsEmptyTitle: string;
+  confessionsEmptySub: string;
+  confessionsSharePng: string;
+  confessionsCardSaved: string;
+  confessionsReportBtn: string;
+  confessionsReportedTag: string;
+  confessionsAutoHiddenNotice: string;
+  confessionsPostSuccess: string;
+  confessionsSafetyRuleNote: string;
 }
 
 const EN_STRINGS: UiStrings = {
@@ -240,6 +263,31 @@ const EN_STRINGS: UiStrings = {
   helplineEmergency: 'National Emergency',
   callNow: 'Call',
   closeLabel: 'Close',
+  confessionsEntryBtn: 'Campus Confessions (24h)',
+  confessionsTitle: 'Campus Confessions',
+  confessionsSubtitle: 'Anonymous 24-hour Polytechnic wall — vanishes automatically after 24h',
+  confessionsEphemeralBadge: '24h Ephemeral · Zero Accounts',
+  confessionsWriteBtn: 'Drop a Confession',
+  confessionsHideFormBtn: 'Close Composer',
+  confessionsPlaceholder:
+    'Share a campus crush, lab struggle, hostel story, or DUET thought (15–280 chars)…',
+  confessionsCategoryLabel: 'Category',
+  confessionsPostBtn: 'Post Anonymously',
+  confessionsPostingBtn: 'Posting…',
+  confessionsAllCategories: 'All',
+  confessionsSortNewest: 'Newest',
+  confessionsSortRelatable: 'Most Relatable',
+  confessionsEmptyTitle: 'No confessions here yet',
+  confessionsEmptySub:
+    'Be the first Polytechnic student to drop an anonymous 24h campus confession!',
+  confessionsSharePng: 'Share Card (PNG)',
+  confessionsCardSaved: '4:5 Confession Card PNG saved!',
+  confessionsReportBtn: 'Report',
+  confessionsReportedTag: 'Reported',
+  confessionsAutoHiddenNotice: 'Confession hidden after community reports.',
+  confessionsPostSuccess: 'Posted anonymously! Auto-deletes in 24 hours.',
+  confessionsSafetyRuleNote:
+    '1 post per 10 min · No phone numbers, links, social handles, or abuse.',
 };
 
 const BN_STRINGS: UiStrings = {
@@ -357,6 +405,31 @@ const BN_STRINGS: UiStrings = {
   helplineEmergency: 'জাতীয় জরুরি সেবা',
   callNow: 'কল করুন',
   closeLabel: 'বন্ধ করুন',
+  confessionsEntryBtn: 'ক্যাম্পাস কনফেশন (২৪ ঘণ্টা)',
+  confessionsTitle: 'ক্যাম্পাস কনফেশন',
+  confessionsSubtitle: 'অ্যানোনিমাস ২৪ ঘণ্টার পলিটেকনিক দেয়াল — ২৪ ঘণ্টা পর নিজেই মুছে যায়',
+  confessionsEphemeralBadge: '২৪ ঘণ্টা অস্থায়ী · জিরো অ্যাকাউন্ট',
+  confessionsWriteBtn: 'কনফেশন লিখুন',
+  confessionsHideFormBtn: 'ফর্ম বন্ধ করুন',
+  confessionsPlaceholder:
+    'আপনার ক্যাম্পাস ক্রাশ, ল্যাব প্যারা, মেস লাইফ বা ডুয়েট নিয়ে মনের কথা লিখুন (১৫–২৮০ অক্ষর)…',
+  confessionsCategoryLabel: 'ক্যাটাগরি',
+  confessionsPostBtn: 'অ্যানোনিমাস পোস্ট করুন',
+  confessionsPostingBtn: 'পোস্ট হচ্ছে…',
+  confessionsAllCategories: 'সবগুলো',
+  confessionsSortNewest: 'নতুনগুলো',
+  confessionsSortRelatable: 'সেরা রিলেটেবল',
+  confessionsEmptyTitle: 'এখনও কোনো কনফেশন নেই',
+  confessionsEmptySub:
+    'প্রথম পলিটেকনিক শিক্ষার্থী হিসেবে ২৪ ঘণ্টার অ্যানোনিমাস ক্যাম্পাস কনফেশন পোস্ট করুন!',
+  confessionsSharePng: 'কার্ড সেভ (PNG)',
+  confessionsCardSaved: '৪:৫ কনফেশন কার্ড PNG সেভ হয়েছে!',
+  confessionsReportBtn: 'রিপোর্ট',
+  confessionsReportedTag: 'রিপোর্ট করা হয়েছে',
+  confessionsAutoHiddenNotice: 'রিপোর্টের কারণে কনফেশনটি ফিড থেকে সরানো হয়েছে।',
+  confessionsPostSuccess: 'অ্যানোনিমাস পোস্ট হয়েছে! ২৪ ঘণ্টা পর নিজেই মুছে যাবে।',
+  confessionsSafetyRuleNote:
+    'প্রতি ১০ মিনিটে ১টি পোস্ট · ফোন নম্বর, লিংক, আইডি বা গালিগালাজ নিষিদ্ধ।',
 };
 
 export function getUiStrings(lang: UiLanguage): UiStrings {

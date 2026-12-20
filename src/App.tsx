@@ -25,6 +25,10 @@ import type {
 } from './shared/miniGames';
 import type { CampusVibe } from './shared/vibes';
 import type {
+  CampusConfessionPublic,
+  ConfessionReactionKey,
+} from './shared/confessions';
+import type {
   DailyPollPublicUpdate,
   DailyPollSnapshot,
 } from './shared/dailyPoll';
@@ -87,6 +91,10 @@ import { TransparencyModal } from './components/TransparencyModal';
 import { ReportModal } from './components/ReportModal';
 import { FriendsDrawer } from './components/FriendsDrawer';
 import { SavedChatsDrawer } from './components/SavedChatsDrawer';
+import {
+  ConfessionsDrawer,
+  type PostConfessionPayload,
+} from './components/ConfessionsDrawer';
 import { AdminDashboard } from './components/AdminDashboard';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
@@ -195,6 +203,10 @@ function getInitialSoundEnabled(): boolean {
 export default function App() {
   const { theme, toggleTheme } = useTheme();
   const { lang, toggleLang } = useLanguage();
+  const langRef = useRef(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
   const nightOwl = useNightOwl();
   const [isAdminRoute, setIsAdminRoute] = useState<boolean>(
     () =>
@@ -237,6 +249,17 @@ export default function App() {
   // Daily National Polytechnic Poll (BD Time UTC+6)
   const [dailyPoll, setDailyPoll] = useState<DailyPollSnapshot | null>(null);
   const [dailyPollError, setDailyPollError] = useState<string | null>(null);
+
+  // 24-Hour Ephemeral Campus Confessions Wall
+  const [confessions, setConfessions] = useState<CampusConfessionPublic[]>([]);
+  const [confessionsDrawerOpen, setConfessionsDrawerOpen] = useState(false);
+  const [confessionError, setConfessionError] = useState<string | null>(null);
+  const [confessionSuccess, setConfessionSuccess] = useState<string | null>(
+    null,
+  );
+  const [confessionCooldownUntil, setConfessionCooldownUntil] = useState<
+    number | null
+  >(null);
 
   // Smart Campus Invite welcome banner & copy confirmation toast
   const [inviteWelcomeInstitute, setInviteWelcomeInstitute] = useState<
@@ -519,10 +542,56 @@ export default function App() {
       if (payload?.message) setDailyPollError(payload.message);
     });
 
+    socket.on('confessions:list', (list: CampusConfessionPublic[]) => {
+      if (Array.isArray(list)) {
+        setConfessions(list);
+      }
+    });
+
+    socket.on(
+      'confessions:posted',
+      (payload: {
+        confession?: CampusConfessionPublic;
+        cooldownMs?: number;
+      }) => {
+        setConfessionError(null);
+        setConfessionSuccess(getUiStrings(langRef.current).confessionsPostSuccess);
+        if (typeof payload?.cooldownMs === 'number' && payload.cooldownMs > 0) {
+          setConfessionCooldownUntil(Date.now() + payload.cooldownMs);
+        }
+      },
+    );
+
+    socket.on(
+      'confessions:error',
+      (payload: { message?: string; cooldownRemainingMs?: number }) => {
+        setConfessionSuccess(null);
+        if (payload?.message) setConfessionError(payload.message);
+        if (
+          typeof payload?.cooldownRemainingMs === 'number' &&
+          payload.cooldownRemainingMs > 0
+        ) {
+          setConfessionCooldownUntil(Date.now() + payload.cooldownRemainingMs);
+        }
+      },
+    );
+
+    socket.on(
+      'confessions:reported',
+      (payload: { autoHidden?: boolean }) => {
+        if (payload?.autoHidden) {
+          setConfessionSuccess(
+            getUiStrings(langRef.current).confessionsAutoHiddenNotice,
+          );
+        }
+      },
+    );
+
     socket.on('chat:matched', (info: MatchInfo) => {
       resetActiveRoomState(info);
       setFriendsDrawerOpen(false);
       setSavedChatsDrawerOpen(false);
+      setConfessionsDrawerOpen(false);
       setIncomingInvite(null);
       setInvitePendingToken(null);
       setInviteFeedback(null);
@@ -962,6 +1031,23 @@ export default function App() {
     socketRef.current?.emit('vibes:post', { text });
   }, []);
 
+  const handlePostConfession = useCallback((payload: PostConfessionPayload) => {
+    setConfessionError(null);
+    setConfessionSuccess(null);
+    socketRef.current?.emit('confessions:post', payload);
+  }, []);
+
+  const handleReactConfession = useCallback(
+    (confessionId: string, reaction: ConfessionReactionKey) => {
+      socketRef.current?.emit('confessions:react', { confessionId, reaction });
+    },
+    [],
+  );
+
+  const handleReportConfession = useCallback((confessionId: string) => {
+    socketRef.current?.emit('confessions:report', { confessionId });
+  }, []);
+
   const handleVoteDailyPoll = useCallback((pollId: string, optionId: string) => {
     setDailyPollError(null);
     socketRef.current?.emit('poll:vote', { pollId, optionId });
@@ -1251,6 +1337,13 @@ export default function App() {
           campusInviteToast={campusInviteToast}
           onShareCampusInvite={() => void handleShareCampusInvite()}
           onOpenTransparency={() => setTransparencyModalOpen(true)}
+          confessionsCount={confessions.length}
+          onOpenConfessions={() => {
+            setConfessionError(null);
+            setConfessionSuccess(null);
+            setConfessionsDrawerOpen(true);
+            socketRef.current?.emit('confessions:request');
+          }}
           sponsor={SPONSOR_CONFIG}
         />
       )}
@@ -1404,6 +1497,26 @@ export default function App() {
         savedChats={savedChats}
         remainingToday={remainingDailySaves}
         onDeleteChat={(chatId) => setSavedChats(deleteSavedChat(chatId))}
+      />
+
+      <ConfessionsDrawer
+        open={confessionsDrawerOpen}
+        onClose={() => setConfessionsDrawerOpen(false)}
+        lang={lang}
+        defaultInstitute={preferences.institute}
+        defaultDepartment={preferences.department}
+        confessions={confessions}
+        isSocketConnected={isSocketConnected}
+        error={confessionError}
+        successNotice={confessionSuccess}
+        cooldownUntil={confessionCooldownUntil}
+        onClearFeedback={() => {
+          setConfessionError(null);
+          setConfessionSuccess(null);
+        }}
+        onPostConfession={handlePostConfession}
+        onReactConfession={handleReactConfession}
+        onReportConfession={handleReportConfession}
       />
 
       <OfflineIndicator lang={lang} />

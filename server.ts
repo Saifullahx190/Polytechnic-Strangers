@@ -81,6 +81,12 @@ import {
   validateVibeText,
 } from './src/shared/vibes.ts';
 import {
+  CONFESSION_IP_COOLDOWN_MS,
+  CampusConfessionStore,
+  isValidConfessionReaction,
+  validateConfessionInput,
+} from './src/shared/confessions.ts';
+import {
   MAX_ROOM_STROKES,
   validateSketchStroke,
   type SketchStroke,
@@ -236,6 +242,12 @@ const ipQueueLimiter = new SlidingWindowLimiter(
 // Ephemeral Campus Vibe Ticker store (15m TTL, max 25 items, 3m per-socket cooldown)
 const campusVibeStore = new CampusVibeStore();
 const ipVibeLimiter = new SlidingWindowLimiter(60_000, 3);
+
+// 24-Hour Ephemeral Campus Confessions Wall (24h TTL, bounded max 200 items, 10m per-IP cooldown)
+const confessionStore = new CampusConfessionStore();
+const confessionReactLimiter = new SlidingWindowLimiter(15_000, 20);
+const confessionReportLimiter = new SlidingWindowLimiter(60_000, 6);
+const confessionApiLimiter = new SlidingWindowLimiter(10_000, 30);
 
 // Daily National Polytechnic Poll (rotates automatically at 00:00 BD Time UTC+6)
 const dailyPollStore = new DailyPollStore();
@@ -614,6 +626,11 @@ async function startServer() {
     buildPayload: () => dailyPollStore.getPublicSnapshot(),
   });
 
+  broadcastCoalescer.registerChannel('confessions', {
+    event: 'confessions:list',
+    buildPayload: () => confessionStore.getPublicList(),
+  });
+
   broadcastCoalescer.start();
 
   function broadcastCampusPulse(_immediate = false) {
@@ -738,6 +755,12 @@ async function startServer() {
     // 6. Prune stale per-socket Maps (safety, turnstile, token buckets, prefs, watchlist, tokens, epoch, heartbeats)
     messageTokenBucket.prune(now);
     stateAdapter.prune(now);
+    if (confessionStore.prune(now) > 0) {
+      broadcastCoalescer.markDirty('confessions');
+    }
+    confessionReactLimiter.prune(now);
+    confessionReportLimiter.prune(now);
+    confessionApiLimiter.prune(now);
     for (const [sockId, state] of safetyBySocketId.entries()) {
       if (state.cooldownUntil !== null && now >= state.cooldownUntil) {
         state.strikes = 0;
@@ -1082,6 +1105,7 @@ async function startServer() {
     socket.emit('stats:online', { onlineCount: io.engine.clientsCount });
     socket.emit('stats:campus_pulse', getCampusPulsePayload());
     socket.emit('vibes:list', campusVibeStore.getActive());
+    socket.emit('confessions:list', confessionStore.getPublicList());
     socket.emit(
       'poll:state',
       dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
@@ -1094,6 +1118,7 @@ async function startServer() {
       socket.emit('stats:online', { onlineCount: io.engine.clientsCount });
       socket.emit('stats:campus_pulse', getCampusPulsePayload());
       socket.emit('vibes:list', campusVibeStore.getActive());
+      socket.emit('confessions:list', confessionStore.getPublicList());
       socket.emit(
         'poll:state',
         dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
@@ -1103,6 +1128,11 @@ async function startServer() {
     socket.on('vibes:request', () => {
       if (!statsRequestLimiter.allow(socket.id)) return;
       socket.emit('vibes:list', campusVibeStore.getActive());
+    });
+
+    socket.on('confessions:request', () => {
+      if (!statsRequestLimiter.allow(socket.id)) return;
+      socket.emit('confessions:list', confessionStore.getPublicList());
     });
 
     socket.on('poll:vote', (payload: unknown) => {
@@ -1213,6 +1243,176 @@ async function startServer() {
       });
       socket.emit('vibes:list', activeVibes);
       broadcastCoalescer.markDirty('vibes');
+    });
+
+    // 24-Hour Ephemeral Campus Confessions Wall handlers
+    socket.on('confessions:post', (payload: unknown) => {
+      if (!isPlainObject(payload)) {
+        socket.emit('confessions:error', {
+          message: 'Please write your campus confession first.',
+        });
+        return;
+      }
+
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const now = Date.now();
+
+      // 1. Block banned IPs
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
+
+      // 2. Block users currently under a safety strike cooldown
+      const safetyState = safetyBySocketId.get(socket.id);
+      if (safetyState?.cooldownUntil && safetyState.cooldownUntil > now) {
+        const secs = Math.ceil((safetyState.cooldownUntil - now) / 1000);
+        socket.emit('confessions:error', {
+          message: `You cannot post confessions during an active safety cooldown (${secs}s remaining).`,
+          cooldownRemainingMs: safetyState.cooldownUntil - now,
+        });
+        return;
+      }
+
+      // 3. Enforce 1 confession per 10 minutes per IP before heavy validation
+      const ipCooldown = confessionStore.getIpCooldownRemainingMs(clientIp, now);
+      if (ipCooldown > 0) {
+        const mins = Math.ceil(ipCooldown / 60_000);
+        socket.emit('confessions:error', {
+          message: `You can post another confession in ${mins} minute${mins === 1 ? '' : 's'} (1 post per 10 min limit).`,
+          cooldownRemainingMs: ipCooldown,
+        });
+        return;
+      }
+
+      // 4. Validate length (15-280), category, institute, optional department
+      const validation = validateConfessionInput({
+        text: payload.text,
+        institute: payload.institute,
+        department: payload.department,
+        category: payload.category,
+      });
+      if (!validation.ok) {
+        socket.emit('confessions:error', { message: validation.error });
+        return;
+      }
+
+      // 5. Strict anti-harassment, sexual-content, phone-number, social-handle, and URL filter
+      const filtered = filterMessageWithServerRules(validation.text);
+      if (filtered.triggered || filtered.flaggedBlur) {
+        safetyTransparency.recordMessageAutoBlocked(now);
+        broadcastCampusPulse(false);
+        socket.emit('confessions:error', {
+          message:
+            'Rejected by Safety Shield: phone numbers, links, social handles, sexual content, and abusive words are not allowed in Campus Confessions.',
+        });
+        return;
+      }
+
+      const created = confessionStore.addConfession({
+        posterIp: clientIp,
+        text: validation.text,
+        institute: validation.institute,
+        department: validation.department,
+        category: validation.category,
+        now,
+      });
+
+      if (!created.ok) {
+        const mins = Math.ceil(created.cooldownRemainingMs / 60_000);
+        socket.emit('confessions:error', {
+          message: `You can post another confession in ${mins} minute${mins === 1 ? '' : 's'}.`,
+          cooldownRemainingMs: created.cooldownRemainingMs,
+        });
+        return;
+      }
+
+      const publicList = confessionStore.getPublicList(now);
+      socket.emit('confessions:posted', {
+        confession: created.confession,
+        cooldownMs: CONFESSION_IP_COOLDOWN_MS,
+      });
+      socket.emit('confessions:list', publicList);
+      broadcastCoalescer.markDirty('confessions');
+    });
+
+    socket.on('confessions:react', (payload: unknown) => {
+      if (!isPlainObject(payload)) return;
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const now = Date.now();
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
+      if (!confessionReactLimiter.allow(clientIp !== 'unknown' ? clientIp : socket.id, now)) {
+        return;
+      }
+
+      const confessionId =
+        typeof payload.confessionId === 'string' ? payload.confessionId.trim() : '';
+      if (!confessionId || !isValidConfessionReaction(payload.reaction)) {
+        return;
+      }
+
+      const voterKey =
+        tokenBySocketId.get(socket.id) ??
+        (clientIp !== 'unknown' ? `ip:${clientIp}` : socket.id);
+
+      const res = confessionStore.react({
+        confessionId,
+        reaction: payload.reaction,
+        voterKey,
+        now,
+      });
+      if (!res.ok) return;
+
+      socket.emit('confessions:list', confessionStore.getPublicList(now));
+      if (!res.alreadyReacted) {
+        broadcastCoalescer.markDirty('confessions');
+      }
+    });
+
+    socket.on('confessions:report', (payload: unknown) => {
+      if (!isPlainObject(payload)) return;
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const now = Date.now();
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
+      if (!confessionReportLimiter.allow(clientIp !== 'unknown' ? clientIp : socket.id, now)) {
+        return;
+      }
+
+      const confessionId =
+        typeof payload.confessionId === 'string' ? payload.confessionId.trim() : '';
+      if (!confessionId) return;
+
+      const isLoopback =
+        clientIp === '127.0.0.1' || clientIp === '::1' || clientIp === 'unknown';
+      const reporterKey = isLoopback
+        ? `sess:${tokenBySocketId.get(socket.id) ?? socket.id}`
+        : `ip:${clientIp}`;
+
+      const result = confessionStore.report({
+        confessionId,
+        reporterKey,
+        now,
+      });
+      if (!result.ok) return;
+
+      socket.emit('confessions:reported', {
+        confessionId,
+        autoHidden: result.autoHidden,
+        alreadyReported: result.alreadyReported,
+      });
+      if (result.autoHidden) {
+        socket.emit('confessions:list', confessionStore.getPublicList(now));
+        broadcastCoalescer.markDirty('confessions');
+      }
     });
 
     socket.on('preferences:update', (rawPayload: unknown) => {
@@ -2606,6 +2806,17 @@ async function startServer() {
     );
   });
 
+  // Public 24-hour ephemeral Campus Confessions feed (strictly non-PII, no-cache)
+  app.get('/api/confessions', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !confessionApiLimiter.allow(clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({ confessions: confessionStore.getPublicList() });
+  });
+
   // Private Admin Moderation API (/api/admin/*)
   // Fails closed with 404 when ADMIN_SECRET is unset; returns 401 on wrong/missing credentials.
   const setAdminNoStore = (res: express.Response) => {
@@ -2687,6 +2898,7 @@ async function startServer() {
       health: getHealthTelemetry(),
       bans: activeBans,
       reports: recentReports,
+      confessions: confessionStore.getAdminList(now),
     });
   });
 
@@ -2757,6 +2969,25 @@ async function startServer() {
     }
     const removed = ipBanStore.unbanIp(targetIp);
     void stateAdapter.deleteIpBan(targetIp).catch(() => {});
+    res.json({ ok: true, removed });
+  });
+
+  app.delete('/api/admin/confessions/:id', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const targetId = decodeURIComponent(req.params.id ?? '').trim();
+    if (!targetId || targetId.length > 64) {
+      res.status(400).json({ error: 'Invalid confession ID.' });
+      return;
+    }
+    const removed = confessionStore.deleteById(targetId);
+    if (removed) {
+      broadcastCoalescer.markDirty('confessions');
+    }
     res.json({ ok: true, removed });
   });
 

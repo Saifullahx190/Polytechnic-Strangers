@@ -10,6 +10,7 @@ import {
   Clock,
   Cpu,
   Database,
+  FileText,
   Flag,
   HardDrive,
   Lock,
@@ -21,6 +22,7 @@ import {
   ShieldOff,
   Sun,
   Timer,
+  Trash2,
   Users,
 } from 'lucide-react';
 import type { ThemeMode } from '../hooks/useTheme';
@@ -74,11 +76,26 @@ interface AdminServerHealth {
   maxConnectionsPerIp: number;
 }
 
+interface AdminConfessionItem {
+  id: string;
+  text: string;
+  institute: string;
+  department: string | null;
+  category: string;
+  createdAt: number;
+  expiresAt: number;
+  totalReactions: number;
+  reportCount: number;
+  hidden: boolean;
+  posterIp: string;
+}
+
 interface AdminOverview {
   stats: AdminStats;
   health?: AdminServerHealth;
   bans: AdminBanRecord[];
   reports: AdminReportRecord[];
+  confessions?: AdminConfessionItem[];
 }
 
 interface AdminDashboardProps {
@@ -336,6 +353,34 @@ export function AdminDashboard({
     );
     setManualIp('');
     setManualReason('');
+  };
+
+  const handleDeleteConfession = async (confessionId: string) => {
+    if (!sessionToken) return;
+    setBusyIp(confessionId);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await fetch(
+        `/api/admin/confessions/${encodeURIComponent(confessionId)}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${sessionToken}`,
+          },
+        },
+      );
+      if (!res.ok) {
+        setActionError('Could not delete confession.');
+        return;
+      }
+      setActionNotice('Deleted confession from the 24h wall.');
+      await fetchOverview(sessionToken);
+    } catch {
+      setActionError('Network error while deleting confession.');
+    } finally {
+      setBusyIp(null);
+    }
   };
 
   return (
@@ -986,6 +1031,95 @@ export function AdminDashboard({
                 </div>
               </section>
             </div>
+
+            {/* 24-Hour Campus Confessions Moderation */}
+            <section
+              aria-label="Campus confessions moderation"
+              data-testid="admin-confessions-section"
+              className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden"
+            >
+              <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <h2 className="font-display text-sm font-semibold">
+                    Campus Confessions (24h Ephemeral)
+                  </h2>
+                </div>
+                <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  {overview?.confessions?.length ?? 0} active
+                </span>
+              </div>
+
+              {!overview?.confessions || overview.confessions.length === 0 ? (
+                <div className="p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                  No active confessions in memory right now. Posts expire automatically after 24 hours.
+                </div>
+              ) : (
+                <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {overview.confessions.map((conf) => (
+                    <div
+                      key={conf.id}
+                      data-testid={`admin-confession-row-${conf.id}`}
+                      className="p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-1.5 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                          <span className="font-semibold text-teal-700 dark:text-teal-400">
+                            {conf.category}
+                          </span>
+                          <span className="text-zinc-400">·</span>
+                          <span className="text-zinc-700 dark:text-zinc-300 truncate max-w-[240px]">
+                            {conf.institute}
+                          </span>
+                          {conf.department && (
+                            <>
+                              <span className="text-zinc-400">·</span>
+                              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {conf.department}
+                              </span>
+                            </>
+                          )}
+                          <span className="text-zinc-400">·</span>
+                          <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                            {conf.posterIp}
+                          </span>
+                          {conf.reportCount > 0 && (
+                            <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                              [{conf.reportCount} report{conf.reportCount === 1 ? '' : 's'}]
+                            </span>
+                          )}
+                          {conf.hidden && (
+                            <span className="font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                              [AUTO-HIDDEN]
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-sm text-zinc-800 dark:text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
+                          {conf.text}
+                        </p>
+
+                        <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+                          {formatTime(conf.createdAt)} · {conf.totalReactions} reaction
+                          {conf.totalReactions === 1 ? '' : 's'}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={busyIp === conf.id}
+                        onClick={() => handleDeleteConfession(conf.id)}
+                        data-testid={`admin-delete-confession-${conf.id}`}
+                        className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
           </div>
         )}
       </main>
