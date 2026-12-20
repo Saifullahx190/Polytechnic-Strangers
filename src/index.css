@@ -2,15 +2,42 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Inter", "Noto Sans Bengali", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-display: "Plus Jakarta Sans", "Noto Sans Bengali", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Inter", "Hind Siliguri", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Plus Jakarta Sans", "Hind Siliguri", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Hind Siliguri", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
+    line-height: 1.58;
     -webkit-tap-highlight-color: transparent;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* Ensure Bengali vowel signs (matra/kar) breathe comfortably with zero vertical clipping */
+  html[lang="bn"],
+  html[lang="bn"] body {
+    font-family: "Hind Siliguri", "Inter", ui-sans-serif, system-ui, sans-serif;
+    line-height: 1.62;
+  }
+
+  html[lang="bn"] h1,
+  html[lang="bn"] h2,
+  html[lang="bn"] h3,
+  html[lang="bn"] .font-display {
+    font-family: "Hind Siliguri", "Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
+    line-height: 1.38;
+  }
+
+  /* Prevent Bengali ascenders/descenders (কার/ফলা) from getting sliced inside tight containers */
+  p,
+  li,
+  button,
+  input,
+  textarea,
+  select {
+    line-height: 1.55;
   }
 
   h1,

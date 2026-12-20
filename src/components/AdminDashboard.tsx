@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Ban,
@@ -7,7 +8,10 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Cpu,
+  Database,
   Flag,
+  HardDrive,
   Lock,
   LogOut,
   MessageSquare,
@@ -16,6 +20,7 @@ import {
   Shield,
   ShieldOff,
   Sun,
+  Timer,
   Users,
 } from 'lucide-react';
 import type { ThemeMode } from '../hooks/useTheme';
@@ -51,8 +56,27 @@ interface AdminReportRecord {
   lastMessages: AdminReportMessage[];
 }
 
+interface AdminServerHealth {
+  status: 'ok';
+  uptime: number;
+  onlineCount: number;
+  activeConnections: number;
+  activeRooms: number;
+  waitingQueueDepth: number;
+  memory: {
+    rssMb: number;
+    heapUsedMb: number;
+    heapTotalMb: number;
+  };
+  eventLoopLagMs: number;
+  stateAdapter: 'in-memory' | 'redis';
+  backpressureSkipped: number;
+  maxConnectionsPerIp: number;
+}
+
 interface AdminOverview {
   stats: AdminStats;
+  health?: AdminServerHealth;
   bans: AdminBanRecord[];
   reports: AdminReportRecord[];
 }
@@ -90,6 +114,18 @@ function formatSourceLabel(source: AdminBanRecord['source']): string {
   if (source === 'auto_report') return '2-Report Auto';
   if (source === 'strike_limit') return '3rd Strike';
   return 'Admin';
+}
+
+function formatUptime(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const days = Math.floor(safe / 86_400);
+  const hours = Math.floor((safe % 86_400) / 3_600);
+  const mins = Math.floor((safe % 3_600) / 60);
+  const secs = safe % 60;
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
 }
 
 export function AdminDashboard({
@@ -554,6 +590,147 @@ export function AdminDashboard({
                 </p>
               </div>
             </section>
+
+            {/* Live Server Health & Scaling Telemetry Card */}
+            {overview?.health && (
+              <section
+                aria-label="Server health telemetry"
+                data-testid="admin-server-health-card"
+                className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden"
+              >
+                <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Activity className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                    <h2 className="font-display text-sm font-semibold">
+                      Server Health &amp; Scaling Telemetry
+                    </h2>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                    <span
+                      data-testid="admin-health-adapter"
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold ${
+                        overview.health.stateAdapter === 'redis'
+                          ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                          : 'border-zinc-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-800/70 text-zinc-700 dark:text-zinc-300'
+                      }`}
+                    >
+                      <Database className="w-3.5 h-3.5" />
+                      <span>Adapter: {overview.health.stateAdapter}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      <Timer className="w-3.5 h-3.5" />
+                      <span>Up {formatUptime(overview.health.uptime)}</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200 dark:divide-zinc-800">
+                  <div className="p-3.5 space-y-1">
+                    <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                      Active WS
+                    </p>
+                    <p
+                      data-testid="admin-health-ws"
+                      className="font-mono text-base font-bold tabular-nums"
+                    >
+                      {overview.health.activeConnections}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500 font-mono tabular-nums">
+                      Cap {overview.health.maxConnectionsPerIp}/IP
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 space-y-1">
+                    <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                      Active Rooms
+                    </p>
+                    <p
+                      data-testid="admin-health-rooms"
+                      className="font-mono text-base font-bold tabular-nums"
+                    >
+                      {overview.health.activeRooms}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                      1-on-1 pairs
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 space-y-1">
+                    <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                      Queue Depth
+                    </p>
+                    <p
+                      data-testid="admin-health-queue"
+                      className="font-mono text-base font-bold tabular-nums"
+                    >
+                      {overview.health.waitingQueueDepth}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                      Waiting match
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 space-y-1">
+                    <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1">
+                      <HardDrive className="w-3 h-3" />
+                      <span>Memory RSS</span>
+                    </p>
+                    <p
+                      data-testid="admin-health-rss"
+                      className="font-mono text-base font-bold tabular-nums"
+                    >
+                      {overview.health.memory.rssMb} MB
+                    </p>
+                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500 font-mono tabular-nums">
+                      Heap {overview.health.memory.heapUsedMb}/
+                      {overview.health.memory.heapTotalMb} MB
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 space-y-1">
+                    <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1">
+                      <Cpu className="w-3 h-3" />
+                      <span>Event Loop Lag</span>
+                    </p>
+                    <p
+                      data-testid="admin-health-lag"
+                      className={`font-mono text-base font-bold tabular-nums ${
+                        overview.health.eventLoopLagMs < 30
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : overview.health.eventLoopLagMs < 100
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {overview.health.eventLoopLagMs.toFixed(1)} ms
+                    </p>
+                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                      {overview.health.eventLoopLagMs < 30
+                        ? 'Nominal'
+                        : overview.health.eventLoopLagMs < 100
+                          ? 'Elevated'
+                          : 'High load'}
+                    </p>
+                  </div>
+
+                  <div className="p-3.5 space-y-1">
+                    <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                      Backpressure
+                    </p>
+                    <p
+                      data-testid="admin-health-backpressure"
+                      className="font-mono text-base font-bold tabular-nums"
+                    >
+                      {overview.health.backpressureSkipped}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                      Slow frames skipped
+                    </p>
+                  </div>
+                </div>
+              </section>
+            )}
 
             {/* Main 2-Column Moderation Workspace */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

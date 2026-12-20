@@ -91,13 +91,31 @@ import {
   isValidVibeStampId,
 } from './src/shared/chemistry.ts';
 import { getShortDepartmentName } from './src/shared/departmentTheme.ts';
+import { createStateAdapter } from './server/stateAdapter.ts';
+import {
+  BROADCAST_COALESCE_INTERVAL_MS,
+  BroadcastCoalescer,
+  EventLoopLagMonitor,
+  MAX_WS_PAYLOAD_BYTES,
+  TokenBucketLimiter,
+  WS_BACKPRESSURE_LIMIT_BYTES,
+  WS_ZOMBIE_REAPER_INTERVAL_MS,
+  WS_ZOMBIE_TIMEOUT_MS,
+  buildServerHealthTelemetry,
+  getSocketBufferedAmount,
+  parseMaxConnectionsPerIp,
+} from './server/scaling.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const TURNSTILE_SECRET_KEY = (process.env.TURNSTILE_SECRET_KEY ?? '').trim();
 const TURNSTILE_VERIFIED_TTL_MS = 10 * 60 * 1000; // 10 minutes per verified socket
-const MAX_CONNECTIONS_PER_IP = 8;
+const MAX_CONNECTIONS_PER_IP = parseMaxConnectionsPerIp(
+  process.env.MAX_CONNECTIONS_PER_IP,
+  25,
+);
+const NODE_ID = `node_${process.pid}_${Math.random().toString(36).slice(2, 7)}`;
 
 interface StoredMessage {
   id: string;
@@ -158,9 +176,17 @@ interface PendingDirectInvite {
 const matchmaker = new Matchmaker();
 const roomsById = new Map<string, EphemeralRoom>();
 const roomBySocketId = new Map<string, string>();
-const messageTimestampsBySocket = new Map<string, number[]>();
 const fallbackTimersBySocket = new Map<string, NodeJS.Timeout>();
 const safetyBySocketId = new Map<string, SafetyState>();
+const lastPongBySocketId = new Map<string, number>();
+
+// Per-socket Token Bucket message rate limiter (smooth 6-msg burst, 1.5 msg/s refill, bounded)
+const messageTokenBucket = new TokenBucketLimiter({
+  capacity: 6,
+  refillPerSec: 1.5,
+  maxKeys: 50_000,
+  idleTtlMs: 5 * 60 * 1000,
+});
 
 // Anonymous identity token <-> socket mapping (strictly in-memory)
 const tokenBySocketId = new Map<string, string>();
@@ -333,16 +359,7 @@ function isValidReportReason(value: unknown): value is ReportReason {
 }
 
 function checkRateLimit(socketId: string, now = Date.now()): boolean {
-  const recent = (messageTimestampsBySocket.get(socketId) ?? []).filter(
-    (ts) => now - ts < RATE_LIMIT_WINDOW_MS,
-  );
-  if (recent.length >= RATE_LIMIT_MAX_MESSAGES) {
-    messageTimestampsBySocket.set(socketId, recent);
-    return false;
-  }
-  recent.push(now);
-  messageTimestampsBySocket.set(socketId, recent);
-  return true;
+  return messageTokenBucket.consume(socketId, 1, now);
 }
 
 function clearFallbackTimer(socketId: string) {
@@ -374,6 +391,12 @@ function getSafetyState(socketId: string, now = Date.now()): SafetyState {
 }
 
 async function startServer() {
+  const stateAdapter = await createStateAdapter({
+    redisUrl: process.env.REDIS_URL,
+  });
+  const eventLoopLagMonitor = new EventLoopLagMonitor(1_000);
+  eventLoopLagMonitor.start();
+
   const app = express();
   app.disable('x-powered-by');
   // Trust reverse proxy headers from Nginx / Cloudflare
@@ -386,7 +409,9 @@ async function startServer() {
     cors: {
       origin: false,
     },
-    maxHttpBufferSize: 16 * 1024, // 16 KB text-only cap
+    maxHttpBufferSize: MAX_WS_PAYLOAD_BYTES, // Strict 16 KB text-only cap
+    pingInterval: 25_000,
+    pingTimeout: 20_000,
   });
 
   // Enforce IP bans & per-IP WebSocket connection cap using CF-Connecting-IP / X-Forwarded-For
@@ -455,20 +480,67 @@ async function startServer() {
     },
   );
 
-  // Throttled Campus Pulse broadcast (max once per 1.2s) to avoid O(N^2) churn
-  let campusPulseTimer: NodeJS.Timeout | null = null;
-  let lastCampusPulseSentAt = 0;
-  const CAMPUS_PULSE_THROTTLE_MS = 1200;
+  // Subscribe to cross-node IP ban broadcasts when running horizontally via Redis
+  const unsubscribeBanPubSub = await stateAdapter.subscribe(
+    'ban_broadcast',
+    (payloadJson: string) => {
+      try {
+        const msg = JSON.parse(payloadJson) as {
+          nodeId?: string;
+          ip?: string;
+          reason?: string;
+          expiresAt?: number | null;
+          source?: 'auto_report' | 'strike_limit' | 'admin';
+        };
+        if (!msg.ip || msg.nodeId === NODE_ID) return;
+        const durationMs =
+          msg.expiresAt === null || typeof msg.expiresAt !== 'number'
+            ? null
+            : Math.max(60_000, msg.expiresAt - Date.now());
+        ipBanStore.banIp(
+          msg.ip,
+          durationMs,
+          msg.reason ?? 'Cross-node moderation ban',
+          msg.source ?? 'admin',
+        );
+        disconnectBannedIp(
+          msg.ip,
+          msg.reason ?? 'Policy violation',
+          msg.expiresAt ?? null,
+        );
+      } catch {
+        // Ignore malformed pub/sub payloads
+      }
+    },
+  );
+
+  // Enforce no-cache on all /api/* routes by default
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    next();
+  });
 
   function getCampusPulsePayload() {
     const activeDepartments: MatchPreferences['department'][] = [];
     const activeInstitutes: string[] = [];
+    const campusActivityCounts: Record<string, number> = {};
     for (const [sockId, prefs] of lastPrefsBySocketId.entries()) {
       if (io.sockets.sockets.has(sockId)) {
         activeDepartments.push(prefs.department);
         activeInstitutes.push(prefs.institute);
+        if (prefs.institute && prefs.institute !== ANY_INSTITUTE) {
+          campusActivityCounts[prefs.institute] =
+            (campusActivityCounts[prefs.institute] ?? 0) + 1;
+        }
       }
     }
+    void stateAdapter
+      .setCampusActivity(NODE_ID, campusActivityCounts, 30_000)
+      .catch(() => {});
+    void stateAdapter
+      .setCounter('online_count', io.engine.clientsCount)
+      .catch(() => {});
+
     const activeBansCount = ipBanStore.listActiveBans().length;
     let activeCooldownsCount = 0;
     const now = Date.now();
@@ -494,32 +566,94 @@ async function startServer() {
     };
   }
 
-  function broadcastCampusPulse(immediate = false) {
-    const now = Date.now();
-    const elapsed = now - lastCampusPulseSentAt;
-    if (immediate || elapsed >= CAMPUS_PULSE_THROTTLE_MS) {
-      if (campusPulseTimer) {
-        clearTimeout(campusPulseTimer);
-        campusPulseTimer = null;
+  // 3-second Coalesced Broadcast Scheduler (pre-serializes once per tick + 64KB backpressure guard)
+  const broadcastCoalescer = new BroadcastCoalescer({
+    intervalMs: BROADCAST_COALESCE_INTERVAL_MS,
+    backpressureLimitBytes: WS_BACKPRESSURE_LIMIT_BYTES,
+    getSockets: () => {
+      const list: {
+        id: string;
+        connected: boolean;
+        getBufferedAmount: () => number;
+        emit: (event: string, payload: unknown) => void;
+      }[] = [];
+      for (const sock of io.sockets.sockets.values()) {
+        list.push({
+          id: sock.id,
+          connected: sock.connected,
+          getBufferedAmount: () =>
+            getSocketBufferedAmount(
+              sock as unknown as Parameters<typeof getSocketBufferedAmount>[0],
+            ),
+          emit: (event: string, payload: unknown) => {
+            sock.emit(event, payload);
+          },
+        });
       }
-      lastCampusPulseSentAt = now;
-      io.emit('stats:campus_pulse', getCampusPulsePayload());
-      return;
-    }
-    if (!campusPulseTimer) {
-      campusPulseTimer = setTimeout(() => {
-        campusPulseTimer = null;
-        lastCampusPulseSentAt = Date.now();
-        io.emit('stats:campus_pulse', getCampusPulsePayload());
-      }, CAMPUS_PULSE_THROTTLE_MS - elapsed);
-      campusPulseTimer.unref();
-    }
+      return list;
+    },
+  });
+
+  broadcastCoalescer.registerChannel('online', {
+    event: 'stats:online',
+    buildPayload: () => ({ onlineCount: io.engine.clientsCount }),
+  });
+
+  broadcastCoalescer.registerChannel('campus_pulse', {
+    event: 'stats:campus_pulse',
+    buildPayload: () => getCampusPulsePayload(),
+  });
+
+  broadcastCoalescer.registerChannel('vibes', {
+    event: 'vibes:list',
+    buildPayload: () => campusVibeStore.getActive(),
+  });
+
+  broadcastCoalescer.registerChannel('poll', {
+    event: 'poll:update',
+    buildPayload: () => dailyPollStore.getPublicSnapshot(),
+  });
+
+  broadcastCoalescer.start();
+
+  function broadcastCampusPulse(_immediate = false) {
+    broadcastCoalescer.markDirty('campus_pulse');
   }
 
   function broadcastOnlineCount() {
-    io.emit('stats:online', { onlineCount: io.engine.clientsCount });
-    broadcastCampusPulse(false);
+    broadcastCoalescer.markDirty('online');
+    broadcastCoalescer.markDirty('campus_pulse');
   }
+
+  function getHealthTelemetry() {
+    const coalescerMetrics = broadcastCoalescer.getMetrics();
+    return buildServerHealthTelemetry({
+      activeConnections: io.engine.clientsCount,
+      activeRooms: roomsById.size,
+      waitingQueueDepth: matchmaker.size(),
+      eventLoopLagMs: eventLoopLagMonitor.getLagMs(),
+      stateAdapter: stateAdapter.mode,
+      backpressureSkipped: coalescerMetrics.socketsSkippedBackpressure,
+      maxConnectionsPerIp: MAX_CONNECTIONS_PER_IP,
+    });
+  }
+
+  // 30-second ping/pong zombie-connection reaper
+  const zombieReaperInterval = setInterval(() => {
+    const now = Date.now();
+    for (const [sockId, lastSeenAt] of lastPongBySocketId.entries()) {
+      const sock = io.sockets.sockets.get(sockId);
+      if (!sock || !sock.connected) {
+        lastPongBySocketId.delete(sockId);
+        continue;
+      }
+      if (now - lastSeenAt >= WS_ZOMBIE_TIMEOUT_MS) {
+        lastPongBySocketId.delete(sockId);
+        sock.disconnect(true);
+      }
+    }
+  }, WS_ZOMBIE_REAPER_INTERVAL_MS);
+  zombieReaperInterval.unref();
 
   // Comprehensive periodic TTL garbage collection for 24/7 operation on a 2GB VPS
   function runServerGarbageCollection() {
@@ -601,7 +735,9 @@ async function startServer() {
       }
     }
 
-    // 6. Prune stale per-socket Maps (safety, turnstile, timestamps, prefs, watchlist, tokens, epoch)
+    // 6. Prune stale per-socket Maps (safety, turnstile, token buckets, prefs, watchlist, tokens, epoch, heartbeats)
+    messageTokenBucket.prune(now);
+    stateAdapter.prune(now);
     for (const [sockId, state] of safetyBySocketId.entries()) {
       if (state.cooldownUntil !== null && now >= state.cooldownUntil) {
         state.strikes = 0;
@@ -614,8 +750,8 @@ async function startServer() {
         verifiedTurnstileBySocketId.delete(sockId);
       }
     }
-    for (const sockId of messageTimestampsBySocket.keys()) {
-      if (!isConnected(sockId)) messageTimestampsBySocket.delete(sockId);
+    for (const sockId of lastPongBySocketId.keys()) {
+      if (!isConnected(sockId)) lastPongBySocketId.delete(sockId);
     }
     for (const sockId of lastPrefsBySocketId.keys()) {
       if (!isConnected(sockId)) lastPrefsBySocketId.delete(sockId);
@@ -652,7 +788,7 @@ async function startServer() {
 
     // 8. Auto-rotate Daily National Polytechnic Poll at 00:00 Bangladesh Time (UTC+6)
     if (dailyPollStore.ensureCurrentDay(now)) {
-      io.emit('poll:update', dailyPollStore.getPublicSnapshot(now));
+      broadcastCoalescer.markDirty('poll');
     }
   }
 
@@ -934,12 +1070,24 @@ async function startServer() {
   }
 
   io.on('connection', (socket) => {
-    broadcastOnlineCount();
+    lastPongBySocketId.set(socket.id, Date.now());
+    socket.conn.on('heartbeat', () => {
+      lastPongBySocketId.set(socket.id, Date.now());
+    });
+    socket.conn.on('packet', () => {
+      lastPongBySocketId.set(socket.id, Date.now());
+    });
+
+    // Immediate unicast state hydration for the newly connected socket
+    socket.emit('stats:online', { onlineCount: io.engine.clientsCount });
+    socket.emit('stats:campus_pulse', getCampusPulsePayload());
     socket.emit('vibes:list', campusVibeStore.getActive());
     socket.emit(
       'poll:state',
       dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
     );
+    // Coalesce global fanout to other connected clients on the 3s scheduler
+    broadcastOnlineCount();
 
     socket.on('stats:request', () => {
       if (!statsRequestLimiter.allow(socket.id)) return;
@@ -991,7 +1139,10 @@ async function startServer() {
       }
 
       socket.emit('poll:state', result.snapshot);
-      socket.broadcast.emit('poll:update', result.publicUpdate);
+      void stateAdapter
+        .incrementPollOption(result.snapshot.dateKey, pollId, optionId)
+        .catch(() => {});
+      broadcastCoalescer.markDirty('poll');
     });
 
     socket.on('vibes:post', (payload: unknown) => {
@@ -1055,11 +1206,13 @@ async function startServer() {
         });
         return;
       }
+      const activeVibes = campusVibeStore.getActive(now);
       socket.emit('vibes:posted', {
         vibe: result.vibe,
         cooldownMs: 3 * 60 * 1000,
       });
-      io.emit('vibes:list', campusVibeStore.getActive(now));
+      socket.emit('vibes:list', activeVibes);
+      broadcastCoalescer.markDirty('vibes');
     });
 
     socket.on('preferences:update', (rawPayload: unknown) => {
@@ -1328,6 +1481,21 @@ async function startServer() {
               'strike_limit',
               now,
             );
+            if (banRecord) {
+              void stateAdapter.setIpBan(banRecord, now).catch(() => {});
+              void stateAdapter
+                .publish(
+                  'ban_broadcast',
+                  JSON.stringify({
+                    nodeId: NODE_ID,
+                    ip: banRecord.ip,
+                    reason: banRecord.reason,
+                    expiresAt: banRecord.expiresAt,
+                    source: banRecord.source,
+                  }),
+                )
+                .catch(() => {});
+            }
             const bannedUntil =
               banRecord?.expiresAt ?? now + escalation.banDurationMs;
             const banWarningPayload: SafetyWarningPayload = {
@@ -2304,6 +2472,21 @@ async function startServer() {
                   'auto_report',
                   now,
                 );
+                if (banRec) {
+                  void stateAdapter.setIpBan(banRec, now).catch(() => {});
+                  void stateAdapter
+                    .publish(
+                      'ban_broadcast',
+                      JSON.stringify({
+                        nodeId: NODE_ID,
+                        ip: banRec.ip,
+                        reason: banRec.reason,
+                        expiresAt: banRec.expiresAt,
+                        source: banRec.source,
+                      }),
+                    )
+                    .catch(() => {});
+                }
                 if (banRec && banRec.expiresAt !== null) {
                   autoBannedIp = { ip: reportedIp, expiresAt: banRec.expiresAt };
                 }
@@ -2328,7 +2511,8 @@ async function startServer() {
       bumpQueueEpoch(socket.id);
       clearFallbackTimer(socket.id);
       matchmaker.remove(socket.id);
-      messageTimestampsBySocket.delete(socket.id);
+      messageTokenBucket.delete(socket.id);
+      lastPongBySocketId.delete(socket.id);
       safetyBySocketId.delete(socket.id);
       friendWatchlistBySocketId.delete(socket.id);
       lastPrefsBySocketId.delete(socket.id);
@@ -2375,24 +2559,23 @@ async function startServer() {
     });
   });
 
-  // Lightweight health endpoint for Nginx / Uptime Kuma / PM2 checks
+  // Live server health telemetry endpoint for Nginx / Uptime Kuma / PM2 / Load Balancers
   app.get('/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      uptime: Math.floor(process.uptime()),
-      onlineCount: io.engine.clientsCount,
-    });
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json(getHealthTelemetry());
   });
 
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.json({
       ok: true,
-      onlineCount: io.engine.clientsCount,
+      ...getHealthTelemetry(),
       reportsQueued: reportsStore.length,
     });
   });
 
   app.get('/api/config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
     res.json({
       turnstileRequired: Boolean(TURNSTILE_SECRET_KEY),
     });
@@ -2413,7 +2596,7 @@ async function startServer() {
         activeCooldownsCount += 1;
       }
     }
-    res.setHeader('Cache-Control', 'public, max-age=5');
+    res.setHeader('Cache-Control', 'no-cache');
     res.json(
       safetyTransparency.getSnapshot({
         activeAutomatedShields: activeBansCount + activeCooldownsCount,
@@ -2501,6 +2684,7 @@ async function startServer() {
         totalReports: reportsStore.length,
         uptimeSec: Math.floor(process.uptime()),
       },
+      health: getHealthTelemetry(),
       bans: activeBans,
       reports: recentReports,
     });
@@ -2542,6 +2726,19 @@ async function startServer() {
       res.status(400).json({ error: 'Unable to ban this IP address.' });
       return;
     }
+    void stateAdapter.setIpBan(record).catch(() => {});
+    void stateAdapter
+      .publish(
+        'ban_broadcast',
+        JSON.stringify({
+          nodeId: NODE_ID,
+          ip: record.ip,
+          reason: record.reason,
+          expiresAt: record.expiresAt,
+          source: record.source,
+        }),
+      )
+      .catch(() => {});
     disconnectBannedIp(record.ip, record.reason, record.expiresAt);
     res.json({ ok: true, ban: record });
   });
@@ -2559,6 +2756,7 @@ async function startServer() {
       return;
     }
     const removed = ipBanStore.unbanIp(targetIp);
+    void stateAdapter.deleteIpBan(targetIp).catch(() => {});
     res.json({ ok: true, removed });
   });
 
@@ -2568,21 +2766,55 @@ async function startServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+    app.use((req, res, next) => {
+      if (
+        req.path === '/' ||
+        req.path === '/index.html' ||
+        req.path === '/manifest.webmanifest' ||
+        req.path === '/sw.js'
+      ) {
+        res.setHeader('Cache-Control', 'no-cache');
+      }
+      next();
+    });
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
+    const assetsPath = path.join(distPath, 'assets');
+
+    // Hashed Vite assets: aggressive 1-year immutable caching
+    app.use(
+      '/assets',
+      express.static(assetsPath, {
+        maxAge: '365d',
+        immutable: true,
+        setHeaders: (res) => {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        },
+      }),
+    );
+
     app.get('/sw.js', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Service-Worker-Allowed', '/');
       res.sendFile(path.join(distPath, 'sw.js'));
     });
+
     app.get('/manifest.webmanifest', (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       res.sendFile(path.join(distPath, 'manifest.webmanifest'));
     });
-    app.use(express.static(distPath, { maxAge: '1h' }));
+
+    app.use(
+      express.static(distPath, {
+        index: false,
+        maxAge: '1h',
+      }),
+    );
+
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
@@ -2591,13 +2823,12 @@ async function startServer() {
   const shutdown = (signal: NodeJS.Signals) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`Received ${signal}, shutting down gracefully...`);
+    console.log(`Received ${signal}, draining WebSockets and shutting down gracefully...`);
 
     clearInterval(gcInterval);
-    if (campusPulseTimer) {
-      clearTimeout(campusPulseTimer);
-      campusPulseTimer = null;
-    }
+    clearInterval(zombieReaperInterval);
+    broadcastCoalescer.stop();
+    eventLoopLagMonitor.stop();
     for (const timer of fallbackTimersBySocket.values()) {
       clearTimeout(timer);
     }
@@ -2620,10 +2851,19 @@ async function startServer() {
     forceExitTimer.unref();
 
     io.close(() => {
-      httpServer.close(() => {
-        clearTimeout(forceExitTimer);
-        process.exit(0);
-      });
+      void unsubscribeBanPubSub()
+        .catch(() => {})
+        .finally(() => {
+          void stateAdapter
+            .close()
+            .catch(() => {})
+            .finally(() => {
+              httpServer.close(() => {
+                clearTimeout(forceExitTimer);
+                process.exit(0);
+              });
+            });
+        });
     });
   };
 
@@ -2632,7 +2872,7 @@ async function startServer() {
 
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(
-      `Polytechnic Strangers server listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'})`,
+      `Polytechnic Strangers server listening on http://0.0.0.0:${PORT} (${IS_PROD ? 'production' : 'development'} · adapter=${stateAdapter.mode} · maxConnPerIp=${MAX_CONNECTIONS_PER_IP})`,
     );
   });
 }

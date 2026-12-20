@@ -83,8 +83,8 @@ export function exportChatAsPng(
   const maxBubbleWidth = 490;
   const bubblePadX = 18;
   const bubblePadY = 12;
-  const lineHeight = 26;
-  const fontFamily = '"Inter", "Noto Sans Bengali", system-ui, sans-serif';
+  const lineHeight = 28;
+  const fontFamily = '"Inter", "Hind Siliguri", system-ui, sans-serif';
 
   const isDark = theme === 'dark';
   const bg = isDark ? '#09090b' : '#fafaf9';

@@ -172,7 +172,7 @@ export function LandingScreen({
     preferences.institute === ANY_INSTITUTE;
 
   return (
-    <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-zinc-950/95 text-zinc-900 dark:text-zinc-100 transition-colors">
+    <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-zinc-950/95 text-zinc-900 dark:text-zinc-100">
       {/* Animated Architectural / Engineering Blueprint Dot-Grid Layer */}
       <div
         className={`blueprint-grid-layer ${isNightOwl ? 'night-owl-grid' : ''}`}
@@ -401,7 +401,11 @@ export function LandingScreen({
               <p className="font-mono text-xs font-medium tracking-tight text-teal-700 dark:text-teal-400">
                 polytechnicstrangers.bd · BTEB Student Network
               </p>
-              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 leading-[1.16] [text-wrap:balance]">
+              <h1
+                className={`font-display text-2xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 [text-wrap:balance] ${
+                  lang === 'bn' ? 'leading-[1.36]' : 'leading-[1.18]'
+                }`}
+              >
                 {s.heroTagline}
               </h1>
               <p className="text-sm sm:text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
@@ -567,7 +571,7 @@ export function LandingScreen({
               <button
                 type="button"
                 onClick={onOpenFriends}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-white/85 dark:bg-zinc-900/85 backdrop-blur-sm border border-zinc-200/90 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-sm font-medium text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-2 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap tabular-nums"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-white/85 dark:bg-zinc-900/85 backdrop-blur-sm border border-zinc-200/90 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-sm font-medium text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-2 transition-transform active:scale-[0.98] cursor-pointer whitespace-nowrap tabular-nums"
               >
                 <Users
                   className="w-4 h-4 text-teal-700 dark:text-teal-400"

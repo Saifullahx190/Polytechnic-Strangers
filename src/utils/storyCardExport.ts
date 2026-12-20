@@ -127,8 +127,8 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
   const ctx = canvas.getContext('2d');
   if (!ctx) return false;
 
-  const displayFont = '"Plus Jakarta Sans", "Inter", system-ui, sans-serif';
-  const monoFont = '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace';
+  const displayFont = '"Plus Jakarta Sans", "Hind Siliguri", "Inter", system-ui, sans-serif';
+  const monoFont = '"JetBrains Mono", "Hind Siliguri", ui-monospace, SFMono-Regular, monospace';
 
   // 1. Deep Obsidian Engineering Blueprint Background
   const bgGrad = ctx.createLinearGradient(0, 0, W, H);
