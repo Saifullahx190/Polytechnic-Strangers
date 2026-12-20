@@ -95,8 +95,17 @@ import {
   ConfessionsDrawer,
   type PostConfessionPayload,
 } from './components/ConfessionsDrawer';
+import { TongTopicModal } from './components/TongTopicModal';
+import { TongAddaScreen } from './components/TongAddaScreen';
 import { AdminDashboard } from './components/AdminDashboard';
 import { OfflineIndicator } from './components/PWAInstallButton';
+import {
+  type TongChatMessage,
+  type TongSeatNumber,
+  type TongTableSnapshot,
+  type TongTopicCountsSnapshot,
+  type TongTopicId,
+} from './shared/tongAdda';
 
 const SOUND_STORAGE_KEY = 'ps_sound_enabled';
 const DAILY_POLL_STORAGE_KEY = 'ps_daily_poll_vote_v1';
@@ -260,6 +269,34 @@ export default function App() {
   const [confessionCooldownUntil, setConfessionCooldownUntil] = useState<
     number | null
   >(null);
+
+  // 4-Student "টং আড্ডা (Tong Adda)" Micro-Group Rooms
+  const [tongTopicModalOpen, setTongTopicModalOpen] = useState(false);
+  const [tongTopicCounts, setTongTopicCounts] =
+    useState<TongTopicCountsSnapshot>({
+      totalActive: 0,
+      totalTables: 0,
+      byTopic: {
+        general: 0,
+        cst_coding: 0,
+        lab_core: 0,
+        duet_career: 0,
+        gaming_chill: 0,
+      },
+    });
+  const [selectedTongTopic, setSelectedTongTopic] =
+    useState<TongTopicId>('general');
+  const [tongTable, setTongTable] = useState<TongTableSnapshot | null>(null);
+  const [tongMessages, setTongMessages] = useState<TongChatMessage[]>([]);
+  const [tongTypingSeats, setTongTypingSeats] = useState<TongSeatNumber[]>([]);
+  const [tongError, setTongError] = useState<string | null>(null);
+  const [tongSafetyWarning, setTongSafetyWarning] =
+    useState<SafetyWarningPayload | null>(null);
+  const [tongCooldownUntil, setTongCooldownUntil] = useState<number | null>(
+    null,
+  );
+  const tongTableIdRef = useRef<string | null>(null);
+  const tongTypingTimersRef = useRef<Map<TongSeatNumber, number>>(new Map());
 
   // Smart Campus Invite welcome banner & copy confirmation toast
   const [inviteWelcomeInstitute, setInviteWelcomeInstitute] = useState<
@@ -564,9 +601,17 @@ export default function App() {
 
     socket.on(
       'confessions:error',
-      (payload: { message?: string; cooldownRemainingMs?: number }) => {
+      (payload: {
+        message?: string;
+        cooldownRemainingMs?: number;
+        requiresTurnstile?: boolean;
+      }) => {
         setConfessionSuccess(null);
         if (payload?.message) setConfessionError(payload.message);
+        if (payload?.requiresTurnstile) {
+          setTurnstileToken(null);
+          setTurnstileResetKey((prev) => prev + 1);
+        }
         if (
           typeof payload?.cooldownRemainingMs === 'number' &&
           payload.cooldownRemainingMs > 0
@@ -587,11 +632,130 @@ export default function App() {
       },
     );
 
+    // 4-Seat Tong Adda Micro-Group Room events
+    socket.on('tong:stats', (counts: TongTopicCountsSnapshot) => {
+      if (counts && counts.byTopic) {
+        setTongTopicCounts(counts);
+      }
+    });
+
+    socket.on('tong:state', (snapshot: TongTableSnapshot) => {
+      if (!snapshot || !snapshot.tableId) return;
+      const isNewTable = tongTableIdRef.current !== snapshot.tableId;
+      tongTableIdRef.current = snapshot.tableId;
+      setTongTable(snapshot);
+      if (isNewTable) {
+        setTongMessages([]);
+        setTongTypingSeats([]);
+        for (const timerId of tongTypingTimersRef.current.values()) {
+          window.clearTimeout(timerId);
+        }
+        tongTypingTimersRef.current.clear();
+        setTongError(null);
+        setTongSafetyWarning(null);
+        setTongCooldownUntil(null);
+        playMatchSound(soundEnabledRef.current);
+      }
+      setTongTopicModalOpen(false);
+      setFriendsDrawerOpen(false);
+      setSavedChatsDrawerOpen(false);
+      setConfessionsDrawerOpen(false);
+      setScreen('tong');
+    });
+
+    socket.on('tong:message', (incoming: TongChatMessage) => {
+      if (!incoming || !incoming.id) return;
+      setTongMessages((prev) => {
+        if (prev.some((m) => m.id === incoming.id)) return prev;
+        const next = [...prev, incoming];
+        return next.length > 160 ? next.slice(next.length - 160) : next;
+      });
+      if (incoming.seat !== 0) {
+        const senderSeat = incoming.seat;
+        const existingTimer = tongTypingTimersRef.current.get(senderSeat);
+        if (existingTimer) {
+          window.clearTimeout(existingTimer);
+          tongTypingTimersRef.current.delete(senderSeat);
+        }
+        setTongTypingSeats((prev) =>
+          prev.filter((seat) => seat !== senderSeat),
+        );
+      }
+      if (!incoming.isYou && !incoming.isSystem && incoming.seat !== 0) {
+        playMessageSound(soundEnabledRef.current);
+      }
+    });
+
+    socket.on(
+      'tong:typing',
+      (payload: { seat?: TongSeatNumber; isTyping?: boolean }) => {
+        const seat = payload?.seat;
+        if (seat !== 1 && seat !== 2 && seat !== 3 && seat !== 4) return;
+        const existingTimer = tongTypingTimersRef.current.get(seat);
+        if (existingTimer) {
+          window.clearTimeout(existingTimer);
+          tongTypingTimersRef.current.delete(seat);
+        }
+        if (payload?.isTyping) {
+          setTongTypingSeats((prev) =>
+            prev.includes(seat) ? prev : [...prev, seat],
+          );
+          const timeoutId = window.setTimeout(() => {
+            tongTypingTimersRef.current.delete(seat);
+            setTongTypingSeats((prev) => prev.filter((item) => item !== seat));
+          }, 3500);
+          tongTypingTimersRef.current.set(seat, timeoutId);
+        } else {
+          setTongTypingSeats((prev) => prev.filter((item) => item !== seat));
+        }
+      },
+    );
+
+    socket.on(
+      'tong:error',
+      (payload: { message?: string; requiresTurnstile?: boolean }) => {
+        if (payload?.message) setTongError(payload.message);
+        if (payload?.requiresTurnstile) {
+          setTurnstileToken(null);
+          setTurnstileResetKey((prev) => prev + 1);
+        }
+      },
+    );
+
+    socket.on('tong:safety_warning', (warning: SafetyWarningPayload) => {
+      if (!warning || !warning.message) return;
+      setTongSafetyWarning(warning);
+      if (warning.cooldownMs && warning.cooldownMs > 0) {
+        setTongCooldownUntil(Date.now() + warning.cooldownMs);
+      }
+    });
+
+    socket.on(
+      'tong:kicked',
+      (payload: { message?: string; cooldownMs?: number }) => {
+        tongTableIdRef.current = null;
+        setTongTable(null);
+        setTongMessages([]);
+        setTongTypingSeats([]);
+        for (const timerId of tongTypingTimersRef.current.values()) {
+          window.clearTimeout(timerId);
+        }
+        tongTypingTimersRef.current.clear();
+        setScreen('landing');
+        setTongError(
+          payload?.message ?? getUiStrings(langRef.current).tongKickedNotice,
+        );
+        setTongTopicModalOpen(true);
+        playLeaveSound(soundEnabledRef.current);
+      },
+    );
+
     socket.on('chat:matched', (info: MatchInfo) => {
       resetActiveRoomState(info);
       setFriendsDrawerOpen(false);
       setSavedChatsDrawerOpen(false);
       setConfessionsDrawerOpen(false);
+      setTongTopicModalOpen(false);
       setIncomingInvite(null);
       setInvitePendingToken(null);
       setInviteFeedback(null);
@@ -1031,10 +1195,75 @@ export default function App() {
     socketRef.current?.emit('vibes:post', { text });
   }, []);
 
-  const handlePostConfession = useCallback((payload: PostConfessionPayload) => {
-    setConfessionError(null);
-    setConfessionSuccess(null);
-    socketRef.current?.emit('confessions:post', payload);
+  const handlePostConfession = useCallback(
+    (payload: PostConfessionPayload) => {
+      setConfessionError(null);
+      setConfessionSuccess(null);
+      socketRef.current?.emit('confessions:post', {
+        ...payload,
+        turnstileToken: turnstileToken ?? undefined,
+      });
+    },
+    [turnstileToken],
+  );
+
+  const handleJoinTongTopic = useCallback(
+    (topic: TongTopicId) => {
+      setTongError(null);
+      setSelectedTongTopic(topic);
+      socketRef.current?.emit('tong:join', {
+        topic,
+        department: preferencesRef.current.department,
+        institute: preferencesRef.current.institute,
+        turnstileToken: turnstileToken ?? undefined,
+      });
+    },
+    [turnstileToken],
+  );
+
+  const handleSwitchTongTable = useCallback(
+    (topic?: TongTopicId) => {
+      setTongError(null);
+      const nextTopic = topic ?? tongTable?.topic ?? selectedTongTopic;
+      setSelectedTongTopic(nextTopic);
+      socketRef.current?.emit('tong:switch', {
+        topic: nextTopic,
+        department: preferencesRef.current.department,
+        institute: preferencesRef.current.institute,
+        turnstileToken: turnstileToken ?? undefined,
+      });
+    },
+    [selectedTongTopic, tongTable?.topic, turnstileToken],
+  );
+
+  const handleSendTongMessage = useCallback((text: string) => {
+    setTongError(null);
+    socketRef.current?.emit('tong:message', { text });
+  }, []);
+
+  const handleTongTypingChange = useCallback((isTyping: boolean) => {
+    socketRef.current?.emit('tong:typing', { isTyping });
+  }, []);
+
+  const handleVoteKick = useCallback((targetSeat: TongSeatNumber) => {
+    setTongError(null);
+    socketRef.current?.emit('tong:vote_kick', { targetSeat });
+  }, []);
+
+  const handleLeaveTongToHome = useCallback(() => {
+    socketRef.current?.emit('tong:leave');
+    tongTableIdRef.current = null;
+    setTongTable(null);
+    setTongMessages([]);
+    setTongTypingSeats([]);
+    for (const timerId of tongTypingTimersRef.current.values()) {
+      window.clearTimeout(timerId);
+    }
+    tongTypingTimersRef.current.clear();
+    setTongError(null);
+    setTongSafetyWarning(null);
+    setTongCooldownUntil(null);
+    setScreen('landing');
   }, []);
 
   const handleReactConfession = useCallback(
@@ -1344,6 +1573,11 @@ export default function App() {
             setConfessionsDrawerOpen(true);
             socketRef.current?.emit('confessions:request');
           }}
+          tongActiveCount={tongTopicCounts.totalActive}
+          onOpenTongAdda={() => {
+            setTongError(null);
+            setTongTopicModalOpen(true);
+          }}
           sponsor={SPONSOR_CONFIG}
         />
       )}
@@ -1499,6 +1733,59 @@ export default function App() {
         onDeleteChat={(chatId) => setSavedChats(deleteSavedChat(chatId))}
       />
 
+      {screen === 'tong' && tongTable && (
+        <TongAddaScreen
+          key={tongTable.tableId}
+          table={tongTable}
+          messages={tongMessages}
+          typingSeats={tongTypingSeats}
+          isSocketConnected={isSocketConnected}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          lang={lang}
+          onToggleLang={toggleLang}
+          tongError={tongError}
+          onDismissError={() => setTongError(null)}
+          safetyWarning={tongSafetyWarning}
+          onDismissSafetyWarning={() => setTongSafetyWarning(null)}
+          cooldownUntil={tongCooldownUntil}
+          onSendMessage={handleSendTongMessage}
+          onTypingChange={handleTongTypingChange}
+          onSwitchTable={handleSwitchTongTable}
+          onVoteKick={handleVoteKick}
+          onLeaveToHome={handleLeaveTongToHome}
+        />
+      )}
+
+      <TongTopicModal
+        open={tongTopicModalOpen}
+        onClose={() => setTongTopicModalOpen(false)}
+        lang={lang}
+        theme={theme}
+        agreedToRules={agreedToRules}
+        onChangeAgreed={setAgreedToRules}
+        topicCounts={tongTopicCounts}
+        selectedTopic={selectedTongTopic}
+        onSelectTopic={setSelectedTongTopic}
+        onJoinTopic={handleJoinTongTopic}
+        error={tongError}
+        onClearError={() => setTongError(null)}
+        turnstileSiteKey={TURNSTILE_SITE_KEY}
+        turnstileToken={turnstileToken}
+        turnstileResetKey={turnstileResetKey}
+        onTurnstileToken={(token) => {
+          setTurnstileToken(token);
+          setTongError(null);
+        }}
+        onTurnstileExpire={() => setTurnstileToken(null)}
+        onTurnstileError={() => {
+          setTurnstileToken(null);
+          setTongError(
+            'Verification check could not load. Please check your connection and try again.',
+          );
+        }}
+      />
+
       <ConfessionsDrawer
         open={confessionsDrawerOpen}
         onClose={() => setConfessionsDrawerOpen(false)}
@@ -1517,6 +1804,21 @@ export default function App() {
         onPostConfession={handlePostConfession}
         onReactConfession={handleReactConfession}
         onReportConfession={handleReportConfession}
+        theme={theme}
+        turnstileSiteKey={TURNSTILE_SITE_KEY}
+        turnstileToken={turnstileToken}
+        turnstileResetKey={turnstileResetKey}
+        onTurnstileToken={(token) => {
+          setTurnstileToken(token);
+          setConfessionError(null);
+        }}
+        onTurnstileExpire={() => setTurnstileToken(null)}
+        onTurnstileError={() => {
+          setTurnstileToken(null);
+          setConfessionError(
+            'Verification check could not load. Please check your connection and try again.',
+          );
+        }}
       />
 
       <OfflineIndicator lang={lang} />

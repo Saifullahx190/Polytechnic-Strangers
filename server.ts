@@ -112,6 +112,27 @@ import {
   parseMaxConnectionsPerIp,
 } from './server/scaling.ts';
 
+import {
+  TONG_SEAT_STYLES,
+  TongAddaManager,
+  isValidTongSeat,
+  isValidTongTopic,
+  type TongTopicId,
+} from './src/shared/tongAdda.ts';
+import {
+  DEFAULT_WS_HANDSHAKES_PER_MIN,
+  HighShieldController,
+  MAX_JSON_BODY_SIZE,
+  SLOWLORIS_HEADERS_TIMEOUT_MS,
+  SLOWLORIS_KEEP_ALIVE_TIMEOUT_MS,
+  SLOWLORIS_REQUEST_TIMEOUT_MS,
+  buildSecurityHeaders,
+  isAllowedWebSocketOrigin,
+  isPreviewIframeHost,
+  parseAllowedOrigins,
+  parseMaxTotalConnections,
+} from './server/ddosGuard.ts';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -121,6 +142,15 @@ const MAX_CONNECTIONS_PER_IP = parseMaxConnectionsPerIp(
   process.env.MAX_CONNECTIONS_PER_IP,
   25,
 );
+const MAX_TOTAL_CONNECTIONS = parseMaxTotalConnections(
+  process.env.MAX_TOTAL_CONNECTIONS,
+  10_000,
+);
+const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+const highShield = new HighShieldController({
+  baseMaxConnectionsPerIp: MAX_CONNECTIONS_PER_IP,
+  maxTotalConnections: MAX_TOTAL_CONNECTIONS,
+});
 const NODE_ID = `node_${process.pid}_${Math.random().toString(36).slice(2, 7)}`;
 
 interface StoredMessage {
@@ -249,6 +279,20 @@ const confessionReactLimiter = new SlidingWindowLimiter(15_000, 20);
 const confessionReportLimiter = new SlidingWindowLimiter(60_000, 6);
 const confessionApiLimiter = new SlidingWindowLimiter(10_000, 30);
 
+// 4-Student Topic-Based "টং আড্ডা (Tong Adda)" Micro-Group Tables
+const tongManager = new TongAddaManager();
+const tongJoinLimiter = new SlidingWindowLimiter(20_000, 10);
+const tongVoteLimiter = new SlidingWindowLimiter(30_000, 6);
+
+// Anti-DDoS WebSocket Handshake & HTTP API per-IP rate limiters
+const wsHandshakeLimiter = new SlidingWindowLimiter(
+  60_000,
+  DEFAULT_WS_HANDSHAKES_PER_MIN,
+);
+const apiGeneralLimiter = new SlidingWindowLimiter(10_000, 40);
+const pollApiLimiter = new SlidingWindowLimiter(10_000, 30);
+const adminApiLimiter = new SlidingWindowLimiter(60_000, 60);
+
 // Daily National Polytechnic Poll (rotates automatically at 00:00 BD Time UTC+6)
 const dailyPollStore = new DailyPollStore();
 
@@ -301,7 +345,18 @@ const allSocketLimiters = [
   typingGameLimiter,
   pollVoteLimiter,
   todSpinLimiter,
+  tongJoinLimiter,
+  tongVoteLimiter,
 ];
+
+function allowWithShield(
+  limiter: SlidingWindowLimiter,
+  key: string,
+  now = Date.now(),
+): boolean {
+  const effectiveMax = highShield.scaleLimit(limiter.getBaseMaxEvents());
+  return limiter.allow(key, now, effectiveMax);
+}
 
 function isValidToken(value: unknown): value is string {
   return typeof value === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(value);
@@ -371,7 +426,8 @@ function isValidReportReason(value: unknown): value is ReportReason {
 }
 
 function checkRateLimit(socketId: string, now = Date.now()): boolean {
-  return messageTokenBucket.consume(socketId, 1, now);
+  const scale = highShield.isEnabled() ? 0.5 : 1;
+  return messageTokenBucket.consume(socketId, 1, now, scale);
 }
 
 function clearFallbackTimer(socketId: string) {
@@ -415,6 +471,10 @@ async function startServer() {
   app.set('trust proxy', true);
 
   const httpServer = http.createServer(app);
+  // Slowloris & slow-HTTP attack hardening
+  httpServer.headersTimeout = SLOWLORIS_HEADERS_TIMEOUT_MS;
+  httpServer.requestTimeout = SLOWLORIS_REQUEST_TIMEOUT_MS;
+  httpServer.keepAliveTimeout = SLOWLORIS_KEEP_ALIVE_TIMEOUT_MS;
 
   const io = new SocketIOServer(httpServer, {
     path: '/socket.io',
@@ -424,14 +484,58 @@ async function startServer() {
     maxHttpBufferSize: MAX_WS_PAYLOAD_BYTES, // Strict 16 KB text-only cap
     pingInterval: 25_000,
     pingTimeout: 20_000,
+    allowRequest: (req, callback) => {
+      // 1. Validate WebSocket Origin header (blocks Cross-Site WebSocket Hijacking / bot embeds)
+      const originCheck = isAllowedWebSocketOrigin({
+        originHeader: req.headers.origin,
+        hostHeader: req.headers.host,
+        forwardedHostHeader: req.headers['x-forwarded-host'],
+        allowedOrigins: ALLOWED_ORIGINS,
+      });
+      if (!originCheck.ok) {
+        return callback(originCheck.reason ?? 'Origin rejected', false);
+      }
+
+      const rawUrl = req.url ?? '';
+      const isInitialHandshake = !rawUrl.includes('sid=');
+
+      // 2. Global MAX_TOTAL_CONNECTIONS circuit breaker (graceful load shedding)
+      if (
+        isInitialHandshake &&
+        io.engine.clientsCount >= highShield.getMaxTotalConnections()
+      ) {
+        return callback(
+          '503 Service Unavailable: server at capacity. Please retry shortly.',
+          false,
+        );
+      }
+
+      // 3. Per-IP WebSocket upgrade/handshake rate limiter (tightened 50% in High-Shield Mode)
+      if (isInitialHandshake) {
+        const reqIp = extractClientIp(req.headers, req.socket.remoteAddress);
+        if (reqIp !== 'unknown' && !allowWithShield(wsHandshakeLimiter, reqIp)) {
+          return callback(
+            '429 Too Many Requests: WebSocket handshake rate limit exceeded.',
+            false,
+          );
+        }
+      }
+
+      return callback(null, true);
+    },
   });
 
-  // Enforce IP bans & per-IP WebSocket connection cap using CF-Connecting-IP / X-Forwarded-For
+  // Enforce IP bans, global cap & per-IP WebSocket connection cap using CF-Connecting-IP / X-Forwarded-For
   io.use((socket, next) => {
     const clientIp = extractClientIp(
       socket.handshake.headers,
       socket.handshake.address,
     );
+    if (io.engine.clientsCount >= highShield.getMaxTotalConnections()) {
+      return next(
+        new Error('Server is temporarily at capacity (503). Please retry shortly.'),
+      );
+    }
     const activeBan = ipBanStore.getActiveBan(clientIp);
     if (activeBan) {
       const durationNote =
@@ -445,9 +549,14 @@ async function startServer() {
       );
     }
     const currentCount = activeConnectionsByIp.get(clientIp) ?? 0;
-    if (clientIp !== 'unknown' && currentCount >= MAX_CONNECTIONS_PER_IP) {
+    const effectivePerIpCap = highShield.getEffectiveMaxConnectionsPerIp();
+    if (clientIp !== 'unknown' && currentCount >= effectivePerIpCap) {
       return next(
-        new Error('Too many active connections from your network. Please close unused tabs.'),
+        new Error(
+          highShield.isEnabled()
+            ? 'High-Shield Mode active: too many active tabs from your network.'
+            : 'Too many active connections from your network. Please close unused tabs.',
+        ),
       );
     }
     ipBySocketId.set(socket.id, clientIp);
@@ -455,14 +564,40 @@ async function startServer() {
     return next();
   });
 
-  // Baseline security headers & strict JSON body parsing with malformed-JSON handler
-  app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // Strict security headers & Content-Security-Policy across all routes
+  app.use((req, res, next) => {
+    const isApiRoute = req.path.startsWith('/api');
+    const allowPreviewIframe = isPreviewIframeHost(
+      req.headers.host,
+      req.headers['x-forwarded-host'],
+    );
+    const headers = buildSecurityHeaders({
+      isApiRoute,
+      allowPreviewIframe,
+    });
+    for (const [key, val] of Object.entries(headers)) {
+      if (val) res.setHeader(key, val);
+    }
     next();
   });
-  app.use(express.json({ limit: '4kb' }));
+
+  // Global connection circuit breaker for public /api/* under extreme flood (503 graceful shed)
+  app.use('/api', (req, res, next) => {
+    if (
+      !req.path.startsWith('/admin') &&
+      req.path !== '/health' &&
+      io.engine.clientsCount >= highShield.getMaxTotalConnections()
+    ) {
+      res.setHeader('Retry-After', '5');
+      res.status(503).json({
+        error: 'Server is currently at peak capacity. Please retry in a few seconds.',
+      });
+      return;
+    }
+    next();
+  });
+
+  app.use(express.json({ limit: MAX_JSON_BODY_SIZE }));
   app.use(
     (
       err: unknown,
@@ -522,6 +657,23 @@ async function startServer() {
         );
       } catch {
         // Ignore malformed pub/sub payloads
+      }
+    },
+  );
+
+  // Subscribe to cross-node High-Shield Mode broadcasts when running horizontally via Redis
+  const unsubscribeShieldPubSub = await stateAdapter.subscribe(
+    'shield_mode_broadcast',
+    (payloadJson: string) => {
+      try {
+        const msg = JSON.parse(payloadJson) as {
+          nodeId?: string;
+          enabled?: boolean;
+        };
+        if (msg.nodeId === NODE_ID || typeof msg.enabled !== 'boolean') return;
+        highShield.setEnabled(msg.enabled);
+      } catch {
+        // Ignore malformed payloads
       }
     },
   );
@@ -631,6 +783,11 @@ async function startServer() {
     buildPayload: () => confessionStore.getPublicList(),
   });
 
+  broadcastCoalescer.registerChannel('tong_stats', {
+    event: 'tong:stats',
+    buildPayload: () => tongManager.getTopicCounts(),
+  });
+
   broadcastCoalescer.start();
 
   function broadcastCampusPulse(_immediate = false) {
@@ -647,11 +804,16 @@ async function startServer() {
     return buildServerHealthTelemetry({
       activeConnections: io.engine.clientsCount,
       activeRooms: roomsById.size,
+      activeTongTables: tongManager.activeTableCount(),
+      tongUsers: tongManager.activeMemberCount(),
       waitingQueueDepth: matchmaker.size(),
       eventLoopLagMs: eventLoopLagMonitor.getLagMs(),
       stateAdapter: stateAdapter.mode,
       backpressureSkipped: coalescerMetrics.socketsSkippedBackpressure,
-      maxConnectionsPerIp: MAX_CONNECTIONS_PER_IP,
+      maxConnectionsPerIp: highShield.getEffectiveMaxConnectionsPerIp(),
+      maxTotalConnections: highShield.getMaxTotalConnections(),
+      highShieldMode: highShield.isEnabled(),
+      highShieldActivatedAt: highShield.getActivatedAt(),
     });
   }
 
@@ -681,6 +843,10 @@ async function startServer() {
     ipMessageLimiter.prune(now);
     ipQueueLimiter.prune(now);
     ipVibeLimiter.prune(now);
+    wsHandshakeLimiter.prune(now);
+    apiGeneralLimiter.prune(now);
+    pollApiLimiter.prune(now);
+    adminApiLimiter.prune(now);
     adminLoginLimiter.prune(now);
     transparencyApiLimiter.prune(now);
     for (const limiter of allSocketLimiters) {
@@ -757,6 +923,9 @@ async function startServer() {
     stateAdapter.prune(now);
     if (confessionStore.prune(now) > 0) {
       broadcastCoalescer.markDirty('confessions');
+    }
+    if (tongManager.prune(isConnected, now) > 0) {
+      broadcastCoalescer.markDirty('tong_stats');
     }
     confessionReactLimiter.prune(now);
     confessionReportLimiter.prune(now);
@@ -1042,6 +1211,25 @@ async function startServer() {
     }
   }
 
+  function leaveTongForSocket(socketId: string) {
+    const left = tongManager.leaveTable(socketId);
+    if (!left) return;
+    const seatMeta = TONG_SEAT_STYLES[left.departedSeat];
+    const now = Date.now();
+    for (const [peerSockId, snap] of left.remainingSnapshots.entries()) {
+      io.to(peerSockId).emit('tong:state', snap);
+      io.to(peerSockId).emit('tong:message', {
+        id: `tong_sys_leave_${now}_${left.departedSeat}`,
+        seat: 0,
+        isYou: false,
+        isSystem: true,
+        text: `${seatMeta.badgeTextEn} left the table.`,
+        timestamp: now,
+      });
+    }
+    broadcastCoalescer.markDirty('tong_stats');
+  }
+
   function disconnectBannedIp(
     targetIp: string,
     reason: string,
@@ -1059,6 +1247,7 @@ async function startServer() {
       clearFallbackTimer(sockId);
       matchmaker.remove(sockId);
       teardownRoomForSocket(sockId, 'reported');
+      leaveTongForSocket(sockId);
       const liveSocket = io.sockets.sockets.get(sockId);
       if (liveSocket) {
         liveSocket.emit('chat:banned', {
@@ -1106,6 +1295,7 @@ async function startServer() {
     socket.emit('stats:campus_pulse', getCampusPulsePayload());
     socket.emit('vibes:list', campusVibeStore.getActive());
     socket.emit('confessions:list', confessionStore.getPublicList());
+    socket.emit('tong:stats', tongManager.getTopicCounts());
     socket.emit(
       'poll:state',
       dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
@@ -1119,6 +1309,7 @@ async function startServer() {
       socket.emit('stats:campus_pulse', getCampusPulsePayload());
       socket.emit('vibes:list', campusVibeStore.getActive());
       socket.emit('confessions:list', confessionStore.getPublicList());
+      socket.emit('tong:stats', tongManager.getTopicCounts());
       socket.emit(
         'poll:state',
         dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
@@ -1246,7 +1437,7 @@ async function startServer() {
     });
 
     // 24-Hour Ephemeral Campus Confessions Wall handlers
-    socket.on('confessions:post', (payload: unknown) => {
+    socket.on('confessions:post', async (payload: unknown) => {
       if (!isPlainObject(payload)) {
         socket.emit('confessions:error', {
           message: 'Please write your campus confession first.',
@@ -1273,6 +1464,34 @@ async function startServer() {
           cooldownRemainingMs: safetyState.cooldownUntil - now,
         });
         return;
+      }
+
+      // 2b. Optional Cloudflare Turnstile verification (active when TURNSTILE_SECRET_KEY is configured)
+      if (TURNSTILE_SECRET_KEY) {
+        const verifiedAt = verifiedTurnstileBySocketId.get(socket.id) ?? 0;
+        const hasFreshVerification = now - verifiedAt < TURNSTILE_VERIFIED_TTL_MS;
+        const incomingToken = payload.turnstileToken;
+        const hasIncoming =
+          typeof incomingToken === 'string' && incomingToken.trim().length > 0;
+
+        if (hasIncoming || !hasFreshVerification) {
+          const check = await verifyTurnstileToken(
+            incomingToken,
+            TURNSTILE_SECRET_KEY,
+            clientIp,
+          );
+          if (!check.ok) {
+            socket.emit('confessions:error', {
+              message:
+                check.error ??
+                'Please complete the human verification check to post a confession.',
+              requiresTurnstile: true,
+            });
+            return;
+          }
+          verifiedTurnstileBySocketId.set(socket.id, now);
+        }
+        if (!socket.connected) return;
       }
 
       // 3. Enforce 1 confession per 10 minutes per IP before heavy validation
@@ -1415,6 +1634,311 @@ async function startServer() {
       }
     });
 
+    // 4-Student Anonymous "টং আড্ডা (Tong Adda)" Micro-Group Table handlers
+    const handleTongJoinOrSwitch = async (
+      rawPayload: unknown,
+      isSwitch: boolean,
+    ) => {
+      if (!isPlainObject(rawPayload)) return;
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const now = Date.now();
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
+      if (!allowWithShield(tongJoinLimiter, socket.id, now)) {
+        socket.emit('tong:error', {
+          message: 'Switching tables too fast. Please wait a few seconds.',
+        });
+        return;
+      }
+
+      const topic: TongTopicId = isValidTongTopic(rawPayload.topic)
+        ? rawPayload.topic
+        : 'general';
+
+      // Optional Cloudflare Turnstile verification
+      if (TURNSTILE_SECRET_KEY) {
+        const verifiedAt = verifiedTurnstileBySocketId.get(socket.id) ?? 0;
+        const hasFreshVerification = now - verifiedAt < TURNSTILE_VERIFIED_TTL_MS;
+        const incomingToken = rawPayload.turnstileToken;
+        const hasIncoming =
+          typeof incomingToken === 'string' && incomingToken.trim().length > 0;
+        if (hasIncoming || !hasFreshVerification) {
+          const check = await verifyTurnstileToken(
+            incomingToken,
+            TURNSTILE_SECRET_KEY,
+            clientIp,
+          );
+          if (!check.ok) {
+            socket.emit('tong:error', {
+              message:
+                check.error ??
+                'Please complete the human verification check to join Tong Adda.',
+              requiresTurnstile: true,
+            });
+            return;
+          }
+          verifiedTurnstileBySocketId.set(socket.id, now);
+        }
+        if (!socket.connected) return;
+      }
+
+      // Cleanly exit any 1-on-1 queue or room before sitting at a Tong Adda table
+      bumpQueueEpoch(socket.id);
+      clearFallbackTimer(socket.id);
+      matchmaker.remove(socket.id);
+      teardownRoomForSocket(socket.id, 'stranger_left');
+
+      const prefs = sanitizePreferences(
+        'preferences' in rawPayload
+          ? rawPayload.preferences
+          : lastPrefsBySocketId.get(socket.id),
+      );
+      lastPrefsBySocketId.set(socket.id, prefs);
+
+      const isLoopback =
+        clientIp === '127.0.0.1' || clientIp === '::1' || clientIp === 'unknown';
+      const cooldownKey = isLoopback
+        ? `sess:${tokenBySocketId.get(socket.id) ?? socket.id}`
+        : `ip:${clientIp}`;
+
+      const currentContext = tongManager.getMemberContext(socket.id);
+      const result = tongManager.joinTable({
+        socketId: socket.id,
+        cooldownKey,
+        topic,
+        institute: prefs.institute,
+        department: prefs.department,
+        excludeTableId: isSwitch ? currentContext?.tableId ?? null : null,
+        now,
+      });
+
+      if (!result.ok) {
+        socket.emit('tong:error', {
+          message: result.error,
+          cooldownRemainingMs: result.cooldownRemainingMs,
+        });
+        return;
+      }
+
+      // Notify former tablemates if switching from another table
+      if (result.previousTable && !result.previousTable.deleted) {
+        const oldSeatMeta = TONG_SEAT_STYLES[result.previousTable.departedSeat];
+        for (const [peerSockId, snap] of result.previousTable.remainingSnapshots.entries()) {
+          io.to(peerSockId).emit('tong:state', snap);
+          io.to(peerSockId).emit('tong:message', {
+            id: `tong_sys_switch_${now}_${result.previousTable.departedSeat}`,
+            seat: 0,
+            isYou: false,
+            isSystem: true,
+            text: `${oldSeatMeta.badgeTextEn} switched tables.`,
+            timestamp: now,
+          });
+        }
+      }
+
+      // Emit updated snapshot to all seats at the joined table
+      const joinedMeta = TONG_SEAT_STYLES[result.mySeat];
+      for (const [memberSockId, snap] of result.memberSnapshots.entries()) {
+        io.to(memberSockId).emit('tong:state', snap);
+        if (memberSockId !== socket.id) {
+          io.to(memberSockId).emit('tong:message', {
+            id: `tong_sys_join_${now}_${result.mySeat}`,
+            seat: 0,
+            isYou: false,
+            isSystem: true,
+            text: `${joinedMeta.badgeTextEn} joined the table.`,
+            timestamp: now,
+          });
+        }
+      }
+
+      broadcastCoalescer.markDirty('tong_stats');
+    };
+
+    socket.on('tong:join', (payload: unknown) => {
+      void handleTongJoinOrSwitch(payload, false);
+    });
+
+    socket.on('tong:switch', (payload: unknown) => {
+      void handleTongJoinOrSwitch(payload, true);
+    });
+
+    socket.on('tong:leave', () => {
+      leaveTongForSocket(socket.id);
+    });
+
+    socket.on('tong:typing', (payload: unknown) => {
+      if (!isPlainObject(payload) || !typingLimiter.allow(socket.id)) return;
+      const ctx = tongManager.getMemberContext(socket.id);
+      if (!ctx) return;
+      const isTyping = Boolean(payload.isTyping);
+      for (const peerSockId of ctx.recipientSocketIds) {
+        if (peerSockId !== socket.id) {
+          io.to(peerSockId).emit('tong:typing', {
+            tableId: ctx.tableId,
+            seat: ctx.seat,
+            isTyping,
+          });
+        }
+      }
+    });
+
+    socket.on('tong:message', (payload: unknown) => {
+      if (!isPlainObject(payload)) return;
+      const ctx = tongManager.getMemberContext(socket.id);
+      if (!ctx) return;
+
+      const now = Date.now();
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
+
+      const safetyState = getSafetyState(socket.id, now);
+      if (safetyState.cooldownUntil !== null && now < safetyState.cooldownUntil) {
+        const cooldownPayload: SafetyWarningPayload = {
+          message: SAFETY_WARNING_MESSAGE,
+          strikes: safetyState.strikes,
+          maxStrikes: STRIKE_LIMIT,
+          cooldownUntil: safetyState.cooldownUntil,
+          action: 'cooldown',
+        };
+        socket.emit('tong:safety_warning', cooldownPayload);
+        return;
+      }
+
+      if (
+        !checkRateLimit(socket.id, now) ||
+        (clientIp !== 'unknown' && !allowWithShield(ipMessageLimiter, clientIp, now))
+      ) {
+        socket.emit('tong:error', {
+          message: 'You are sending messages too fast. Please wait a moment.',
+        });
+        return;
+      }
+
+      const validation = validateMessageText(payload.text);
+      if (!validation.ok) {
+        socket.emit('tong:error', { message: validation.error });
+        return;
+      }
+
+      const filtered = filterMessageWithServerRules(validation.text);
+
+      if (filtered.flaggedBlur) {
+        safetyTransparency.recordMessageAutoBlurred(now);
+        broadcastCampusPulse(false);
+      }
+
+      if (filtered.triggered) {
+        safetyTransparency.recordMessageAutoBlocked(now);
+        broadcastCampusPulse(false);
+
+        const escalation = evaluateStrikeEscalation(safetyState.strikes, now);
+        safetyState.strikes = escalation.nextStrikes;
+        safetyState.cooldownUntil = escalation.cooldownUntil;
+
+        const warningPayload: SafetyWarningPayload = {
+          message: SAFETY_WARNING_MESSAGE,
+          strikes: escalation.nextStrikes,
+          maxStrikes: STRIKE_LIMIT,
+          cooldownUntil: escalation.cooldownUntil,
+          action: escalation.action,
+          bannedUntil: escalation.bannedUntil,
+        };
+        socket.emit('tong:safety_warning', warningPayload);
+
+        if (escalation.action === 'ip_ban' && clientIp !== 'unknown') {
+          const banRecord = ipBanStore.banIp(
+            clientIp,
+            escalation.banDurationMs,
+            '3 automated harassment/safety strikes in Tong Adda (30-minute auto-ban)',
+            'strike_limit',
+            now,
+          );
+          if (banRecord) {
+            void stateAdapter.setIpBan(banRecord).catch(() => {});
+            disconnectBannedIp(
+              banRecord.ip,
+              banRecord.reason,
+              banRecord.expiresAt,
+            );
+          }
+          return;
+        }
+        return;
+      }
+
+      const messageId = `tm_${now}_${Math.random().toString(36).slice(2, 8)}`;
+      for (const recipientSockId of ctx.recipientSocketIds) {
+        const isSender = recipientSockId === socket.id;
+        io.to(recipientSockId).emit('tong:message', {
+          id: messageId,
+          seat: ctx.seat,
+          isYou: isSender,
+          text: filtered.sanitizedText,
+          timestamp: now,
+          flaggedBlur: !isSender && Boolean(filtered.flaggedBlur),
+          instituteShort: ctx.instituteShort,
+          departmentShort: ctx.departmentShort,
+        });
+      }
+    });
+
+    socket.on('tong:vote_kick', (payload: unknown) => {
+      if (!isPlainObject(payload)) return;
+      const now = Date.now();
+      if (!allowWithShield(tongVoteLimiter, socket.id, now)) {
+        socket.emit('tong:error', {
+          message: 'Please wait a moment before voting again.',
+        });
+        return;
+      }
+      if (!isValidTongSeat(payload.targetSeat)) return;
+
+      const res = tongManager.castVoteKick({
+        voterSocketId: socket.id,
+        targetSeat: payload.targetSeat,
+        now,
+      });
+
+      if (!res.ok) {
+        socket.emit('tong:error', { message: res.error });
+        return;
+      }
+
+      const seatMeta = TONG_SEAT_STYLES[res.targetSeat];
+
+      if (res.kicked) {
+        io.to(res.kickedSocketId).emit('tong:kicked', {
+          cooldownUntil: res.cooldownUntil,
+          message:
+            'You were removed from this Tong Adda table by 2 tablemate votes (5-minute Tong Adda cooldown).',
+        });
+        for (const [peerSockId, snap] of res.remainingSnapshots.entries()) {
+          io.to(peerSockId).emit('tong:state', snap);
+          io.to(peerSockId).emit('tong:message', {
+            id: `tong_sys_kick_${now}_${res.targetSeat}`,
+            seat: 0,
+            isYou: false,
+            isSystem: true,
+            text: `${seatMeta.badgeTextEn} was removed by table vote (2/2).`,
+            timestamp: now,
+          });
+        }
+        broadcastCoalescer.markDirty('tong_stats');
+      } else {
+        for (const [memberSockId, snap] of res.memberSnapshots.entries()) {
+          io.to(memberSockId).emit('tong:state', snap);
+        }
+      }
+    });
+
     socket.on('preferences:update', (rawPayload: unknown) => {
       if (!prefsUpdateLimiter.allow(socket.id)) return;
       const rawPrefs =
@@ -1480,7 +2004,7 @@ async function startServer() {
         return;
       }
 
-      if (clientIp !== 'unknown' && !ipQueueLimiter.allow(clientIp)) {
+      if (clientIp !== 'unknown' && !allowWithShield(ipQueueLimiter, clientIp)) {
         socket.emit('queue:error', {
           message: 'Too many match requests. Please wait a few seconds and try again.',
         });
@@ -1537,6 +2061,7 @@ async function startServer() {
 
       clearFallbackTimer(socket.id);
       teardownRoomForSocket(socket.id, 'stranger_left');
+      leaveTongForSocket(socket.id);
 
       const prefs = sanitizePreferences(rawPrefs);
       lastPrefsBySocketId.set(socket.id, prefs);
@@ -1631,7 +2156,8 @@ async function startServer() {
 
         if (
           !checkRateLimit(socket.id, now) ||
-          (clientIp !== 'unknown' && !ipMessageLimiter.allow(clientIp, now))
+          (clientIp !== 'unknown' &&
+            !allowWithShield(ipMessageLimiter, clientIp, now))
         ) {
           socket.emit('chat:error', {
             message: 'You are sending messages too fast. Please wait a moment.',
@@ -2755,6 +3281,7 @@ async function startServer() {
       }
 
       teardownRoomForSocket(socket.id, 'stranger_left');
+      leaveTongForSocket(socket.id);
       broadcastOnlineCount();
     });
   });
@@ -2765,7 +3292,12 @@ async function startServer() {
     res.json(getHealthTelemetry());
   });
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(apiGeneralLimiter, clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-cache');
     res.json({
       ok: true,
@@ -2774,17 +3306,46 @@ async function startServer() {
     });
   });
 
-  app.get('/api/config', (_req, res) => {
+  app.get('/api/config', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(apiGeneralLimiter, clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
     res.setHeader('Cache-Control', 'no-cache');
     res.json({
       turnstileRequired: Boolean(TURNSTILE_SECRET_KEY),
+      highShieldMode: highShield.isEnabled(),
     });
+  });
+
+  app.get('/api/poll', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(pollApiLimiter, clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json({ poll: dailyPollStore.getPublicSnapshot() });
+  });
+
+  app.get('/api/tong/stats', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(apiGeneralLimiter, clientIp)) {
+      res.status(429).json({ error: 'Too many requests' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json(tongManager.getTopicCounts());
   });
 
   // Public, strictly non-PII live safety & transparency stats
   app.get('/api/transparency', (req, res) => {
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
-    if (clientIp !== 'unknown' && !transparencyApiLimiter.allow(clientIp)) {
+    if (
+      clientIp !== 'unknown' &&
+      !allowWithShield(transparencyApiLimiter, clientIp)
+    ) {
       res.status(429).json({ error: 'Too many requests' });
       return;
     }
@@ -2809,7 +3370,10 @@ async function startServer() {
   // Public 24-hour ephemeral Campus Confessions feed (strictly non-PII, no-cache)
   app.get('/api/confessions', (req, res) => {
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
-    if (clientIp !== 'unknown' && !confessionApiLimiter.allow(clientIp)) {
+    if (
+      clientIp !== 'unknown' &&
+      !allowWithShield(confessionApiLimiter, clientIp)
+    ) {
       res.status(429).json({ error: 'Too many requests' });
       return;
     }
@@ -2823,6 +3387,16 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.setHeader('Pragma', 'no-cache');
   };
+
+  app.use('/api/admin', (req, res, next) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
+      setAdminNoStore(res);
+      res.status(429).json({ error: 'Too many admin API requests.' });
+      return;
+    }
+    next();
+  });
 
   app.get('/api/admin/status', (_req, res) => {
     setAdminNoStore(res);
@@ -2991,6 +3565,37 @@ async function startServer() {
     res.json({ ok: true, removed });
   });
 
+  // 1-Click "Under Attack / High-Shield Mode" dynamic DDoS mitigation toggle
+  app.post('/api/admin/shield-mode', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    if (!isPlainObject(req.body) || typeof req.body.enabled !== 'boolean') {
+      res.status(400).json({ error: 'Invalid request body: expected boolean "enabled".' });
+      return;
+    }
+    const nextState = highShield.setEnabled(req.body.enabled);
+    void stateAdapter
+      .publish(
+        'shield_mode_broadcast',
+        JSON.stringify({
+          nodeId: NODE_ID,
+          enabled: nextState.enabled,
+        }),
+      )
+      .catch(() => {});
+    res.json({
+      ok: true,
+      highShieldMode: nextState.enabled,
+      highShieldActivatedAt: nextState.activatedAt,
+      maxConnectionsPerIp: nextState.effectiveMaxConnectionsPerIp,
+      maxTotalConnections: highShield.getMaxTotalConnections(),
+    });
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -3082,8 +3687,10 @@ async function startServer() {
     forceExitTimer.unref();
 
     io.close(() => {
-      void unsubscribeBanPubSub()
-        .catch(() => {})
+      void Promise.allSettled([
+        unsubscribeBanPubSub(),
+        unsubscribeShieldPubSub(),
+      ])
         .finally(() => {
           void stateAdapter
             .close()

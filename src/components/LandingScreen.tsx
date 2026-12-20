@@ -94,6 +94,8 @@ interface LandingScreenProps {
   onOpenTransparency: () => void;
   confessionsCount: number;
   onOpenConfessions: () => void;
+  tongActiveCount: number;
+  onOpenTongAdda: () => void;
   sponsor?: SponsorConfig | null;
 }
 
@@ -146,6 +148,8 @@ export function LandingScreen({
   onOpenTransparency,
   confessionsCount,
   onOpenConfessions,
+  tongActiveCount,
+  onOpenTongAdda,
   sponsor = null,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
@@ -1043,27 +1047,50 @@ export function LandingScreen({
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
 
-              {/* Secondary Entry Point: 24-Hour Ephemeral Campus Confessions Wall */}
-              <button
-                type="button"
-                onClick={onOpenConfessions}
-                data-testid="open-confessions-btn"
-                className="w-full min-h-[46px] px-4 py-2.5 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-stone-50/85 dark:bg-zinc-950/75 hover:border-teal-500/60 dark:hover:border-teal-500/50 text-zinc-800 dark:text-zinc-200 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-transform active:scale-[0.99] cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2 min-w-0">
-                  <FileText
-                    className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{s.confessionsEntryBtn}</span>
-                </span>
-                <span
-                  data-testid="landing-confessions-count"
-                  className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-400 tabular-nums shrink-0"
+              {/* Secondary Entry Points: 4-Seat Tong Adda & 24h Campus Confessions */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenTongAdda}
+                  data-testid="open-tong-adda-btn"
+                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl border border-amber-300/80 dark:border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/30 hover:border-amber-500/70 dark:hover:border-amber-400/60 text-zinc-900 dark:text-amber-100 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-transform active:scale-[0.99] cursor-pointer"
                 >
-                  {confessionsCount > 0 ? `${confessionsCount}` : '24h'}
-                </span>
-              </button>
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Coffee
+                      className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{s.tongEntryBtn}</span>
+                  </span>
+                  <span
+                    data-testid="landing-tong-count"
+                    className="font-mono text-xs font-semibold text-amber-700 dark:text-amber-300 tabular-nums shrink-0"
+                  >
+                    {tongActiveCount > 0 ? `${tongActiveCount}` : s.tongEntrySub}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onOpenConfessions}
+                  data-testid="open-confessions-btn"
+                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-stone-50/85 dark:bg-zinc-950/75 hover:border-teal-500/60 dark:hover:border-teal-500/50 text-zinc-800 dark:text-zinc-200 text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 transition-transform active:scale-[0.99] cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <FileText
+                      className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{s.confessionsEntryBtn}</span>
+                  </span>
+                  <span
+                    data-testid="landing-confessions-count"
+                    className="font-mono text-xs font-semibold text-teal-700 dark:text-teal-400 tabular-nums shrink-0"
+                  >
+                    {confessionsCount > 0 ? `${confessionsCount}` : '24h'}
+                  </span>
+                </button>
+              </div>
             </div>
           </section>
         </div>

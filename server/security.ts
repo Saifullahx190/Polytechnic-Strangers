@@ -9,9 +9,25 @@ export interface HeaderMap {
   [key: string]: string | string[] | undefined;
 }
 
-function normalizeIp(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
+export function normalizeIp(raw: string): string | null {
+  let trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  // Strip optional brackets around IPv6 (e.g. "[2001:db8::1]:443" or "[2001:db8::1]")
+  if (trimmed.startsWith('[')) {
+    const closeIdx = trimmed.indexOf(']');
+    if (closeIdx > 1) {
+      trimmed = trimmed.slice(1, closeIdx);
+    }
+  } else {
+    // Strip optional port suffix on IPv4 (e.g. "203.0.113.5:54321")
+    const colonCount = (trimmed.match(/:/g) ?? []).length;
+    if (colonCount === 1) {
+      const [hostPart, portPart] = trimmed.split(':');
+      if (hostPart && portPart && /^\d{1,5}$/.test(portPart)) {
+        trimmed = hostPart;
+      }
+    }
+  }
   const unmapped = trimmed.startsWith('::ffff:')
     ? trimmed.slice('::ffff:'.length)
     : trimmed;
@@ -133,6 +149,7 @@ export async function verifyTurnstileToken(
 
 /**
  * Simple sliding-window rate limiter keyed by arbitrary string (e.g. socket ID or IP).
+ * Supports dynamic `maxEventsOverride` for real-time High-Shield Mode tightening.
  */
 export class SlidingWindowLimiter {
   private readonly windowMs: number;
@@ -146,12 +163,20 @@ export class SlidingWindowLimiter {
     this.maxKeys = maxKeys;
   }
 
-  allow(key: string, now = Date.now()): boolean {
+  getBaseMaxEvents(): number {
+    return this.maxEvents;
+  }
+
+  allow(key: string, now = Date.now(), maxEventsOverride?: number): boolean {
+    const limit =
+      typeof maxEventsOverride === 'number' && maxEventsOverride > 0
+        ? Math.floor(maxEventsOverride)
+        : this.maxEvents;
     const existing = this.buckets.get(key);
     const recent = existing
       ? existing.filter((ts) => now - ts < this.windowMs)
       : [];
-    if (recent.length >= this.maxEvents) {
+    if (recent.length >= limit) {
       this.buckets.set(key, recent);
       return false;
     }

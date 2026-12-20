@@ -52,7 +52,16 @@ export class TokenBucketLimiter {
     this.idleTtlMs = options.idleTtlMs ?? 5 * 60 * 1000;
   }
 
-  consume(key: string, cost = 1, nowMs = Date.now()): boolean {
+  consume(
+    key: string,
+    cost = 1,
+    nowMs = Date.now(),
+    scale = 1,
+  ): boolean {
+    const safeScale = Math.min(1, Math.max(0.1, scale));
+    const effectiveCapacity = Math.max(1, Math.floor(this.capacity * safeScale));
+    const effectiveRefillPerMs = this.refillPerMs * safeScale;
+
     let entry = this.buckets.get(key);
     if (!entry) {
       if (this.buckets.size >= this.maxKeys) {
@@ -63,7 +72,7 @@ export class TokenBucketLimiter {
         }
       }
       entry = {
-        tokens: this.capacity,
+        tokens: effectiveCapacity,
         lastRefillMs: nowMs,
         lastSeenMs: nowMs,
       };
@@ -71,8 +80,8 @@ export class TokenBucketLimiter {
     } else {
       const elapsed = Math.max(0, nowMs - entry.lastRefillMs);
       entry.tokens = Math.min(
-        this.capacity,
-        entry.tokens + elapsed * this.refillPerMs,
+        effectiveCapacity,
+        entry.tokens + elapsed * effectiveRefillPerMs,
       );
       entry.lastRefillMs = nowMs;
       entry.lastSeenMs = nowMs;
@@ -306,6 +315,8 @@ export interface ServerHealthTelemetry {
   onlineCount: number;
   activeConnections: number;
   activeRooms: number;
+  activeTongTables: number;
+  tongUsers: number;
   waitingQueueDepth: number;
   memory: {
     rssMb: number;
@@ -316,6 +327,9 @@ export interface ServerHealthTelemetry {
   stateAdapter: StateAdapterMode;
   backpressureSkipped: number;
   maxConnectionsPerIp: number;
+  maxTotalConnections: number;
+  highShieldMode: boolean;
+  highShieldActivatedAt: number | null;
 }
 
 function bytesToMb(bytes: number): number {
@@ -330,6 +344,11 @@ export function buildServerHealthTelemetry(params: {
   stateAdapter: StateAdapterMode;
   backpressureSkipped: number;
   maxConnectionsPerIp: number;
+  maxTotalConnections?: number;
+  highShieldMode?: boolean;
+  highShieldActivatedAt?: number | null;
+  activeTongTables?: number;
+  tongUsers?: number;
   uptimeSec?: number;
   memoryUsage?: NodeJS.MemoryUsage;
 }): ServerHealthTelemetry {
@@ -343,6 +362,8 @@ export function buildServerHealthTelemetry(params: {
     onlineCount: activeConnections,
     activeConnections,
     activeRooms: Math.max(0, Math.floor(params.activeRooms)),
+    activeTongTables: Math.max(0, Math.floor(params.activeTongTables ?? 0)),
+    tongUsers: Math.max(0, Math.floor(params.tongUsers ?? 0)),
     waitingQueueDepth: Math.max(0, Math.floor(params.waitingQueueDepth)),
     memory: {
       rssMb: bytesToMb(mem.rss),
@@ -353,5 +374,8 @@ export function buildServerHealthTelemetry(params: {
     stateAdapter: params.stateAdapter,
     backpressureSkipped: Math.max(0, Math.floor(params.backpressureSkipped)),
     maxConnectionsPerIp: params.maxConnectionsPerIp,
+    maxTotalConnections: params.maxTotalConnections ?? 10_000,
+    highShieldMode: Boolean(params.highShieldMode),
+    highShieldActivatedAt: params.highShieldActivatedAt ?? null,
   };
 }

@@ -146,6 +146,28 @@ export interface UiStrings {
   confessionsAutoHiddenNotice: string;
   confessionsPostSuccess: string;
   confessionsSafetyRuleNote: string;
+  tongEntryBtn: string;
+  tongEntrySub: string;
+  tongModalTitle: string;
+  tongModalSubtitle: string;
+  tongPickTopicLabel: string;
+  tongJoinTableBtn: string;
+  tongAtTableSuffix: string;
+  tongEmptySeat: string;
+  tongYouTag: string;
+  tongWaitingOthers: string;
+  tongSwitchTable: string;
+  tongSwitchShort: string;
+  tongChangeTopic: string;
+  tongLeaveTable: string;
+  tongVoteKickBtn: string;
+  tongVoteKickVoted: string;
+  tongVoteKickHint: string;
+  tongTypingSingular: string;
+  tongTypingPlural: string;
+  tongSafetyBarHint: string;
+  tongPlaceholder: string;
+  tongSeatTapHint: string;
 }
 
 const EN_STRINGS: UiStrings = {
@@ -288,6 +310,30 @@ const EN_STRINGS: UiStrings = {
   confessionsPostSuccess: 'Posted anonymously! Auto-deletes in 24 hours.',
   confessionsSafetyRuleNote:
     '1 post per 10 min · No phone numbers, links, social handles, or abuse.',
+  tongEntryBtn: '☕ টং আড্ডা (4-Seat Table)',
+  tongEntrySub: '4-Seat',
+  tongModalTitle: '☕ টং আড্ডা · Tong Adda',
+  tongModalSubtitle:
+    'Join an anonymous 4-seat Polytechnic table by topic. Zero signup, zero chat logs.',
+  tongPickTopicLabel: 'Choose a Table Topic',
+  tongJoinTableBtn: 'Join 4-Seat Table',
+  tongAtTableSuffix: 'at table',
+  tongEmptySeat: 'Open Seat',
+  tongYouTag: 'You',
+  tongWaitingOthers:
+    'You are first at this table! Others picking this topic will drop into the open seats live.',
+  tongSwitchTable: 'Switch Table',
+  tongSwitchShort: 'Switch',
+  tongChangeTopic: 'Switch Topic',
+  tongLeaveTable: 'Leave Table',
+  tongVoteKickBtn: 'Vote Kick',
+  tongVoteKickVoted: 'Voted to Kick',
+  tongVoteKickHint: '2 distinct tablemate votes immediately kick + 5m cooldown.',
+  tongTypingSingular: 'is typing',
+  tongTypingPlural: 'are typing',
+  tongSafetyBarHint: 'Tap any other seat above to vote-kick disruptive behavior.',
+  tongPlaceholder: 'Chat with the table…',
+  tongSeatTapHint: 'Tap seat to moderate',
 };
 
 const BN_STRINGS: UiStrings = {
@@ -430,6 +476,30 @@ const BN_STRINGS: UiStrings = {
   confessionsPostSuccess: 'অ্যানোনিমাস পোস্ট হয়েছে! ২৪ ঘণ্টা পর নিজেই মুছে যাবে।',
   confessionsSafetyRuleNote:
     'প্রতি ১০ মিনিটে ১টি পোস্ট · ফোন নম্বর, লিংক, আইডি বা গালিগালাজ নিষিদ্ধ।',
+  tongEntryBtn: '☕ টং আড্ডা (৪ সিটের টেবিল)',
+  tongEntrySub: '৪ সিট',
+  tongModalTitle: '☕ টং আড্ডা · ৪ সিটের টেবিল',
+  tongModalSubtitle:
+    'পছন্দের টপিকে ৪ জন পলিটেকনিক শিক্ষার্থীর সাথে অ্যানোনিমাস গ্রুপ আড্ডা। কোনো সাইনআপ বা হিস্ট্রি নেই।',
+  tongPickTopicLabel: 'টেবিলের টপিক বেছে নিন',
+  tongJoinTableBtn: 'টেবিলে বসুন',
+  tongAtTableSuffix: 'জন টেবিলে',
+  tongEmptySeat: 'খালি সিট',
+  tongYouTag: 'আপনি',
+  tongWaitingOthers:
+    'এই টেবিলে আপনি প্রথম! এই টপিকে অন্য শিক্ষার্থীরা এলেই খালি সিটে যুক্ত হবে।',
+  tongSwitchTable: 'টেবিল বদলান',
+  tongSwitchShort: 'বদলান',
+  tongChangeTopic: 'টপিক বদলান',
+  tongLeaveTable: 'টেবিল ছাড়ুন',
+  tongVoteKickBtn: 'ভোট কিক',
+  tongVoteKickVoted: 'ভোট দেওয়া হয়েছে',
+  tongVoteKickHint: '২ জন টেবিলমেটের ভোটে তাৎক্ষণিক কিক + ৫ মিনিট কুলডাউন।',
+  tongTypingSingular: 'লিখছেন',
+  tongTypingPlural: 'লিখছেন',
+  tongSafetyBarHint: 'অশালীন আচরণে উপরের সিট ব্যাজে ট্যাপ করে ভোট-কিক করুন।',
+  tongPlaceholder: 'টেবিলে মেসেজ লিখুন…',
+  tongSeatTapHint: 'মডারেট করতে ট্যাপ',
 };
 
 export function getUiStrings(lang: UiLanguage): UiStrings {

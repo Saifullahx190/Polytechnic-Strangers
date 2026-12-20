@@ -29,6 +29,8 @@ import { ALL_INSTITUTES, ANY_INSTITUTE } from '../shared/institutes';
 import { getShortDepartmentName } from '../shared/departmentTheme';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import { exportConfessionCardPng } from '../utils/confessionCardExport';
+import type { ThemeMode } from '../hooks/useTheme';
+import { TurnstileWidget } from './TurnstileWidget';
 
 const REACTIONS_STORAGE_KEY = 'ps_confession_reactions_v1';
 const REPORTED_STORAGE_KEY = 'ps_confession_reported_v1';
@@ -87,6 +89,13 @@ interface ConfessionsDrawerProps {
     reaction: ConfessionReactionKey,
   ) => void;
   onReportConfession: (confessionId: string) => void;
+  theme?: ThemeMode;
+  turnstileSiteKey?: string;
+  turnstileToken?: string | null;
+  turnstileResetKey?: number;
+  onTurnstileToken?: (token: string) => void;
+  onTurnstileExpire?: () => void;
+  onTurnstileError?: () => void;
 }
 
 export function ConfessionsDrawer({
@@ -104,6 +113,13 @@ export function ConfessionsDrawer({
   onPostConfession,
   onReactConfession,
   onReportConfession,
+  theme = 'dark',
+  turnstileSiteKey = '',
+  turnstileToken = null,
+  turnstileResetKey = 0,
+  onTurnstileToken,
+  onTurnstileExpire,
+  onTurnstileError,
 }: ConfessionsDrawerProps) {
   const s = getUiStrings(lang);
 
@@ -443,11 +459,27 @@ export function ConfessionsDrawer({
                 </div>
               </div>
 
+              {turnstileSiteKey &&
+                onTurnstileToken &&
+                onTurnstileExpire &&
+                onTurnstileError && (
+                  <TurnstileWidget
+                    siteKey={turnstileSiteKey}
+                    theme={theme}
+                    resetKey={turnstileResetKey}
+                    onToken={onTurnstileToken}
+                    onExpire={onTurnstileExpire}
+                    onError={onTurnstileError}
+                  />
+                )}
+
               {/* Submit Button */}
               <button
                 type="submit"
                 data-testid="confession-submit-btn"
-                disabled={!isFormValid}
+                disabled={
+                  !isFormValid || (Boolean(turnstileSiteKey) && !turnstileToken)
+                }
                 className="w-full min-h-[46px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:bg-zinc-200 dark:disabled:bg-zinc-800 disabled:text-zinc-500 dark:disabled:text-zinc-400 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed"
               >
                 <Send className="w-4 h-4" aria-hidden="true" />

@@ -64,6 +64,8 @@ interface AdminServerHealth {
   onlineCount: number;
   activeConnections: number;
   activeRooms: number;
+  activeTongTables?: number;
+  tongUsers?: number;
   waitingQueueDepth: number;
   memory: {
     rssMb: number;
@@ -74,6 +76,9 @@ interface AdminServerHealth {
   stateAdapter: 'in-memory' | 'redis';
   backpressureSkipped: number;
   maxConnectionsPerIp: number;
+  maxTotalConnections?: number;
+  highShieldMode?: boolean;
+  highShieldActivatedAt?: number | null;
 }
 
 interface AdminConfessionItem {
@@ -172,6 +177,7 @@ export function AdminDashboard({
   );
   const [manualReason, setManualReason] = useState('');
   const [busyIp, setBusyIp] = useState<string | null>(null);
+  const [togglingShield, setTogglingShield] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -280,6 +286,38 @@ export function AdminDashboard({
       });
     } catch {
       // Ignore logout network failures
+    }
+  };
+
+  const handleToggleShieldMode = async (nextEnabled: boolean) => {
+    if (!sessionToken) return;
+    setTogglingShield(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/admin/shield-mode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ enabled: nextEnabled }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setActionError(body.error ?? 'Could not update High-Shield Mode.');
+        return;
+      }
+      setActionNotice(
+        nextEnabled
+          ? 'High-Shield Mode activated: per-IP caps and rate limits tightened by 50%.'
+          : 'High-Shield Mode deactivated: standard connection caps and rate limits restored.',
+      );
+      await fetchOverview(sessionToken);
+    } catch {
+      setActionError('Network error while updating High-Shield Mode.');
+    } finally {
+      setTogglingShield(false);
     }
   };
 
@@ -636,6 +674,85 @@ export function AdminDashboard({
               </div>
             </section>
 
+            {/* 1-Click Under Attack / High-Shield Mode Control */}
+            {overview?.health && (
+              <section
+                aria-label="Under Attack High-Shield Mode"
+                data-testid="admin-shield-card"
+                className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-colors ${
+                  overview.health.highShieldMode
+                    ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/85 dark:bg-rose-950/35'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                      overview.health.highShieldMode
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 border border-teal-200 dark:border-teal-900/60'
+                    }`}
+                  >
+                    <Shield className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-display text-sm font-semibold">
+                        Under Attack / High-Shield Mode
+                      </h2>
+                      <span
+                        data-testid="admin-shield-status-badge"
+                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold ${
+                          overview.health.highShieldMode
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
+                        }`}
+                      >
+                        {overview.health.highShieldMode
+                          ? 'HIGH-SHIELD ACTIVE'
+                          : 'NORMAL'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                      {overview.health.highShieldMode
+                        ? `Emergency flood defense is live (Cap ${overview.health.maxConnectionsPerIp}/IP · 50% stricter WS, API & message limits).`
+                        : `Instantly halve per-IP connection caps and tighten all WebSocket, API, and message rate limits by 50% during traffic floods.`}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="admin-shield-toggle-btn"
+                  disabled={togglingShield}
+                  onClick={() =>
+                    void handleToggleShieldMode(!overview.health?.highShieldMode)
+                  }
+                  className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition-transform active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
+                    overview.health.highShieldMode
+                      ? 'bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900'
+                      : 'bg-rose-600 hover:bg-rose-700 text-white'
+                  }`}
+                >
+                  {overview.health.highShieldMode ? (
+                    <>
+                      <ShieldOff className="w-4 h-4" />
+                      <span>
+                        {togglingShield ? 'Updating...' : 'Disable High-Shield'}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="w-4 h-4" />
+                      <span>
+                        {togglingShield ? 'Enabling...' : 'Enable High-Shield'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </section>
+            )}
+
             {/* Live Server Health & Scaling Telemetry Card */}
             {overview?.health && (
               <section
@@ -682,7 +799,8 @@ export function AdminDashboard({
                       {overview.health.activeConnections}
                     </p>
                     <p className="text-[11px] text-zinc-400 dark:text-zinc-500 font-mono tabular-nums">
-                      Cap {overview.health.maxConnectionsPerIp}/IP
+                      Cap {overview.health.maxConnectionsPerIp}/IP · Max{' '}
+                      {overview.health.maxTotalConnections ?? 10000}
                     </p>
                   </div>
 
@@ -696,8 +814,8 @@ export function AdminDashboard({
                     >
                       {overview.health.activeRooms}
                     </p>
-                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
-                      1-on-1 pairs
+                    <p className="text-[11px] text-zinc-400 dark:text-zinc-500 font-mono tabular-nums">
+                      1:1 · {overview.health.activeTongTables ?? 0} Tong tables
                     </p>
                   </div>
 
