@@ -124,7 +124,7 @@ export function MatchingScreen({
               aria-label={
                 lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
               }
-              className="min-h-[38px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[40px] px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'en' ? 'বাং' : 'EN'}
             </button>
@@ -137,7 +137,7 @@ export function MatchingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="w-5 h-5" />

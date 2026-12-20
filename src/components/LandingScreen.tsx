@@ -36,6 +36,7 @@ import type { ThemeMode } from '../hooks/useTheme';
 import { InstituteSelector } from './InstituteSelector';
 import { TurnstileWidget } from './TurnstileWidget';
 import { CampusVibeTicker } from './CampusVibeTicker';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LandingScreenProps {
   onlineCount: number;
@@ -193,7 +194,7 @@ export function LandingScreen({
               aria-label={
                 lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
               }
-              className="min-h-[38px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-[11px] font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[40px] px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'en' ? 'বাং' : 'EN'}
             </button>
@@ -207,7 +208,7 @@ export function LandingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[40px] min-w-[40px] sm:min-h-[44px] sm:min-w-[44px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="w-5 h-5" />
@@ -243,14 +244,14 @@ export function LandingScreen({
               <button
                 type="button"
                 onClick={() => onAcceptInvite(incomingInvite.inviteId)}
-                className="min-h-[40px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer active:scale-[0.98] transition-transform"
+                className="min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer active:scale-[0.98] transition-transform"
               >
                 Accept
               </button>
               <button
                 type="button"
                 onClick={() => onDeclineInvite(incomingInvite.inviteId)}
-                className="min-h-[40px] px-3 rounded-xl border border-teal-300 dark:border-teal-800 text-teal-900 dark:text-teal-200 text-xs font-medium cursor-pointer"
+                className="min-h-[44px] px-3.5 rounded-xl border border-teal-300 dark:border-teal-800 text-teal-900 dark:text-teal-200 text-xs font-medium cursor-pointer"
               >
                 Decline
               </button>
@@ -454,7 +455,7 @@ export function LandingScreen({
               <button
                 type="button"
                 onClick={onOpenSavedChats}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-white/85 dark:bg-zinc-900/85 backdrop-blur-sm border border-zinc-200/90 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-sm font-medium text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-2 transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap tabular-nums"
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-white/85 dark:bg-zinc-900/85 backdrop-blur-sm border border-zinc-200/90 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700 text-sm font-medium text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-2 transition-transform active:scale-[0.98] cursor-pointer whitespace-nowrap tabular-nums"
               >
                 <Bookmark
                   className="w-4 h-4 text-teal-700 dark:text-teal-400"
@@ -467,6 +468,8 @@ export function LandingScreen({
                   </span>
                 )}
               </button>
+
+              <PWAInstallButton lang={lang} />
             </div>
 
             {/* Editorial Highlights on Desktop */}
@@ -616,7 +619,7 @@ export function LandingScreen({
                     onClick={() =>
                       onChangePreferences({ ...preferences, matchMode: 'any' })
                     }
-                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
+                    className={`min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-transform active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
                       preferences.matchMode === 'any'
                         ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
@@ -633,7 +636,7 @@ export function LandingScreen({
                         matchMode: 'same_department',
                       })
                     }
-                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
+                    className={`min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-transform active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
                       preferences.matchMode === 'same_department'
                         ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
@@ -650,7 +653,7 @@ export function LandingScreen({
                         matchMode: 'same_institute',
                       })
                     }
-                    className={`min-h-[42px] px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-all active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
+                    className={`min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-lg text-xs sm:text-sm font-medium transition-transform active:scale-[0.98] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
                       preferences.matchMode === 'same_institute'
                         ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
                         : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'

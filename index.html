@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#090d16" />
     <script>
       (function () {
         try {
@@ -11,6 +12,8 @@
           if (isDark) document.documentElement.classList.add('dark');
           else document.documentElement.classList.remove('dark');
           document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+          var m = document.querySelector('meta[name="theme-color"]');
+          if (m) m.setAttribute('content', isDark ? '#090d16' : '#fafaf9');
         } catch (e) {
           document.documentElement.classList.add('dark');
           document.documentElement.style.colorScheme = 'dark';
@@ -22,7 +25,10 @@
       name="description"
       content="Talk to a random Polytechnic Institute student in Bangladesh. Anonymous 1-on-1 text chat with zero signup and zero history."
     />
-    <meta name="theme-color" content="#09090b" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="PolyChat" />
     <meta property="og:title" content="Polytechnic Strangers — Anonymous 1-on-1 Chat for Polytechnic Students in Bangladesh" />
     <meta
       property="og:description"
@@ -36,7 +42,10 @@
       name="twitter:description"
       content="Talk to a random Polytechnic Institute student in Bangladesh. No signup, zero history."
     />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="alternate icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

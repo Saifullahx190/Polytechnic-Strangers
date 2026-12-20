@@ -196,10 +196,10 @@ export const BlueprintSketchpad: React.FC<BlueprintSketchpadProps> = ({
     <div
       data-testid="blueprint-sketchpad"
       data-stroke-count={strokes.length}
-      className="border-b border-zinc-200/80 bg-zinc-50/95 px-3 py-2.5 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-900/95 sm:px-4"
+      className="animate-bubble-in border-b border-zinc-200/80 bg-zinc-50/95 px-3 py-2.5 backdrop-blur-md dark:border-zinc-800/80 dark:bg-zinc-900/95 sm:px-4"
     >
       <div className="mx-auto max-w-3xl">
-        <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-cyan-500/15 text-cyan-600 dark:text-cyan-300">
               <Pencil className="h-3.5 w-3.5" />
@@ -219,11 +219,11 @@ export const BlueprintSketchpad: React.FC<BlueprintSketchpadProps> = ({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5 ml-auto">
             <div
               role="radiogroup"
               aria-label="Blueprint ink color"
-              className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 dark:border-zinc-800 dark:bg-zinc-950"
+              className="flex items-center gap-0.5 rounded-xl border border-zinc-200 bg-white p-0.5 dark:border-zinc-800 dark:bg-zinc-950"
             >
               {SKETCH_COLORS.map((c) => {
                 const active = selectedColor === c.id;
@@ -235,14 +235,14 @@ export const BlueprintSketchpad: React.FC<BlueprintSketchpadProps> = ({
                     aria-checked={active}
                     aria-label={c.label}
                     onClick={() => setSelectedColor(c.id)}
-                    className={`flex h-7 w-7 items-center justify-center rounded-md transition-transform ${
+                    className={`flex min-h-[44px] min-w-[44px] sm:min-h-[32px] sm:min-w-[32px] items-center justify-center rounded-lg transition-transform active:scale-95 cursor-pointer ${
                       active
-                        ? 'ring-2 ring-zinc-900 dark:ring-white scale-105'
+                        ? 'bg-zinc-100 ring-2 ring-inset ring-zinc-800 dark:bg-zinc-800/90 dark:ring-white/85'
                         : 'opacity-75 hover:opacity-100'
                     }`}
                   >
                     <span
-                      className="h-3.5 w-3.5 rounded-full"
+                      className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded-full"
                       style={{ backgroundColor: c.hex }}
                     />
                   </button>
@@ -256,9 +256,9 @@ export const BlueprintSketchpad: React.FC<BlueprintSketchpadProps> = ({
               disabled={disabled || strokes.length === 0}
               data-testid="sketchpad-clear-btn"
               title={s.clearBoard}
-              className="inline-flex h-9 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition-colors hover:border-rose-400 hover:text-rose-600 disabled:opacity-45 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-rose-500/60 dark:hover:text-rose-300"
+              className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 transition-colors hover:border-rose-400 hover:text-rose-600 disabled:opacity-45 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:border-rose-500/60 dark:hover:text-rose-300 cursor-pointer"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
               <span className="hidden sm:inline">{s.clearBoard}</span>
             </button>
 
@@ -267,7 +267,7 @@ export const BlueprintSketchpad: React.FC<BlueprintSketchpadProps> = ({
               onClick={onClose}
               aria-label="Close Sketchpad"
               data-testid="sketchpad-close-btn"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800"
+              className="inline-flex min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] items-center justify-center rounded-xl border border-zinc-200 bg-white text-zinc-600 transition-colors hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -294,8 +294,8 @@ export const BlueprintSketchpad: React.FC<BlueprintSketchpadProps> = ({
             className="h-full w-full touch-none cursor-crosshair block"
           />
           {strokes.length === 0 && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-              <span className="rounded-md bg-slate-950/70 px-2.5 py-1 font-mono text-[11px] text-cyan-200/75">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-3">
+              <span className="max-w-full rounded-md bg-slate-950/75 px-3 py-1 text-center font-mono text-[11px] text-cyan-200/80">
                 {s.sketchpadSubtitle}
               </span>
             </div>

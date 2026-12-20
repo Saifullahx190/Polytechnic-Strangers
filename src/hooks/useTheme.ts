@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PWA_THEME_DARK, PWA_THEME_LIGHT } from '../shared/pwaRules';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -32,7 +33,10 @@ export function useTheme() {
 
     const themeColorMeta = document.querySelector('meta[name="theme-color"]');
     if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', isDark ? '#09090b' : '#fafaf9');
+      themeColorMeta.setAttribute(
+        'content',
+        isDark ? PWA_THEME_DARK : PWA_THEME_LIGHT,
+      );
     }
 
     try {

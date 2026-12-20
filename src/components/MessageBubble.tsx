@@ -18,9 +18,11 @@ import {
 import { getVibeStamp, isValidVibeStampId } from '../shared/chemistry';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import { formatMessageTime } from '../shared/validation';
+import type { MessageGroupPosition } from '../shared/messageGrouping';
 
 interface MessageBubbleProps {
   message: ChatMessage;
+  groupPosition?: MessageGroupPosition;
   isReactionPickerOpen: boolean;
   onToggleReactionPicker: (messageId: string | null) => void;
   onReact: (messageId: string, emoji: QuickReaction) => void;
@@ -32,8 +34,25 @@ interface MessageBubbleProps {
   lang?: UiLanguage;
 }
 
+function getBubbleRadiusClass(
+  isYou: boolean,
+  groupPosition: MessageGroupPosition,
+): string {
+  if (isYou) {
+    if (groupPosition === 'first') return 'rounded-2xl rounded-br-[5px]';
+    if (groupPosition === 'middle') return 'rounded-2xl rounded-r-[5px]';
+    if (groupPosition === 'last') return 'rounded-2xl rounded-tr-[5px] rounded-br-md';
+    return 'rounded-2xl rounded-br-md';
+  }
+  if (groupPosition === 'first') return 'rounded-2xl rounded-bl-[5px]';
+  if (groupPosition === 'middle') return 'rounded-2xl rounded-l-[5px]';
+  if (groupPosition === 'last') return 'rounded-2xl rounded-tl-[5px] rounded-bl-md';
+  return 'rounded-2xl rounded-bl-md';
+}
+
 export const MessageBubble = memo(function MessageBubble({
   message,
+  groupPosition = 'single',
   isReactionPickerOpen,
   onToggleReactionPicker,
   onReact,
@@ -190,7 +209,8 @@ export const MessageBubble = memo(function MessageBubble({
       <div
         data-testid="vibe-stamp-card"
         data-stamp-id={stamp.id}
-        className={`group flex flex-col animate-stamp-in ${
+        data-group-position="single"
+        className={`mt-3 first:mt-0 group flex flex-col animate-stamp-in ${
           isYou ? 'items-end' : 'items-start'
         }`}
       >
@@ -269,7 +289,8 @@ export const MessageBubble = memo(function MessageBubble({
     return (
       <div
         data-testid="icebreaker-card"
-        className="mx-auto w-full max-w-lg animate-bubble-in"
+        data-group-position="single"
+        className="mt-3 first:mt-0 mx-auto w-full max-w-lg animate-bubble-in"
       >
         <div className="rounded-2xl border border-teal-200/80 dark:border-teal-800/70 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md px-4 py-3.5 shadow-xs space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -333,10 +354,23 @@ export const MessageBubble = memo(function MessageBubble({
     );
   }
 
+  const isGroupedContinuation =
+    groupPosition === 'middle' || groupPosition === 'last';
+  const showMetaRow =
+    groupPosition === 'single' ||
+    groupPosition === 'last' ||
+    reactionList.length > 0 ||
+    isLatestSeen ||
+    isReactionPickerOpen;
+  const radiusClass = getBubbleRadiusClass(isYou, groupPosition);
+
   return (
     <div
       data-testid={`message-${message.sender}`}
-      className={`group flex flex-col animate-bubble-in ${
+      data-group-position={groupPosition}
+      className={`${
+        isGroupedContinuation ? 'mt-0.5' : 'mt-3 first:mt-0'
+      } group flex flex-col animate-bubble-in ${
         isYou ? 'items-end' : 'items-start'
       }`}
     >
@@ -358,12 +392,14 @@ export const MessageBubble = memo(function MessageBubble({
       >
         {/* Message Bubble */}
         <div
-          className={`min-w-0 max-w-[calc(100%-5.5rem)] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 text-sm sm:text-[15px] leading-relaxed break-words whitespace-pre-wrap shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
+          className={`min-w-0 max-w-[calc(100%-5.5rem)] sm:max-w-[72%] ${radiusClass} px-3.5 ${
+            groupPosition === 'single' ? 'py-2.5' : 'py-2'
+          } text-sm sm:text-[15px] leading-relaxed break-words whitespace-pre-wrap shadow-[0_1px_2px_rgba(0,0,0,0.04)] ${
             isYou
-              ? `${accentSolidBg} text-white rounded-br-md`
+              ? `${accentSolidBg} text-white`
               : isAutoBlurred
-                ? 'bg-amber-50/90 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-amber-300/80 dark:border-amber-700/60 rounded-bl-md'
-                : 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200/90 dark:border-zinc-800 rounded-bl-md'
+                ? 'bg-amber-50/90 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-amber-300/80 dark:border-amber-700/60'
+                : 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200/90 dark:border-zinc-800'
           }`}
         >
           {/* Quoted Reply Snippet */}
@@ -410,12 +446,12 @@ export const MessageBubble = memo(function MessageBubble({
                   </p>
                 </div>
               </div>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   data-testid="blur-reveal-btn"
                   onClick={() => setBlurRevealed(true)}
-                  className="min-h-[36px] px-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                   <span>{s.tapToView}</span>
@@ -425,7 +461,7 @@ export const MessageBubble = memo(function MessageBubble({
                     type="button"
                     data-testid="blur-report-btn"
                     onClick={onReportMessage}
-                    className="min-h-[36px] px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                    className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Flag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>{s.reportShort}</span>
@@ -487,7 +523,7 @@ export const MessageBubble = memo(function MessageBubble({
                   onReact(message.id, emoji);
                   onToggleReactionPicker(null);
                 }}
-                className={`min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-full text-base transition-transform hover:scale-115 active:scale-95 cursor-pointer ${
+                className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-full text-base transition-transform hover:scale-115 active:scale-95 cursor-pointer ${
                   active
                     ? 'bg-teal-100 dark:bg-teal-900/60'
                     : 'hover:bg-zinc-100 dark:hover:bg-zinc-800'
@@ -500,49 +536,52 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
       )}
 
-      {/* Active Reactions, Timestamp & Live Delivery/Seen Receipt Row */}
-      <div
-        className={`mt-1 flex items-center gap-2 px-1 ${
-          isYou ? 'flex-row-reverse' : 'flex-row'
-        }`}
-      >
+      {/* Active Reactions, Subtle Crisp Timestamp & Live Delivery/Seen Receipt Row */}
+      {showMetaRow && (
         <div
-          className={`inline-flex items-center gap-1.5 ${
+          data-testid="message-meta-row"
+          className={`mt-1 flex items-center gap-2 px-1 ${
             isYou ? 'flex-row-reverse' : 'flex-row'
           }`}
         >
-          {renderDeliveryReceipt()}
-          <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-            {formatMessageTime(message.timestamp)}
-          </span>
-        </div>
-
-        {reactionList.length > 0 && (
-          <div className="flex items-center gap-1">
-            {reactionList.map((r) => (
-              <button
-                key={r.emoji}
-                type="button"
-                disabled={disabled}
-                onClick={() => onReact(message.id, r.emoji)}
-                aria-label={`${r.emoji} reaction${r.count > 1 ? ` (${r.count})` : ''}`}
-                className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-xs border transition-colors ${
-                  r.byYou
-                    ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-200'
-                    : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
-                }`}
-              >
-                <span>{r.emoji}</span>
-                {r.count > 1 && (
-                  <span className="text-[10px] font-medium tabular-nums">
-                    {r.count}
-                  </span>
-                )}
-              </button>
-            ))}
+          <div
+            className={`inline-flex items-center gap-1.5 ${
+              isYou ? 'flex-row-reverse' : 'flex-row'
+            }`}
+          >
+            {renderDeliveryReceipt()}
+            <span className="text-[10.5px] font-medium text-zinc-500/85 dark:text-zinc-400/85 tabular-nums tracking-tight">
+              {formatMessageTime(message.timestamp)}
+            </span>
           </div>
-        )}
-      </div>
+
+          {reactionList.length > 0 && (
+            <div className="flex items-center gap-1">
+              {reactionList.map((r) => (
+                <button
+                  key={r.emoji}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onReact(message.id, r.emoji)}
+                  aria-label={`${r.emoji} reaction${r.count > 1 ? ` (${r.count})` : ''}`}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs border transition-transform active:scale-95 ${
+                    r.byYou
+                      ? 'bg-teal-50 dark:bg-teal-950/60 border-teal-300 dark:border-teal-700 text-teal-900 dark:text-teal-200'
+                      : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300'
+                  }`}
+                >
+                  <span>{r.emoji}</span>
+                  {r.count > 1 && (
+                    <span className="text-[10px] font-medium tabular-nums">
+                      {r.count}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });

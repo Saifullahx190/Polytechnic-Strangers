@@ -71,6 +71,7 @@ import { ReportModal } from './components/ReportModal';
 import { FriendsDrawer } from './components/FriendsDrawer';
 import { SavedChatsDrawer } from './components/SavedChatsDrawer';
 import { AdminDashboard } from './components/AdminDashboard';
+import { OfflineIndicator } from './components/PWAInstallButton';
 
 const SOUND_STORAGE_KEY = 'ps_sound_enabled';
 const TURNSTILE_SITE_KEY = (
@@ -1165,6 +1166,8 @@ export default function App() {
         remainingToday={remainingDailySaves}
         onDeleteChat={(chatId) => setSavedChats(deleteSavedChat(chatId))}
       />
+
+      <OfflineIndicator lang={lang} />
     </>
   );
 }

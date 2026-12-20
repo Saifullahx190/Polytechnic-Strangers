@@ -323,13 +323,13 @@ export function AdminDashboard({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {sessionToken && (
               <button
                 type="button"
                 onClick={() => fetchOverview(sessionToken)}
                 disabled={loadingOverview}
-                className="min-h-[38px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-0 px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
@@ -342,7 +342,7 @@ export function AdminDashboard({
               type="button"
               onClick={onToggleTheme}
               aria-label="Toggle color theme"
-              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" />
@@ -355,7 +355,7 @@ export function AdminDashboard({
               <button
                 type="button"
                 onClick={handleLogout}
-                className="min-h-[38px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-0 px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-medium inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Sign Out</span>
@@ -365,7 +365,7 @@ export function AdminDashboard({
             <button
               type="button"
               onClick={onBackToApp}
-              className="min-h-[38px] px-3 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] sm:min-h-[38px] px-3 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Chat App</span>
@@ -604,7 +604,7 @@ export function AdminDashboard({
                               </p>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                               {canBan && (
                                 <>
                                   <button
@@ -617,7 +617,7 @@ export function AdminDashboard({
                                         `Reported: ${rep.reason}`,
                                       )
                                     }
-                                    className="min-h-[34px] px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer whitespace-nowrap"
+                                    className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer whitespace-nowrap"
                                   >
                                     Ban 24h
                                   </button>
@@ -631,7 +631,7 @@ export function AdminDashboard({
                                         `Permanent ban: ${rep.reason}`,
                                       )
                                     }
-                                    className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                                    className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
                                   >
                                     Permanent
                                   </button>
@@ -644,7 +644,7 @@ export function AdminDashboard({
                                     isExpanded ? null : rep.id,
                                   )
                                 }
-                                className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium inline-flex items-center gap-1 hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+                                className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium inline-flex items-center gap-1 hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
                               >
                                 <span>{isExpanded ? 'Hide' : 'Transcript'}</span>
                                 {isExpanded ? (
@@ -705,14 +705,14 @@ export function AdminDashboard({
                     Quick IP Ban
                   </h2>
                   <form onSubmit={handleManualBanSubmit} className="space-y-2.5">
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
                         data-testid="admin-manual-ip-input"
                         value={manualIp}
                         onChange={(e) => setManualIp(e.target.value)}
                         placeholder="IPv4 or IPv6 (e.g. 203.0.113.42)"
-                        className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs font-mono focus:outline-none focus:border-teal-600"
+                        className="flex-1 min-w-0 min-h-[44px] sm:min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs font-mono focus:outline-none focus:border-teal-600"
                       />
                       <select
                         value={manualDuration}
@@ -724,7 +724,7 @@ export function AdminDashboard({
                           )
                         }
                         aria-label="Ban duration"
-                        className="min-h-[40px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-2.5 text-xs font-medium"
+                        className="min-h-[44px] sm:min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs font-medium"
                       >
                         <option value="24h">24 Hours</option>
                         <option value="permanent">Permanent</option>
@@ -737,13 +737,13 @@ export function AdminDashboard({
                         onChange={(e) => setManualReason(e.target.value)}
                         placeholder="Optional reason"
                         maxLength={140}
-                        className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs focus:outline-none focus:border-teal-600"
+                        className="flex-1 min-w-0 min-h-[44px] sm:min-h-[40px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs focus:outline-none focus:border-teal-600"
                       />
                       <button
                         type="submit"
                         data-testid="admin-manual-ban-btn"
                         disabled={!manualIp.trim() || busyIp !== null}
-                        className="min-h-[40px] px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[40px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         Ban IP
                       </button>
@@ -798,7 +798,7 @@ export function AdminDashboard({
                             data-testid={`admin-unban-btn-${ban.ip}`}
                             disabled={busyIp === ban.ip}
                             onClick={() => handleUnbanIp(ban.ip)}
-                            className="min-h-[34px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                            className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             Unban
                           </button>

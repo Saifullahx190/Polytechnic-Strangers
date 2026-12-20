@@ -383,7 +383,7 @@ export function MiniGameDrawer({
                           data-testid={`trivia-option-${idx}`}
                           disabled={disabled || game.youAnswered || Boolean(game.reveal)}
                           onClick={() => onTriviaAnswer(idx)}
-                          className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-medium text-left flex items-center justify-between gap-2 transition-all active:scale-[0.99] cursor-pointer disabled:cursor-default ${btnStyle}`}
+                          className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-medium text-left flex items-center justify-between gap-2 transition-transform active:scale-[0.99] cursor-pointer disabled:cursor-default ${btnStyle}`}
                         >
                           <span className="min-w-0 truncate">{opt}</span>
                           {game.reveal && isCorrect && (

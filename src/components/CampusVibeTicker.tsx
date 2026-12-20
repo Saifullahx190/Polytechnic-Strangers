@@ -109,7 +109,7 @@ export const CampusVibeTicker: React.FC<CampusVibeTickerProps> = ({
             setComposerOpen((prev) => !prev);
           }}
           data-testid="toggle-vibe-composer"
-          className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-800 transition-colors hover:border-teal-500/50 hover:text-teal-700 dark:border-zinc-700/80 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:border-teal-400/50 dark:hover:text-teal-300"
+          className="inline-flex min-h-[44px] sm:min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-800 transition-transform active:scale-[0.98] hover:border-teal-500/50 hover:text-teal-700 dark:border-zinc-700/80 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:border-teal-400/50 dark:hover:text-teal-300 cursor-pointer"
         >
           {composerOpen ? (
             <>
@@ -171,7 +171,7 @@ export const CampusVibeTicker: React.FC<CampusVibeTickerProps> = ({
                 placeholder={s.vibePlaceholder}
                 aria-label={s.vibeTickerLabel}
                 data-testid="vibe-input"
-                className="w-full min-h-[42px] rounded-xl border border-zinc-200 bg-white pl-3 pr-12 text-xs sm:text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:opacity-60 dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                className="w-full min-h-[44px] rounded-xl border border-zinc-200 bg-white pl-3 pr-12 text-xs sm:text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:opacity-60 dark:border-zinc-700/80 dark:bg-zinc-950 dark:text-zinc-100 dark:placeholder:text-zinc-500"
               />
               <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] tabular-nums text-zinc-400 dark:text-zinc-500">
                 {draft.length}/{MAX_VIBE_LENGTH}
@@ -182,7 +182,7 @@ export const CampusVibeTicker: React.FC<CampusVibeTickerProps> = ({
               type="submit"
               disabled={!draft.trim() || cooldownSeconds > 0 || !connected}
               data-testid="vibe-submit-btn"
-              className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-teal-600 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-teal-600 px-3.5 text-xs font-semibold text-white transition-transform active:scale-[0.98] hover:bg-teal-500 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               <Send className="h-3.5 w-3.5" />
               <span>

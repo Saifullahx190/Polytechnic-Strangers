@@ -58,6 +58,7 @@ import {
   getLatestStrangerMessageId,
 } from '../shared/receipts';
 import { formatCountdown, truncateSnippet } from '../shared/validation';
+import { computeMessageGroupPosition } from '../shared/messageGrouping';
 import type { ThemeMode } from '../hooks/useTheme';
 import { useVisualViewport } from '../hooks/useVisualViewport';
 import { MessageBubble } from './MessageBubble';
@@ -587,7 +588,7 @@ export function ChatRoomScreen({
                 data-stamps-unlocked={String(chemistry.stampsUnlocked)}
                 onClick={() => setStampsTrayOpen((prev) => !prev)}
                 title={`${s.chemistryLabel} Chemistry: ${chemistry.points}%`}
-                className={`min-h-[38px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-[11px] font-semibold transition-all cursor-pointer shrink-0 ${
+                className={`min-h-[44px] sm:min-h-[36px] px-2 sm:px-2.5 rounded-xl border inline-flex items-center gap-1.5 text-[11px] font-semibold transition-transform active:scale-[0.97] cursor-pointer shrink-0 ${
                   chemistry.stampsUnlocked
                     ? 'border-teal-500/40 bg-teal-500/10 text-teal-700 dark:text-teal-300 shadow-[0_0_12px_rgba(20,184,166,0.18)]'
                     : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 text-zinc-600 dark:text-zinc-300'
@@ -669,7 +670,7 @@ export function ChatRoomScreen({
                         ? 'Accept friend request'
                         : 'Add Friend'
                 }
-                className={`min-h-[42px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   friendRequestState === 'accepted'
                     ? 'bg-emerald-600 text-white cursor-default'
                     : friendRequestState === 'sent'
@@ -704,7 +705,7 @@ export function ChatRoomScreen({
                 soundEnabled ? 'Mute chat sounds' : 'Unmute chat sounds'
               }
               aria-pressed={soundEnabled}
-              className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
             >
               {soundEnabled ? (
                 <Volume2 className="w-5 h-5" />
@@ -720,7 +721,7 @@ export function ChatRoomScreen({
                 aria-label="Chat options menu"
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
-                className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
               >
                 <MoreVertical className="w-5 h-5" />
               </button>
@@ -937,14 +938,14 @@ export function ChatRoomScreen({
                   type="button"
                   data-testid="accept-reveal-btn"
                   onClick={onRequestReveal}
-                  className={`min-h-[36px] px-3.5 rounded-lg ${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white text-xs font-semibold cursor-pointer active:scale-[0.98] transition-transform`}
+                  className={`min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg ${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white text-xs font-semibold cursor-pointer active:scale-[0.98] transition-transform`}
                 >
                   Accept &amp; Reveal
                 </button>
                 <button
                   type="button"
                   onClick={onDeclineReveal}
-                  className="min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-medium cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-zinc-300 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 text-xs font-medium cursor-pointer"
                 >
                   Decline
                 </button>
@@ -968,14 +969,14 @@ export function ChatRoomScreen({
                 <button
                   type="button"
                   onClick={onAcceptFriendRequest}
-                  className="min-h-[36px] px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold cursor-pointer"
                 >
                   Accept
                 </button>
                 <button
                   type="button"
                   onClick={onDeclineFriendRequest}
-                  className="min-h-[36px] px-3 rounded-lg border border-teal-300 dark:border-teal-800 text-teal-900 dark:text-teal-200 text-xs font-medium cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-teal-300 dark:border-teal-800 text-teal-900 dark:text-teal-200 text-xs font-medium cursor-pointer"
                 >
                   Decline
                 </button>
@@ -1065,15 +1066,16 @@ export function ChatRoomScreen({
           {/* Double-Blind Mutual Campus Reveal 3D Flip-Card */}
           {campusReveal && <CampusRevealCard reveal={campusReveal} />}
 
-          {/* Messages */}
+          {/* Messages (Telegram-grade consecutive grouping & tight spacing) */}
           <div
             data-testid="chat-messages"
-            className="flex-1 flex flex-col justify-end space-y-3"
+            className="flex-1 flex flex-col justify-end"
           >
-            {messages.map((msg) => (
+            {messages.map((msg, idx) => (
               <MessageBubble
                 key={msg.id}
                 message={msg}
+                groupPosition={computeMessageGroupPosition(messages, idx)}
                 isReactionPickerOpen={openPickerId === msg.id}
                 onToggleReactionPicker={handleToggleReactionPicker}
                 onReact={onReact}
@@ -1090,7 +1092,7 @@ export function ChatRoomScreen({
             {strangerTyping && !strangerDisconnected && (
               <div
                 data-testid="typing-indicator"
-                className="animate-bubble-in flex items-center gap-2 self-start px-3.5 py-2 rounded-2xl rounded-bl-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400"
+                className="mt-3 animate-bubble-in flex items-center gap-2 self-start px-3.5 py-2 rounded-2xl rounded-bl-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400"
                 aria-live="polite"
               >
                 <span>{s.strangerTyping}</span>
@@ -1161,7 +1163,7 @@ export function ChatRoomScreen({
               type="button"
               data-testid="new-message-pill"
               onClick={() => scrollToBottom('smooth')}
-              className={`pointer-events-auto min-h-[38px] px-4 rounded-full shadow-lg ${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white text-xs font-semibold inline-flex items-center gap-1.5 animate-bubble-in active:scale-[0.97] transition-transform cursor-pointer`}
+              className={`pointer-events-auto min-h-[44px] sm:min-h-[38px] px-4 rounded-full shadow-lg ${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white text-xs font-semibold inline-flex items-center gap-1.5 animate-bubble-in active:scale-[0.97] transition-transform cursor-pointer`}
             >
               <span>New message</span>
               <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1278,7 +1280,7 @@ export function ChatRoomScreen({
                 type="button"
                 onClick={() => setReplyTo(null)}
                 aria-label="Cancel reply"
-                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>

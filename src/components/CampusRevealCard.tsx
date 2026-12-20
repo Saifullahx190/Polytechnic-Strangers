@@ -29,7 +29,7 @@ export function CampusRevealCard({ reveal }: CampusRevealCardProps) {
         <button
           type="button"
           onClick={() => setCollapsed(false)}
-          className="w-full min-h-[42px] px-4 py-2 rounded-2xl bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors cursor-pointer"
+          className="w-full min-h-[44px] px-4 py-2 rounded-2xl bg-white/90 dark:bg-zinc-900/90 backdrop-blur-md border border-zinc-200 dark:border-zinc-800 flex items-center justify-between gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-zinc-700 transition-colors cursor-pointer"
         >
           <span className="inline-flex items-center gap-2 min-w-0 truncate">
             <Building2 className="w-4 h-4 text-teal-700 dark:text-teal-400 shrink-0" aria-hidden="true" />
