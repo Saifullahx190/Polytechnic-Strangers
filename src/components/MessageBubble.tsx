@@ -1,12 +1,22 @@
 import { memo, useRef, useState } from 'react';
-import { Award, Reply, Smile, Sparkles } from 'lucide-react';
+import {
+  Award,
+  Check,
+  CheckCheck,
+  Eye,
+  Flag,
+  Reply,
+  ShieldAlert,
+  Smile,
+  Sparkles,
+} from 'lucide-react';
 import {
   QUICK_REACTIONS,
   type ChatMessage,
   type QuickReaction,
 } from '../shared/constants';
 import { getVibeStamp, isValidVibeStampId } from '../shared/chemistry';
-import type { UiLanguage } from '../shared/i18n';
+import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import { formatMessageTime } from '../shared/validation';
 
 interface MessageBubbleProps {
@@ -15,6 +25,8 @@ interface MessageBubbleProps {
   onToggleReactionPicker: (messageId: string | null) => void;
   onReact: (messageId: string, emoji: QuickReaction) => void;
   onReply: (message: ChatMessage) => void;
+  onReportMessage?: () => void;
+  isLatestSeen?: boolean;
   disabled?: boolean;
   accentSolidBg?: string;
   lang?: UiLanguage;
@@ -26,10 +38,13 @@ export const MessageBubble = memo(function MessageBubble({
   onToggleReactionPicker,
   onReact,
   onReply,
+  onReportMessage,
+  isLatestSeen = false,
   disabled = false,
   accentSolidBg = 'bg-teal-700 dark:bg-teal-600',
   lang = 'en',
 }: MessageBubbleProps) {
+  const s = getUiStrings(lang);
   const isIcebreaker =
     message.kind === 'icebreaker' || message.sender === 'system';
   const isStamp =
@@ -38,9 +53,67 @@ export const MessageBubble = memo(function MessageBubble({
   const touchStartX = useRef<number | null>(null);
   const touchStartY = useRef<number | null>(null);
   const [swipeOffset, setSwipeOffset] = useState(0);
+  const [blurRevealed, setBlurRevealed] = useState(false);
+
+  const isAutoBlurred =
+    !isYou && Boolean(message.flaggedBlur) && !blurRevealed;
+
+  const renderDeliveryReceipt = () => {
+    if (!isYou || !message.deliveryStatus) return null;
+
+    if (message.deliveryStatus === 'seen') {
+      if (isLatestSeen) {
+        return (
+          <span
+            data-testid="seen-receipt"
+            data-receipt-status="seen"
+            aria-label={s.seenLabel}
+            className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-teal-600 dark:text-teal-400 drop-shadow-[0_0_6px_rgba(20,184,166,0.45)] animate-bubble-in"
+          >
+            <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{s.seenLabel}</span>
+          </span>
+        );
+      }
+      return (
+        <span
+          data-testid="message-receipt"
+          data-receipt-status="seen"
+          aria-label={s.seenLabel}
+          className="inline-flex items-center text-teal-600/80 dark:text-teal-400/80"
+        >
+          <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        </span>
+      );
+    }
+
+    if (message.deliveryStatus === 'delivered') {
+      return (
+        <span
+          data-testid="message-receipt"
+          data-receipt-status="delivered"
+          aria-label="Delivered"
+          className="inline-flex items-center text-zinc-400 dark:text-zinc-500"
+        >
+          <CheckCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        </span>
+      );
+    }
+
+    return (
+      <span
+        data-testid="message-receipt"
+        data-receipt-status="sent"
+        aria-label="Sent"
+        className="inline-flex items-center text-zinc-400 dark:text-zinc-500"
+      >
+        <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
+      </span>
+    );
+  };
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (disabled || isIcebreaker) return;
+    if (disabled || isIcebreaker || isAutoBlurred) return;
     const touch = e.touches[0];
     if (!touch) return;
     touchStartX.current = touch.clientX;
@@ -51,6 +124,7 @@ export const MessageBubble = memo(function MessageBubble({
     if (
       disabled ||
       isIcebreaker ||
+      isAutoBlurred ||
       touchStartX.current === null ||
       touchStartY.current === null
     )
@@ -67,7 +141,7 @@ export const MessageBubble = memo(function MessageBubble({
   };
 
   const handleTouchEnd = () => {
-    if (swipeOffset >= 40 && !disabled) {
+    if (swipeOffset >= 40 && !disabled && !isAutoBlurred) {
       onReply(message);
     }
     touchStartX.current = null;
@@ -131,11 +205,19 @@ export const MessageBubble = memo(function MessageBubble({
               <span>{stamp.tag} STAMP</span>
             </span>
             <span className="text-[10px] font-medium text-zinc-500 dark:text-zinc-400">
-              {isYou ? (lang === 'bn' ? 'আপনি' : 'You') : lang === 'bn' ? 'অপরিচিত বন্ধু' : 'Stranger'}
+              {isYou
+                ? lang === 'bn'
+                  ? 'আপনি'
+                  : 'You'
+                : lang === 'bn'
+                  ? 'অপরিচিত বন্ধু'
+                  : 'Stranger'}
             </span>
           </div>
 
-          <p className={`font-display text-sm sm:text-base font-bold leading-snug ${stamp.accentText}`}>
+          <p
+            className={`font-display text-sm sm:text-base font-bold leading-snug ${stamp.accentText}`}
+          >
             {title}
           </p>
           <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-300 leading-snug">
@@ -151,6 +233,7 @@ export const MessageBubble = memo(function MessageBubble({
           <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
             {formatMessageTime(message.timestamp)}
           </span>
+          {renderDeliveryReceipt()}
           {reactionList.length > 0 && (
             <div className="flex items-center gap-1">
               {reactionList.map((r) => (
@@ -278,11 +361,13 @@ export const MessageBubble = memo(function MessageBubble({
           className={`min-w-0 max-w-[calc(100%-5.5rem)] sm:max-w-[72%] rounded-2xl px-3.5 py-2.5 text-sm sm:text-[15px] leading-relaxed break-words whitespace-pre-wrap shadow-[0_1px_2px_rgba(0,0,0,0.03)] ${
             isYou
               ? `${accentSolidBg} text-white rounded-br-md`
-              : 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200/90 dark:border-zinc-800 rounded-bl-md'
+              : isAutoBlurred
+                ? 'bg-amber-50/90 dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-amber-300/80 dark:border-amber-700/60 rounded-bl-md'
+                : 'bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 border border-zinc-200/90 dark:border-zinc-800 rounded-bl-md'
           }`}
         >
           {/* Quoted Reply Snippet */}
-          {message.replyTo && (
+          {message.replyTo && !isAutoBlurred && (
             <div
               className={`mb-2 rounded-xl px-2.5 py-1.5 text-xs leading-snug ${
                 isYou
@@ -303,11 +388,58 @@ export const MessageBubble = memo(function MessageBubble({
             </div>
           )}
 
-          <p>{message.text}</p>
+          {isAutoBlurred ? (
+            <div
+              data-testid="auto-blur-shield"
+              className="space-y-2.5 py-0.5"
+            >
+              <div className="flex items-start gap-2">
+                <ShieldAlert
+                  className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 space-y-1">
+                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 leading-snug">
+                    {s.blurShieldNotice}
+                  </p>
+                  <p
+                    aria-hidden="true"
+                    className="text-xs text-zinc-500 dark:text-zinc-400 blur-sm select-none pointer-events-none truncate max-w-[180px]"
+                  >
+                    {message.text}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="blur-reveal-btn"
+                  onClick={() => setBlurRevealed(true)}
+                  className="min-h-[36px] px-2.5 rounded-lg border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-700 text-xs font-medium text-zinc-800 dark:text-zinc-100 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{s.tapToView}</span>
+                </button>
+                {onReportMessage && !disabled && (
+                  <button
+                    type="button"
+                    data-testid="blur-report-btn"
+                    onClick={onReportMessage}
+                    className="min-h-[36px] px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Flag className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{s.reportShort}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p>{message.text}</p>
+          )}
         </div>
 
         {/* Inline Action Controls (Reply & React) */}
-        {!disabled && (
+        {!disabled && !isAutoBlurred && (
           <div className="flex items-center gap-0.5 shrink-0 opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity">
             <button
               type="button"
@@ -335,7 +467,7 @@ export const MessageBubble = memo(function MessageBubble({
       </div>
 
       {/* Quick Emoji Reaction Picker */}
-      {isReactionPickerOpen && !disabled && (
+      {isReactionPickerOpen && !disabled && !isAutoBlurred && (
         <div
           role="toolbar"
           aria-label="Quick emoji reactions"
@@ -368,15 +500,22 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
       )}
 
-      {/* Active Reactions & Timestamp Row */}
+      {/* Active Reactions, Timestamp & Live Delivery/Seen Receipt Row */}
       <div
         className={`mt-1 flex items-center gap-2 px-1 ${
           isYou ? 'flex-row-reverse' : 'flex-row'
         }`}
       >
-        <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-          {formatMessageTime(message.timestamp)}
-        </span>
+        <div
+          className={`inline-flex items-center gap-1.5 ${
+            isYou ? 'flex-row-reverse' : 'flex-row'
+          }`}
+        >
+          {renderDeliveryReceipt()}
+          <span className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+            {formatMessageTime(message.timestamp)}
+          </span>
+        </div>
 
         {reactionList.length > 0 && (
           <div className="flex items-center gap-1">

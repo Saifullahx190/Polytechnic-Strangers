@@ -1,4 +1,5 @@
 import {
+  CHAT_MODES,
   DEFAULT_PREFERENCES,
   DEPARTMENTS,
   INTERESTS,
@@ -7,6 +8,7 @@ import {
   MAX_MESSAGE_LENGTH,
   QUICK_REACTIONS,
   SHIFTS,
+  type ChatMode,
   type Department,
   type Interest,
   type MatchMode,
@@ -22,6 +24,12 @@ export function sanitizePreferences(input: unknown): MatchPreferences {
   }
 
   const raw = input as Record<string, unknown>;
+
+  const chatMode: ChatMode =
+    typeof raw.chatMode === 'string' &&
+    (CHAT_MODES as readonly string[]).includes(raw.chatMode)
+      ? (raw.chatMode as ChatMode)
+      : 'adda';
 
   const matchMode: MatchMode =
     typeof raw.matchMode === 'string' &&
@@ -60,6 +68,7 @@ export function sanitizePreferences(input: unknown): MatchPreferences {
   }
 
   return {
+    chatMode,
     matchMode,
     institute,
     department,

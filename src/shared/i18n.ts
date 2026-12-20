@@ -76,6 +76,22 @@ export interface UiStrings {
   sketchpadTitle: string;
   sketchpadSubtitle: string;
   clearBoard: string;
+  // Seen receipts & Auto-Blur Shield
+  seenLabel: string;
+  blurShieldNotice: string;
+  tapToView: string;
+  reportShort: string;
+  // Leaderboard, Study/Adda Mode, Story Card & Speed Sprint
+  leaderboardTitle: string;
+  leaderboardEmpty: string;
+  chatModeLabel: string;
+  addaModeTitle: string;
+  addaModeSub: string;
+  studyModeTitle: string;
+  studyModeSub: string;
+  storyCardAction: string;
+  speedSprint: string;
+  poweredBy: string;
 }
 
 const EN_STRINGS: UiStrings = {
@@ -147,6 +163,21 @@ const EN_STRINGS: UiStrings = {
   sketchpadTitle: 'Blueprint Sketchpad',
   sketchpadSubtitle: 'Draw circuits, flowcharts or doodles live together',
   clearBoard: 'Clear',
+  seenLabel: 'Seen',
+  blurShieldNotice: 'Potentially inappropriate — Tap to view or Report',
+  tapToView: 'Tap to view',
+  reportShort: 'Report',
+  leaderboardTitle: 'Top Active Polytechnics',
+  leaderboardEmpty:
+    'Select your Polytechnic Institute to put your campus on the live Top-5 board!',
+  chatModeLabel: 'Session Mode',
+  addaModeTitle: 'Adda Mode',
+  addaModeSub: 'Casual campus hangout & games',
+  studyModeTitle: 'Study / DUET / Career',
+  studyModeSub: 'Board exams, DUET prep & freelancing',
+  storyCardAction: 'Share 9:16 Story Card',
+  speedSprint: 'Speed Sprint',
+  poweredBy: 'Powered by',
 };
 
 const BN_STRINGS: UiStrings = {
@@ -218,6 +249,21 @@ const BN_STRINGS: UiStrings = {
   sketchpadTitle: 'ব্লুপ্রিন্ট স্কেচপ্যাড',
   sketchpadSubtitle: 'লাইভ সার্কিট, ফ্লোচার্ট বা ডুডল একসাথে আঁকুন',
   clearBoard: 'মুছুন',
+  seenLabel: 'দেখেছেন',
+  blurShieldNotice: 'সম্ভাব্য অনুপযুক্ত মেসেজ — দেখতে ট্যাপ করুন বা রিপোর্ট করুন',
+  tapToView: 'দেখতে ট্যাপ করুন',
+  reportShort: 'রিপোর্ট',
+  leaderboardTitle: 'শীর্ষ সক্রিয় পলিটেকনিক',
+  leaderboardEmpty:
+    'আপনার ক্যাম্পাসকে লাইভ টপ-৫ তালিকায় তুলতে আপনার পলিটেকনিক নির্বাচন করুন!',
+  chatModeLabel: 'সেশন মোড',
+  addaModeTitle: 'আড্ডা মোড',
+  addaModeSub: 'ক্যাজুয়াল ক্যাম্পাস আড্ডা ও গেম',
+  studyModeTitle: 'স্টাডি / ডুয়েট / ক্যারিয়ার',
+  studyModeSub: 'বোর্ড পরীক্ষা, ডুয়েট ও ফ্রিল্যান্সিং',
+  storyCardAction: '৯:১৬ স্টোরি কার্ড সেভ',
+  speedSprint: 'স্পিড স্প্রিন্ট',
+  poweredBy: 'সহযোগিতায়',
 };
 
 export function getUiStrings(lang: UiLanguage): UiStrings {

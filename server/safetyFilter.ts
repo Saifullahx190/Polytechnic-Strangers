@@ -1,17 +1,26 @@
-import { BLOCKED_WORDS } from './blockedWords.ts';
+import {
+  BLOCKED_WORDS,
+  MEDIUM_RISK_BLUR_PATTERNS,
+  OBFUSCATED_CREEP_PATTERNS,
+} from './blockedWords.ts';
 
 export const SAFETY_WARNING_MESSAGE =
-  'Phone numbers, links, and abusive words are not allowed';
+  'Phone numbers, links, sexual solicitation, and abusive words are not allowed';
 
 export const STRIKE_LIMIT = 3;
-export const COOLDOWN_DURATION_MS = 5 * 60 * 1000; // 5 minutes
+export const COOLDOWN_DURATION_MS = 5 * 60 * 1000; // 5 minutes (2nd strike)
+export const STRIKE_BAN_DURATION_MS = 30 * 60 * 1000; // 30 minutes (3rd strike)
 
 export type SafetyTriggerReason = 'phone' | 'link' | 'handle' | 'abuse';
+export type SafetyRiskLevel = 'none' | 'medium' | 'high';
 
 export interface SafetyFilterResult {
   sanitizedText: string;
   triggered: boolean;
   reasons: SafetyTriggerReason[];
+  riskLevel: SafetyRiskLevel;
+  flaggedBlur: boolean;
+  blurReason: string | null;
 }
 
 const BENGALI_DIGIT_MAP: Record<string, string> = {
@@ -119,6 +128,16 @@ function collectMatches(
   }
 }
 
+function matchesMediumRiskPattern(text: string): boolean {
+  for (const pattern of MEDIUM_RISK_BLUR_PATTERNS) {
+    pattern.lastIndex = 0;
+    if (pattern.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function createSafetyFilter(
   blockedWords: readonly string[] = BLOCKED_WORDS,
 ) {
@@ -147,11 +166,31 @@ export function createSafetyFilter(
       collectMatches(input, pattern, 'abuse', spans);
     }
 
+    // Obfuscated creep & sexual solicitation patterns (e.g. s*x, s.e.x, s3x, h0rny, n*de)
+    for (const pattern of OBFUSCATED_CREEP_PATTERNS) {
+      collectMatches(input, pattern, 'abuse', spans);
+    }
+
+    const mediumRiskHit = matchesMediumRiskPattern(input);
+
     if (spans.length === 0) {
+      if (mediumRiskHit) {
+        return {
+          sanitizedText: input,
+          triggered: false,
+          reasons: [],
+          riskLevel: 'medium',
+          flaggedBlur: true,
+          blurReason: 'Potentially inappropriate',
+        };
+      }
       return {
         sanitizedText: input,
         triggered: false,
         reasons: [],
+        riskLevel: 'none',
+        flaggedBlur: false,
+        blurReason: null,
       };
     }
 
@@ -182,10 +221,16 @@ export function createSafetyFilter(
     }
     result += input.slice(cursor);
 
+    const hasAbuse = reasonSet.has('abuse');
+    const flaggedBlur = hasAbuse || mediumRiskHit;
+
     return {
       sanitizedText: result,
       triggered: true,
       reasons: Array.from(reasonSet),
+      riskLevel: hasAbuse ? 'high' : mediumRiskHit ? 'medium' : 'none',
+      flaggedBlur,
+      blurReason: flaggedBlur ? 'Potentially inappropriate' : null,
     };
   };
 }

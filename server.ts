@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
@@ -11,6 +12,7 @@ import {
   FRIEND_UNLOCK_THRESHOLD,
   MAX_REPORT_MESSAGES,
   REPORT_REASONS,
+  STUDY_FALLBACK_MATCH_MS,
   type CampusRevealPayload,
   type DirectChatInvite,
   type MatchPreferences,
@@ -22,13 +24,18 @@ import { ANY_INSTITUTE } from './src/shared/institutes.ts';
 import { computeCampusPulse } from './src/shared/campusPulse.ts';
 import { pickNextIcebreaker } from './src/shared/icebreakers.ts';
 import {
+  TYPING_SPRINT_DURATION_MS,
   advanceTriviaQuestion,
   applyTicTacToeMove,
   applyTriviaAnswer,
+  applyTypingProgress,
   createTicTacToeGame,
   createTriviaDuel,
+  createTypingSprint,
+  finalizeTypingSprint,
   serializeTicTacToeForSocket,
   serializeTriviaForSocket,
+  serializeTypingForSocket,
   type RoomGameServerState,
 } from './src/shared/miniGames.ts';
 import {
@@ -39,11 +46,19 @@ import {
   validateMessageText,
 } from './src/shared/validation.ts';
 import {
-  COOLDOWN_DURATION_MS,
   SAFETY_WARNING_MESSAGE,
   STRIKE_LIMIT,
   filterMessageWithServerRules,
 } from './server/safetyFilter.ts';
+import {
+  ADMIN_24H_BAN_MS,
+  AbuseReportTracker,
+  AdminAuthManager,
+  IpBanStore,
+  TWO_REPORT_BAN_MS,
+  evaluateStrikeEscalation,
+  isAbuseAutoBanReason,
+} from './server/moderation.ts';
 
 import {
   ExpiringMap,
@@ -97,10 +112,12 @@ interface EphemeralRoom {
   lastIcebreakerAt: number;
   game: RoomGameServerState | null;
   triviaAdvanceTimer: NodeJS.Timeout | null;
+  typingFinishTimer: NodeJS.Timeout | null;
   strokes: SketchStroke[];
   chemistryPoints: number;
   lastSpeakerSocketId: string | null;
   lastSketchChemistryAt: number;
+  lastSeenBySocket: Record<string, string | null>;
   messages: Map<string, StoredMessage>;
   createdAt: number;
 }
@@ -116,6 +133,7 @@ interface ModerationReport {
   reason: ReportReason;
   reporterToken: string;
   reportedToken: string;
+  reportedIp: string;
   lastMessages: { senderRole: 'reporter' | 'reported'; text: string; timestamp: number }[];
 }
 
@@ -199,6 +217,14 @@ const reportLimiter = new SlidingWindowLimiter(60_000, 3);
 const sketchLimiter = new SlidingWindowLimiter(2_000, 35);
 const stampLimiter = new SlidingWindowLimiter(10_000, 4);
 const vibePostBurstLimiter = new SlidingWindowLimiter(10_000, 4);
+const seenLimiter = new SlidingWindowLimiter(2_000, 12);
+const typingGameLimiter = new SlidingWindowLimiter(2_000, 28);
+
+// Zero-tolerance anti-harassment IP bans, 2-report tracker & private /admin auth
+const ipBanStore = new IpBanStore();
+const abuseReportTracker = new AbuseReportTracker();
+const adminAuth = new AdminAuthManager(process.env.ADMIN_SECRET);
+const adminLoginLimiter = new SlidingWindowLimiter(15 * 60 * 1000, 8);
 
 const allSocketLimiters = [
   typingLimiter,
@@ -215,6 +241,8 @@ const allSocketLimiters = [
   sketchLimiter,
   stampLimiter,
   vibePostBurstLimiter,
+  seenLimiter,
+  typingGameLimiter,
 ];
 
 function isValidToken(value: unknown): value is string {
@@ -341,12 +369,24 @@ async function startServer() {
     maxHttpBufferSize: 16 * 1024, // 16 KB text-only cap
   });
 
-  // Enforce per-IP WebSocket connection cap using CF-Connecting-IP / X-Forwarded-For
+  // Enforce IP bans & per-IP WebSocket connection cap using CF-Connecting-IP / X-Forwarded-For
   io.use((socket, next) => {
     const clientIp = extractClientIp(
       socket.handshake.headers,
       socket.handshake.address,
     );
+    const activeBan = ipBanStore.getActiveBan(clientIp);
+    if (activeBan) {
+      const durationNote =
+        activeBan.expiresAt === null
+          ? 'permanently banned'
+          : `temporarily banned until ${new Date(activeBan.expiresAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`;
+      return next(
+        new Error(
+          `Access suspended: your network is ${durationNote} due to ${activeBan.reason}.`,
+        ),
+      );
+    }
     const currentCount = activeConnectionsByIp.get(clientIp) ?? 0;
     if (clientIp !== 'unknown' && currentCount >= MAX_CONNECTIONS_PER_IP) {
       return next(
@@ -402,12 +442,20 @@ async function startServer() {
 
   function getCampusPulsePayload() {
     const activeDepartments: MatchPreferences['department'][] = [];
+    const activeInstitutes: string[] = [];
     for (const [sockId, prefs] of lastPrefsBySocketId.entries()) {
       if (io.sockets.sockets.has(sockId)) {
         activeDepartments.push(prefs.department);
+        activeInstitutes.push(prefs.institute);
       }
     }
-    return computeCampusPulse(activeDepartments, io.engine.clientsCount, 4);
+    return computeCampusPulse(
+      activeDepartments,
+      io.engine.clientsCount,
+      4,
+      activeInstitutes,
+      5,
+    );
   }
 
   function broadcastCampusPulse(immediate = false) {
@@ -446,11 +494,15 @@ async function startServer() {
     ipMessageLimiter.prune(now);
     ipQueueLimiter.prune(now);
     ipVibeLimiter.prune(now);
+    adminLoginLimiter.prune(now);
     for (const limiter of allSocketLimiters) {
       limiter.prune(now);
     }
 
-    // 2. Prune expired block pairs, campus vibes & report logs
+    // 2. Prune expired bans, report trackers, admin sessions, block pairs, vibes & report logs
+    ipBanStore.prune(now);
+    abuseReportTracker.prune(now);
+    adminAuth.prune(now);
     blockedPairs.prune(now);
     campusVibeStore.prune(now);
     while (reportsStore.length > 0 && now - reportsStore[0].createdAt >= REPORT_TTL_MS) {
@@ -489,6 +541,10 @@ async function startServer() {
         if (room.triviaAdvanceTimer) {
           clearTimeout(room.triviaAdvanceTimer);
           room.triviaAdvanceTimer = null;
+        }
+        if (room.typingFinishTimer) {
+          clearTimeout(room.typingFinishTimer);
+          room.typingFinishTimer = null;
         }
         room.game = null;
         room.strokes = [];
@@ -577,7 +633,7 @@ async function startServer() {
         'game:state',
         serializeTicTacToeForSocket(room.game, sockB, sockA),
       );
-    } else {
+    } else if (room.game.type === 'trivia') {
       io.to(sockA).emit(
         'game:state',
         serializeTriviaForSocket(room.game, sockA, sockB),
@@ -586,7 +642,40 @@ async function startServer() {
         'game:state',
         serializeTriviaForSocket(room.game, sockB, sockA),
       );
+    } else {
+      io.to(sockA).emit(
+        'game:state',
+        serializeTypingForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeTypingForSocket(room.game, sockB, sockA),
+      );
     }
+  }
+
+  function scheduleTypingFinishTimer(roomId: string, durationMs: number) {
+    const room = roomsById.get(roomId);
+    if (!room) return;
+    if (room.typingFinishTimer) {
+      clearTimeout(room.typingFinishTimer);
+      room.typingFinishTimer = null;
+    }
+    room.typingFinishTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'typing') {
+        return;
+      }
+      activeRoom.typingFinishTimer = null;
+      if (!activeRoom.game.finished) {
+        activeRoom.game = finalizeTypingSprint(
+          activeRoom.game,
+          activeRoom.participants,
+        );
+        emitRoomGameState(activeRoom);
+        bumpRoomChemistry(activeRoom, 8);
+      }
+    }, durationMs);
   }
 
   function bumpRoomChemistry(room: EphemeralRoom, delta: number) {
@@ -665,10 +754,15 @@ async function startServer() {
       lastIcebreakerAt: 0,
       game: null,
       triviaAdvanceTimer: null,
+      typingFinishTimer: null,
       strokes: [],
       chemistryPoints: 0,
       lastSpeakerSocketId: null,
       lastSketchChemistryAt: 0,
+      lastSeenBySocket: {
+        [socketA]: null,
+        [socketB]: null,
+      },
       messages: new Map(),
       createdAt: Date.now(),
     };
@@ -711,6 +805,10 @@ async function startServer() {
       clearTimeout(room.triviaAdvanceTimer);
       room.triviaAdvanceTimer = null;
     }
+    if (room.typingFinishTimer) {
+      clearTimeout(room.typingFinishTimer);
+      room.typingFinishTimer = null;
+    }
     room.game = null;
     room.strokes = [];
     room.chemistryPoints = 0;
@@ -722,6 +820,35 @@ async function startServer() {
     const peerSocket = io.sockets.sockets.get(peerId);
     if (peerSocket) {
       peerSocket.emit('chat:ended', { roomId, reason });
+    }
+  }
+
+  function disconnectBannedIp(
+    targetIp: string,
+    reason: string,
+    expiresAt: number | null,
+  ) {
+    if (!targetIp || targetIp === 'unknown') return;
+    const socketsToDisconnect: string[] = [];
+    for (const [sockId, ip] of ipBySocketId.entries()) {
+      if (ip === targetIp) {
+        socketsToDisconnect.push(sockId);
+      }
+    }
+    for (const sockId of socketsToDisconnect) {
+      bumpQueueEpoch(sockId);
+      clearFallbackTimer(sockId);
+      matchmaker.remove(sockId);
+      teardownRoomForSocket(sockId, 'reported');
+      const liveSocket = io.sockets.sockets.get(sockId);
+      if (liveSocket) {
+        liveSocket.emit('chat:banned', {
+          reason,
+          expiresAt,
+          permanent: expiresAt === null,
+        });
+        liveSocket.disconnect(true);
+      }
     }
   }
 
@@ -768,6 +895,11 @@ async function startServer() {
       }
       const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
       const now = Date.now();
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
       const existingCooldown = campusVibeStore.getCooldownRemainingMs(
         socket.id,
         now,
@@ -873,6 +1005,16 @@ async function startServer() {
 
     socket.on('queue:join', async (rawPayload: unknown) => {
       const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const activeBan = ipBanStore.getActiveBan(clientIp);
+      if (activeBan) {
+        socket.emit('chat:banned', {
+          reason: activeBan.reason,
+          expiresAt: activeBan.expiresAt,
+          permanent: activeBan.expiresAt === null,
+        });
+        socket.disconnect(true);
+        return;
+      }
 
       if (clientIp !== 'unknown' && !ipQueueLimiter.allow(clientIp)) {
         socket.emit('queue:error', {
@@ -960,6 +1102,8 @@ async function startServer() {
 
       socket.emit('queue:waiting', { preferences: prefs });
 
+      const fallbackMs =
+        prefs.chatMode === 'study' ? STUDY_FALLBACK_MATCH_MS : FALLBACK_MATCH_MS;
       const timer = setTimeout(() => {
         fallbackTimersBySocket.delete(socket.id);
         if (!socket.connected || !matchmaker.has(socket.id)) return;
@@ -981,7 +1125,7 @@ async function startServer() {
             false,
           );
         }
-      }, FALLBACK_MATCH_MS);
+      }, fallbackMs);
 
       fallbackTimersBySocket.set(socket.id, timer);
     });
@@ -1000,6 +1144,13 @@ async function startServer() {
         if (!room) return;
 
         const now = Date.now();
+        const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+        const activeBan = ipBanStore.getActiveBan(clientIp, now);
+        if (activeBan) {
+          disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+          return;
+        }
+
         const safetyState = getSafetyState(socket.id, now);
 
         if (safetyState.cooldownUntil !== null && now < safetyState.cooldownUntil) {
@@ -1008,12 +1159,12 @@ async function startServer() {
             strikes: safetyState.strikes,
             maxStrikes: STRIKE_LIMIT,
             cooldownUntil: safetyState.cooldownUntil,
+            action: 'cooldown',
           };
           socket.emit('chat:safety_warning', cooldownPayload);
           return;
         }
 
-        const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
         if (
           !checkRateLimit(socket.id, now) ||
           (clientIp !== 'unknown' && !ipMessageLimiter.allow(clientIp, now))
@@ -1033,20 +1184,71 @@ async function startServer() {
         const filtered = filterMessageWithServerRules(validation.text);
 
         if (filtered.triggered) {
-          safetyState.strikes += 1;
-          if (safetyState.strikes >= STRIKE_LIMIT) {
-            safetyState.cooldownUntil = now + COOLDOWN_DURATION_MS;
+          const escalation = evaluateStrikeEscalation(safetyState.strikes, now);
+          safetyState.strikes = escalation.strikes;
+
+          if (escalation.action === 'cooldown' && escalation.cooldownUntil !== null) {
+            safetyState.cooldownUntil = escalation.cooldownUntil;
             io.to(getPeerSocketId(room, socket.id)).emit('chat:typing', {
               isTyping: false,
             });
+            const cooldownPayload: SafetyWarningPayload = {
+              message: `${SAFETY_WARNING_MESSAGE}. Sending paused for 5 minutes (Strike 2/${STRIKE_LIMIT}).`,
+              strikes: escalation.strikes,
+              maxStrikes: STRIKE_LIMIT,
+              cooldownUntil: escalation.cooldownUntil,
+              action: 'cooldown',
+            };
+            socket.emit('chat:safety_warning', cooldownPayload);
+          } else if (
+            escalation.action === 'ip_ban' &&
+            escalation.banDurationMs !== null
+          ) {
+            const banRecord = ipBanStore.banIp(
+              clientIp,
+              escalation.banDurationMs,
+              '3rd safety filter strike (repeated policy violations)',
+              'strike_limit',
+              now,
+            );
+            const bannedUntil =
+              banRecord?.expiresAt ?? now + escalation.banDurationMs;
+            const banWarningPayload: SafetyWarningPayload = {
+              message:
+                '3rd safety strike reached — your network has been banned for 30 minutes.',
+              strikes: escalation.strikes,
+              maxStrikes: STRIKE_LIMIT,
+              cooldownUntil: null,
+              action: 'ip_ban',
+              bannedUntil,
+            };
+            socket.emit('chat:safety_warning', banWarningPayload);
+            if (clientIp !== 'unknown') {
+              disconnectBannedIp(
+                clientIp,
+                '3rd safety filter strike (30-minute ban)',
+                bannedUntil,
+              );
+            } else {
+              teardownRoomForSocket(socket.id, 'reported');
+              socket.emit('chat:banned', {
+                reason: '3rd safety filter strike (30-minute ban)',
+                expiresAt: bannedUntil,
+                permanent: false,
+              });
+              socket.disconnect(true);
+            }
+            return;
+          } else {
+            const warningPayload: SafetyWarningPayload = {
+              message: SAFETY_WARNING_MESSAGE,
+              strikes: escalation.strikes,
+              maxStrikes: STRIKE_LIMIT,
+              cooldownUntil: null,
+              action: 'warning',
+            };
+            socket.emit('chat:safety_warning', warningPayload);
           }
-          const warningPayload: SafetyWarningPayload = {
-            message: SAFETY_WARNING_MESSAGE,
-            strikes: safetyState.strikes,
-            maxStrikes: STRIKE_LIMIT,
-            cooldownUntil: safetyState.cooldownUntil,
-          };
-          socket.emit('chat:safety_warning', warningPayload);
         }
 
         const peerId = getPeerSocketId(room, socket.id);
@@ -1103,6 +1305,22 @@ async function startServer() {
             }
           : undefined;
 
+        const peerSocket = io.sockets.sockets.get(peerId);
+        const peerDelivered = Boolean(peerSocket && peerSocket.connected);
+
+        if (peerDelivered) {
+          io.to(peerId).emit('chat:message', {
+            id: stored.id,
+            sender: 'stranger',
+            text: stored.text,
+            timestamp: stored.timestamp,
+            replyTo: replyForPeer,
+            reactions: {},
+            flaggedBlur: filtered.flaggedBlur || undefined,
+            blurReason: filtered.blurReason ?? undefined,
+          });
+        }
+
         socket.emit('chat:message', {
           id: stored.id,
           sender: 'you',
@@ -1110,15 +1328,7 @@ async function startServer() {
           timestamp: stored.timestamp,
           replyTo: replyForSender,
           reactions: {},
-        });
-
-        io.to(peerId).emit('chat:message', {
-          id: stored.id,
-          sender: 'stranger',
-          text: stored.text,
-          timestamp: stored.timestamp,
-          replyTo: replyForPeer,
-          reactions: {},
+          deliveryStatus: peerDelivered ? 'delivered' : 'sent',
         });
 
         socket.emit('chat:counts', {
@@ -1152,6 +1362,27 @@ async function startServer() {
       const peerId = getPeerSocketId(room, socket.id);
       io.to(peerId).emit('chat:typing', {
         isTyping: Boolean(payload.isTyping),
+      });
+    });
+
+    // Live Seen Receipts (emitted when receiver's chat tab is visible and focused)
+    socket.on('message_seen', (payload: unknown) => {
+      if (!seenLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      if (!isValidEntityId(payload.lastMessageId)) return;
+      const peerId = getPeerSocketId(room, socket.id);
+      const targetMsg = room.messages.get(payload.lastMessageId);
+      if (!targetMsg || targetMsg.senderSocketId !== peerId) return;
+      if (room.lastSeenBySocket[socket.id] === targetMsg.id) return;
+
+      room.lastSeenBySocket[socket.id] = targetMsg.id;
+      io.to(peerId).emit('message_seen', {
+        upToMessageId: targetMsg.id,
+        seenAt: Date.now(),
       });
     });
 
@@ -1503,7 +1734,7 @@ async function startServer() {
       io.to(peerId).emit('reveal:declined');
     });
 
-    // Live In-Chat Mini-Game Widget (Tic-Tac-Toe & 5-Question Tech/Polytechnic Trivia Duel)
+    // Live In-Chat Mini-Game Widget (Tic-Tac-Toe, 5-Question Tech Quiz Duel & 20s Speed Typing Sprint)
     socket.on('game:start', (payload: unknown) => {
       if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
       const roomId = roomBySocketId.get(socket.id);
@@ -1512,11 +1743,21 @@ async function startServer() {
       if (!room) return;
 
       const gameType = payload.gameType;
-      if (gameType !== 'tictactoe' && gameType !== 'trivia') return;
+      if (
+        gameType !== 'tictactoe' &&
+        gameType !== 'trivia' &&
+        gameType !== 'typing'
+      ) {
+        return;
+      }
 
       if (room.triviaAdvanceTimer) {
         clearTimeout(room.triviaAdvanceTimer);
         room.triviaAdvanceTimer = null;
+      }
+      if (room.typingFinishTimer) {
+        clearTimeout(room.typingFinishTimer);
+        room.typingFinishTimer = null;
       }
 
       const [sockA, sockB] = room.participants;
@@ -1526,14 +1767,23 @@ async function startServer() {
           sockB,
           room.game?.type === 'tictactoe' ? room.game : undefined,
         );
-      } else {
+        emitRoomGameState(room);
+      } else if (gameType === 'trivia') {
         room.game = createTriviaDuel(
           sockA,
           sockB,
           room.game?.type === 'trivia' ? room.game : undefined,
         );
+        emitRoomGameState(room);
+      } else {
+        room.game = createTypingSprint(
+          sockA,
+          sockB,
+          room.game?.type === 'typing' ? room.game : undefined,
+        );
+        emitRoomGameState(room);
+        scheduleTypingFinishTimer(roomId, TYPING_SPRINT_DURATION_MS);
       }
-      emitRoomGameState(room);
     });
 
     socket.on('game:ttt_move', (payload: unknown) => {
@@ -1596,6 +1846,33 @@ async function startServer() {
       }
     });
 
+    socket.on('game:typing_progress', (payload: unknown) => {
+      if (!typingGameLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'typing') return;
+
+      if (typeof payload.typedText !== 'string') return;
+      const outcome = applyTypingProgress(
+        room.game,
+        socket.id,
+        payload.typedText,
+        room.participants,
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+      emitRoomGameState(room);
+      if (outcome.finishedNow) {
+        if (room.typingFinishTimer) {
+          clearTimeout(room.typingFinishTimer);
+          room.typingFinishTimer = null;
+        }
+        bumpRoomChemistry(room, 8);
+      }
+    });
+
     socket.on('game:rematch', () => {
       if (!gameActionLimiter.allow(socket.id)) return;
       const roomId = roomBySocketId.get(socket.id);
@@ -1607,14 +1884,23 @@ async function startServer() {
         clearTimeout(room.triviaAdvanceTimer);
         room.triviaAdvanceTimer = null;
       }
+      if (room.typingFinishTimer) {
+        clearTimeout(room.typingFinishTimer);
+        room.typingFinishTimer = null;
+      }
 
       const [sockA, sockB] = room.participants;
       if (room.game.type === 'tictactoe') {
         room.game = createTicTacToeGame(sockA, sockB, room.game);
-      } else {
+        emitRoomGameState(room);
+      } else if (room.game.type === 'trivia') {
         room.game = createTriviaDuel(sockA, sockB, room.game);
+        emitRoomGameState(room);
+      } else {
+        room.game = createTypingSprint(sockA, sockB, room.game);
+        emitRoomGameState(room);
+        scheduleTypingFinishTimer(roomId, TYPING_SPRINT_DURATION_MS);
       }
-      emitRoomGameState(room);
     });
 
     socket.on('game:close', () => {
@@ -1627,6 +1913,10 @@ async function startServer() {
       if (room.triviaAdvanceTimer) {
         clearTimeout(room.triviaAdvanceTimer);
         room.triviaAdvanceTimer = null;
+      }
+      if (room.typingFinishTimer) {
+        clearTimeout(room.typingFinishTimer);
+        room.typingFinishTimer = null;
       }
       room.game = null;
       emitRoomGameState(room);
@@ -1710,6 +2000,9 @@ async function startServer() {
         if (oldestKey) room.messages.delete(oldestKey);
       }
 
+      const peerSocket = io.sockets.sockets.get(peerId);
+      const peerDelivered = Boolean(peerSocket && peerSocket.connected);
+
       socket.emit('chat:message', {
         id: messageId,
         sender: 'you',
@@ -1718,6 +2011,7 @@ async function startServer() {
         text: stamp.titleEn,
         timestamp: now,
         reactions: {},
+        deliveryStatus: peerDelivered ? 'delivered' : 'sent',
       });
 
       io.to(peerId).emit('chat:message', {
@@ -1765,6 +2059,8 @@ async function startServer() {
         ? rawReason
         : 'Abuse or harassment';
 
+      let autoBannedIp: { ip: string; expiresAt: number } | null = null;
+
       const roomId = roomBySocketId.get(socket.id);
       if (roomId) {
         const room = roomsById.get(roomId);
@@ -1772,12 +2068,14 @@ async function startServer() {
           const peerId = getPeerSocketId(room, socket.id);
           const reporterToken = getTokenForSocket(socket.id);
           const reportedToken = getTokenForSocket(peerId);
+          const reportedIp = ipBySocketId.get(peerId) ?? 'unknown';
+          const now = Date.now();
 
           // Block pair from re-matching in this session
           blockPair(reporterToken, reportedToken);
 
           // Log ONLY the last 20 non-system messages of that chat to the server-side reports store
-          if (reportLimiter.allow(socket.id)) {
+          if (reportLimiter.allow(socket.id, now)) {
             const lastMessages = Array.from(room.messages.values())
               .filter((m) => m.senderSocketId !== 'system')
               .slice(-MAX_REPORT_MESSAGES)
@@ -1790,21 +2088,51 @@ async function startServer() {
               }));
 
             reportsStore.push({
-              id: `rep_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              createdAt: Date.now(),
+              id: `rep_${now}_${Math.random().toString(36).slice(2, 7)}`,
+              createdAt: now,
               reason,
               reporterToken,
               reportedToken,
+              reportedIp,
               lastMessages,
             });
             if (reportsStore.length > MAX_STORED_REPORTS) {
               reportsStore.shift();
+            }
+
+            // 2-Report Auto-IP-Ban: if 2 distinct strangers report the same IP for Abuse/Harassment within 15m -> 2h IP ban
+            if (isAbuseAutoBanReason(reason) && reportedIp !== 'unknown') {
+              const trackerRes = abuseReportTracker.recordReport(
+                reportedIp,
+                reporterToken,
+                now,
+              );
+              if (trackerRes.shouldAutoBan) {
+                const banRec = ipBanStore.banIp(
+                  reportedIp,
+                  TWO_REPORT_BAN_MS,
+                  '2 distinct harassment reports within 15 minutes (auto-ban)',
+                  'auto_report',
+                  now,
+                );
+                if (banRec && banRec.expiresAt !== null) {
+                  autoBannedIp = { ip: reportedIp, expiresAt: banRec.expiresAt };
+                }
+              }
             }
           }
         }
       }
 
       teardownRoomForSocket(socket.id, 'reported');
+
+      if (autoBannedIp) {
+        disconnectBannedIp(
+          autoBannedIp.ip,
+          '2 distinct harassment reports within 15 minutes (2-hour auto-ban)',
+          autoBannedIp.expiresAt,
+        );
+      }
     });
 
     socket.on('disconnect', () => {
@@ -1881,6 +2209,145 @@ async function startServer() {
     });
   });
 
+  // Private Admin Moderation API (/api/admin/*)
+  // Fails closed with 404 when ADMIN_SECRET is unset; returns 401 on wrong/missing credentials.
+  const setAdminNoStore = (res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.setHeader('Pragma', 'no-cache');
+  };
+
+  app.get('/api/admin/status', (_req, res) => {
+    setAdminNoStore(res);
+    if (!adminAuth.isConfigured()) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.json({ configured: true });
+  });
+
+  app.post('/api/admin/login', (req, res) => {
+    setAdminNoStore(res);
+    if (!adminAuth.isConfigured()) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !adminLoginLimiter.allow(clientIp)) {
+      res
+        .status(429)
+        .json({ error: 'Too many login attempts. Please wait 15 minutes.' });
+      return;
+    }
+    const secret = isPlainObject(req.body) ? req.body.secret : undefined;
+    if (!adminAuth.verifySecret(secret)) {
+      res.status(401).json({ error: 'Invalid admin password.' });
+      return;
+    }
+    const session = adminAuth.createSession();
+    res.json(session);
+  });
+
+  app.post('/api/admin/logout', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    adminAuth.revokeSession(auth.sessionToken);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/overview', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const now = Date.now();
+    const activeBans = ipBanStore.listActiveBans(now);
+    const recentReports = reportsStore
+      .slice(-50)
+      .reverse()
+      .map((r) => ({
+        id: r.id,
+        createdAt: r.createdAt,
+        reason: r.reason,
+        reportedIp: r.reportedIp,
+        isCurrentlyBanned: ipBanStore.isBanned(r.reportedIp, now),
+        lastMessages: r.lastMessages.slice(-MAX_REPORT_MESSAGES),
+      }));
+
+    res.json({
+      stats: {
+        onlineUsers: io.engine.clientsCount,
+        activeRooms: roomsById.size,
+        activeBans: activeBans.length,
+        totalReports: reportsStore.length,
+        uptimeSec: Math.floor(process.uptime()),
+      },
+      bans: activeBans,
+      reports: recentReports,
+    });
+  });
+
+  app.post('/api/admin/bans', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    if (!isPlainObject(req.body)) {
+      res.status(400).json({ error: 'Invalid request body' });
+      return;
+    }
+    const rawIp = typeof req.body.ip === 'string' ? req.body.ip.trim() : '';
+    if (!rawIp || net.isIP(rawIp) === 0) {
+      res.status(400).json({ error: 'Please provide a valid IPv4 or IPv6 address.' });
+      return;
+    }
+    const duration =
+      req.body.duration === 'permanent' ? 'permanent' : '24h';
+    const rawReason =
+      typeof req.body.reason === 'string' ? req.body.reason.trim() : '';
+    const reason =
+      rawReason.slice(0, 160) ||
+      (duration === 'permanent'
+        ? 'Permanent moderation ban'
+        : '24-hour moderation ban');
+
+    const record = ipBanStore.banIp(
+      rawIp,
+      duration === 'permanent' ? null : ADMIN_24H_BAN_MS,
+      reason,
+      'admin',
+    );
+    if (!record) {
+      res.status(400).json({ error: 'Unable to ban this IP address.' });
+      return;
+    }
+    disconnectBannedIp(record.ip, record.reason, record.expiresAt);
+    res.json({ ok: true, ban: record });
+  });
+
+  app.delete('/api/admin/bans/:ip', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const targetIp = decodeURIComponent(req.params.ip ?? '').trim();
+    if (!targetIp || net.isIP(targetIp) === 0) {
+      res.status(400).json({ error: 'Invalid IP address.' });
+      return;
+    }
+    const removed = ipBanStore.unbanIp(targetIp);
+    res.json({ ok: true, removed });
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -1915,6 +2382,10 @@ async function startServer() {
       if (room.triviaAdvanceTimer) {
         clearTimeout(room.triviaAdvanceTimer);
         room.triviaAdvanceTimer = null;
+      }
+      if (room.typingFinishTimer) {
+        clearTimeout(room.typingFinishTimer);
+        room.typingFinishTimer = null;
       }
     }
 

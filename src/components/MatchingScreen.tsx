@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun, MessageSquare } from 'lucide-react';
+import { ExternalLink, Moon, Sun, MessageSquare } from 'lucide-react';
 import type { MatchPreferences } from '../shared/constants';
 import { getDepartmentAccent } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
+import type { SponsorConfig } from '../shared/sponsor';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 
@@ -15,6 +16,7 @@ interface MatchingScreenProps {
   onToggleLang: () => void;
   preferences: MatchPreferences;
   onCancel: () => void;
+  sponsor?: SponsorConfig | null;
 }
 
 export function MatchingScreen({
@@ -26,6 +28,7 @@ export function MatchingScreen({
   onToggleLang,
   preferences,
   onCancel,
+  sponsor = null,
 }: MatchingScreenProps) {
   const s = getUiStrings(lang);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -42,6 +45,7 @@ export function MatchingScreen({
   const mins = Math.floor(elapsedSec / 60);
   const secs = String(elapsedSec % 60).padStart(2, '0');
 
+  const isStudyMode = preferences.chatMode === 'study';
   const modeLabel =
     preferences.matchMode === 'same_institute'
       ? 'Same Institute'
@@ -49,7 +53,10 @@ export function MatchingScreen({
         ? 'Same Department'
         : 'Any Polytechnic';
 
-  const filterSummaryParts: string[] = [modeLabel];
+  const filterSummaryParts: string[] = [
+    isStudyMode ? s.studyModeTitle : s.addaModeTitle,
+    modeLabel,
+  ];
   if (preferences.institute !== ANY_INSTITUTE) {
     filterSummaryParts.push(preferences.institute);
   }
@@ -61,10 +68,12 @@ export function MatchingScreen({
   }
 
   const hasStrictFilter =
+    isStudyMode ||
     (preferences.matchMode === 'same_institute' &&
       preferences.institute !== ANY_INSTITUTE) ||
     (preferences.matchMode === 'same_department' &&
       preferences.department !== 'Any Department');
+  const fallbackThresholdSec = isStudyMode ? 8 : 5;
 
   return (
     <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-zinc-950/95 text-zinc-900 dark:text-zinc-100 transition-colors">
@@ -198,21 +207,22 @@ export function MatchingScreen({
             )}
           </div>
 
-          {hasStrictFilter && elapsedSec < 5 && (
+          {hasStrictFilter && elapsedSec < fallbackThresholdSec && (
             <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              Checking for an exact match first — will widen to any student after
-              5s.
+              {isStudyMode
+                ? 'Looking for Study / DUET / Career peers first — will widen to any student after 8s.'
+                : 'Checking for an exact match first — will widen to any student after 5s.'}
             </p>
           )}
 
-          {elapsedSec >= 5 && (
+          {elapsedSec >= fallbackThresholdSec && (
             <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
               Waiting for another student. Tip: open a second browser tab to test
               a live 1-on-1 chat immediately.
             </p>
           )}
 
-          <div>
+          <div className="space-y-4">
             <button
               type="button"
               onClick={onCancel}
@@ -220,6 +230,30 @@ export function MatchingScreen({
             >
               {s.cancel}
             </button>
+
+            {sponsor && (
+              <div
+                data-testid="sponsor-badge-waiting"
+                className="flex items-center justify-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400"
+              >
+                <span>{s.poweredBy}</span>
+                {sponsor.url ? (
+                  <a
+                    href={sponsor.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 font-semibold text-teal-700 dark:text-teal-400 hover:underline underline-offset-2"
+                  >
+                    <span>{sponsor.name}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span className="font-semibold text-zinc-700 dark:text-zinc-200">
+                    {sponsor.name}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </main>

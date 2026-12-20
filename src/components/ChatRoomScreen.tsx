@@ -20,6 +20,7 @@ import {
   MoreVertical,
   Pencil,
   Send,
+  Share2,
   ShieldCheck,
   SkipForward,
   Sparkles,
@@ -52,6 +53,10 @@ import {
 } from '../shared/chemistry';
 import type { SketchStroke } from '../shared/sketchpad';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
+import {
+  getLatestSeenMessageId,
+  getLatestStrangerMessageId,
+} from '../shared/receipts';
 import { formatCountdown, truncateSnippet } from '../shared/validation';
 import type { ThemeMode } from '../hooks/useTheme';
 import { useVisualViewport } from '../hooks/useVisualViewport';
@@ -95,6 +100,7 @@ interface ChatRoomScreenProps {
   onSendMessage: (text: string, replyToId?: string) => boolean;
   onTypingChange: (isTyping: boolean) => void;
   onReact: (messageId: string, emoji: QuickReaction) => void;
+  onMarkSeen: (lastMessageId: string) => void;
   onNextStranger: () => void;
   onOpenReportModal: () => void;
   onBlockStranger: () => void;
@@ -109,6 +115,7 @@ interface ChatRoomScreenProps {
   onDeclineFriendRequest: () => void;
   onSaveChatLocally: () => void;
   onSaveChatAsPicture: () => void;
+  onExportStoryCard: () => void;
   remainingDailySaves: number;
   actionFeedback: string | null;
   onDismissActionFeedback: () => void;
@@ -122,9 +129,10 @@ interface ChatRoomScreenProps {
   gameDrawerOpen: boolean;
   onToggleGameDrawer: () => void;
   onCollapseGameDrawer: () => void;
-  onStartGame: (gameType: 'tictactoe' | 'trivia') => void;
+  onStartGame: (gameType: 'tictactoe' | 'trivia' | 'typing') => void;
   onTicTacToeMove: (cellIndex: number) => void;
   onTriviaAnswer: (optionIndex: number) => void;
+  onTypingProgress: (typedText: string) => void;
   onGameRematch: () => void;
   onCloseGameForRoom: () => void;
   // V2 Features: Language, Adda Chemistry, Vibe Stamps, Blueprint Sketchpad
@@ -161,6 +169,7 @@ export function ChatRoomScreen({
   onSendMessage,
   onTypingChange,
   onReact,
+  onMarkSeen,
   onNextStranger,
   onOpenReportModal,
   onBlockStranger,
@@ -175,6 +184,7 @@ export function ChatRoomScreen({
   onDeclineFriendRequest,
   onSaveChatLocally,
   onSaveChatAsPicture,
+  onExportStoryCard,
   remainingDailySaves,
   actionFeedback,
   onDismissActionFeedback,
@@ -190,6 +200,7 @@ export function ChatRoomScreen({
   onStartGame,
   onTicTacToeMove,
   onTriviaAnswer,
+  onTypingProgress,
   onGameRematch,
   onCloseGameForRoom,
   lang,
@@ -221,6 +232,7 @@ export function ChatRoomScreen({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const isTypingRef = useRef(false);
+  const lastMarkedSeenIdRef = useRef<string | null>(null);
 
   // Sync mobile virtual keyboard height with CSS custom properties
   useVisualViewport(true);
@@ -244,6 +256,7 @@ export function ChatRoomScreen({
     setShowNewMessageBtn(false);
     isNearBottomRef.current = true;
     isTypingRef.current = false;
+    lastMarkedSeenIdRef.current = null;
     if (typingTimerRef.current) {
       window.clearTimeout(typingTimerRef.current);
       typingTimerRef.current = null;
@@ -252,6 +265,45 @@ export function ChatRoomScreen({
       textareaRef.current.style.height = 'auto';
     }
   }, [matchInfo.roomId]);
+
+  const latestSeenMessageId = getLatestSeenMessageId(messages);
+  const latestStrangerMessageId = getLatestStrangerMessageId(messages);
+
+  // Emit message_seen whenever the chat tab is visible and focused
+  useEffect(() => {
+    const tryMarkSeen = () => {
+      if (
+        strangerDisconnected ||
+        !isSocketConnected ||
+        !latestStrangerMessageId
+      ) {
+        return;
+      }
+      if (lastMarkedSeenIdRef.current === latestStrangerMessageId) return;
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible' &&
+        document.hasFocus()
+      ) {
+        lastMarkedSeenIdRef.current = latestStrangerMessageId;
+        onMarkSeen(latestStrangerMessageId);
+      }
+    };
+
+    tryMarkSeen();
+    window.addEventListener('focus', tryMarkSeen);
+    document.addEventListener('visibilitychange', tryMarkSeen);
+    return () => {
+      window.removeEventListener('focus', tryMarkSeen);
+      document.removeEventListener('visibilitychange', tryMarkSeen);
+    };
+  }, [
+    latestStrangerMessageId,
+    strangerDisconnected,
+    isSocketConnected,
+    matchInfo.roomId,
+    onMarkSeen,
+  ]);
 
   const handleMessageListScroll = useCallback(() => {
     const el = mainScrollRef.current;
@@ -442,6 +494,9 @@ export function ChatRoomScreen({
 
   // Build crisp unboxed matched metadata line
   const statusDetails: string[] = [];
+  if (matchInfo.chatMode === 'study') {
+    statusDetails.push('Study / DUET');
+  }
   if (matchInfo.matchedInstitute) {
     statusDetails.push(matchInfo.matchedInstitute);
   } else if (matchInfo.strangerInstitute) {
@@ -644,37 +699,6 @@ export function ChatRoomScreen({
 
             <button
               type="button"
-              onClick={handleNextTap}
-              aria-label={
-                strangerDisconnected
-                  ? 'Find next stranger'
-                  : confirmNext
-                    ? 'Confirm skipping to next stranger'
-                    : 'Next stranger'
-              }
-              className={`min-h-[42px] px-3 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
-                confirmNext
-                  ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                  : strangerDisconnected
-                    ? 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white'
-                    : 'bg-stone-100 hover:bg-stone-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100'
-              }`}
-            >
-              <SkipForward
-                className="w-3.5 h-3.5 shrink-0"
-                aria-hidden="true"
-              />
-              <span>
-                {strangerDisconnected
-                  ? s.next
-                  : confirmNext
-                    ? s.really
-                    : s.next}
-              </span>
-            </button>
-
-            <button
-              type="button"
               onClick={onToggleSound}
               aria-label={
                 soundEnabled ? 'Mute chat sounds' : 'Unmute chat sounds'
@@ -759,6 +783,20 @@ export function ChatRoomScreen({
                   >
                     <ImageDown className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
                     <span>Save chat as picture</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="export-story-card-menu-btn"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onExportStoryCard();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 shrink-0" />
+                    <span>{s.storyCardAction}</span>
                   </button>
 
                   <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
@@ -961,7 +999,7 @@ export function ChatRoomScreen({
           )}
       </header>
 
-      {/* Collapsible Live In-Chat Mini-Game Drawer (Tic-Tac-Toe & 5-Question Tech Quiz Duel) */}
+      {/* Collapsible Live In-Chat Mini-Game Drawer (Tic-Tac-Toe, Tech Quiz Duel & Speed Typing Sprint) */}
       <MiniGameDrawer
         open={gameDrawerOpen}
         game={roomGame}
@@ -969,6 +1007,7 @@ export function ChatRoomScreen({
         onStartGame={onStartGame}
         onTicTacToeMove={onTicTacToeMove}
         onTriviaAnswer={onTriviaAnswer}
+        onTypingProgress={onTypingProgress}
         onRematch={onGameRematch}
         onCloseGameForRoom={onCloseGameForRoom}
         onCollapse={onCollapseGameDrawer}
@@ -1039,6 +1078,8 @@ export function ChatRoomScreen({
                 onToggleReactionPicker={handleToggleReactionPicker}
                 onReact={onReact}
                 onReply={handleSelectReply}
+                onReportMessage={onOpenReportModal}
+                isLatestSeen={msg.id === latestSeenMessageId}
                 disabled={strangerDisconnected}
                 accentSolidBg={sessionAccent.solidBg}
                 lang={lang}
@@ -1079,13 +1120,22 @@ export function ChatRoomScreen({
                 <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
                   {disconnectNotice ?? 'Stranger has disconnected.'}
                 </p>
-                <div className="flex items-center justify-center gap-2.5">
+                <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
                     type="button"
                     onClick={onNextStranger}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold transition-colors cursor-pointer"
                   >
                     {s.findNextStranger}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="export-story-card-postchat-btn"
+                    onClick={onExportStoryCard}
+                    className="min-h-[44px] px-3.5 py-2 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>{s.storyCardAction}</span>
                   </button>
                   <button
                     type="button"
@@ -1148,8 +1198,7 @@ export function ChatRoomScreen({
               <div className="flex items-center gap-2 min-w-0">
                 <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span className="leading-snug">
-                  Phone numbers, links, and abusive words are not allowed.
-                  Sending paused after 3 strikes.
+                  Sending paused for 5 minutes (Strike 2/3). A 3rd strike triggers an automatic 30-minute IP ban.
                 </span>
               </div>
               <span
@@ -1343,7 +1392,9 @@ export function ChatRoomScreen({
                   {roomGame
                     ? roomGame.type === 'tictactoe'
                       ? 'Tic-Tac-Toe'
-                      : 'Quiz Duel'
+                      : roomGame.type === 'trivia'
+                        ? 'Quiz Duel'
+                        : s.speedSprint
                     : s.miniGames}
                 </span>
                 {roomGame && (
@@ -1392,9 +1443,44 @@ export function ChatRoomScreen({
             </div>
           )}
 
-          {/* Strictly Text-Only Message Composer (NO image, video, or file upload buttons) */}
-          <form onSubmit={handleSubmit} className="flex items-end gap-2">
-            <div className="flex-1 relative">
+          {/* Bottom Ergonomic Next/Really? + Strictly Text-Only Message Composer */}
+          <form
+            onSubmit={handleSubmit}
+            className="flex items-end gap-1.5 sm:gap-2"
+          >
+            <button
+              type="button"
+              data-testid="bottom-next-btn"
+              onClick={handleNextTap}
+              aria-label={
+                strangerDisconnected
+                  ? 'Find next stranger'
+                  : confirmNext
+                    ? 'Confirm skipping to next stranger'
+                    : 'Next stranger'
+              }
+              className={`min-h-[44px] px-2.5 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
+                confirmNext
+                  ? 'bg-rose-600 hover:bg-rose-700 text-white shadow-sm'
+                  : strangerDisconnected
+                    ? 'bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white'
+                    : 'bg-stone-100 hover:bg-stone-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-900 dark:text-zinc-100 border border-zinc-200/80 dark:border-zinc-700/80'
+              }`}
+            >
+              <SkipForward
+                className="w-3.5 h-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                {strangerDisconnected
+                  ? s.next
+                  : confirmNext
+                    ? s.really
+                    : s.next}
+              </span>
+            </button>
+
+            <div className="flex-1 min-w-0 relative">
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -1413,7 +1499,7 @@ export function ChatRoomScreen({
                         ? `Paused for ${formatCountdown(cooldownRemainingMs)}...`
                         : s.typeMessage
                 }
-                className="w-full min-h-[44px] max-h-28 resize-none rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3.5 py-2.5 text-sm sm:text-[15px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus:border-teal-600 dark:focus:border-teal-500 focus:ring-2 focus:ring-teal-600/20 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                className="w-full min-h-[44px] max-h-28 resize-none rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 px-3 sm:px-3.5 py-2.5 text-sm sm:text-[15px] text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 dark:placeholder:text-zinc-400 focus:outline-none focus:border-teal-600 dark:focus:border-teal-500 focus:ring-2 focus:ring-teal-600/20 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
               />
               {draft.length >= MAX_MESSAGE_LENGTH - 120 && (
                 <span className="absolute right-2.5 bottom-1.5 text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
@@ -1426,7 +1512,7 @@ export function ChatRoomScreen({
               type="submit"
               disabled={inputLocked || draft.trim().length === 0}
               aria-label="Send message"
-              className={`min-h-[44px] min-w-[44px] px-4 rounded-xl inline-flex items-center justify-center gap-1.5 text-sm font-semibold transition-all active:scale-[0.98] shrink-0 focus-visible:outline-2 focus-visible:outline-teal-600 ${
+              className={`min-h-[44px] min-w-[44px] px-3 sm:px-4 rounded-xl inline-flex items-center justify-center gap-1.5 text-sm font-semibold transition-all active:scale-[0.98] shrink-0 focus-visible:outline-2 focus-visible:outline-teal-600 ${
                 !inputLocked && draft.trim().length > 0
                   ? `${sessionAccent.solidBg} ${sessionAccent.solidBgHover} text-white cursor-pointer`
                   : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-400 dark:text-zinc-600 cursor-not-allowed'

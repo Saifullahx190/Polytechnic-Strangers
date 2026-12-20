@@ -3,8 +3,12 @@ import {
   ArrowRight,
   Bookmark,
   ChevronDown,
+  Coffee,
+  ExternalLink,
+  GraduationCap,
   Moon,
   Sun,
+  Trophy,
   Users,
 } from 'lucide-react';
 import {
@@ -26,6 +30,7 @@ import {
 } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
 import type { CampusVibe } from '../shared/vibes';
+import type { SponsorConfig } from '../shared/sponsor';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 import { InstituteSelector } from './InstituteSelector';
@@ -67,6 +72,7 @@ interface LandingScreenProps {
   vibeCooldownUntil: number | null;
   onPostVibe: (text: string) => void;
   onClearVibeError: () => void;
+  sponsor?: SponsorConfig | null;
 }
 
 export function LandingScreen({
@@ -104,9 +110,11 @@ export function LandingScreen({
   vibeCooldownUntil,
   onPostVibe,
   onClearVibeError,
+  sponsor = null,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
+  const currentChatMode = preferences.chatMode ?? 'adda';
 
   const toggleInterest = (tag: Interest) => {
     const exists = preferences.interests.includes(tag);
@@ -333,6 +341,93 @@ export function LandingScreen({
               </div>
             </div>
 
+            {/* Live "Top Active Polytechnics" Anonymized Top-5 Campus Leaderboard */}
+            <div
+              data-testid="campus-leaderboard"
+              aria-live="polite"
+              className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white/80 dark:bg-zinc-900/75 backdrop-blur-md px-4 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-800 dark:text-zinc-200">
+                  <Trophy
+                    className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{s.leaderboardTitle}</span>
+                </span>
+                <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  Live Top 5
+                </span>
+              </div>
+
+              {campusPulse.topInstitutes.length > 0 ? (
+                <ol className="space-y-1.5">
+                  {campusPulse.topInstitutes.map((item) => {
+                    const isSelected = preferences.institute === item.institute;
+                    return (
+                      <li key={item.institute}>
+                        <button
+                          type="button"
+                          data-testid={`leaderboard-row-${item.rank}`}
+                          onClick={() =>
+                            onChangePreferences({
+                              ...preferences,
+                              institute: item.institute,
+                            })
+                          }
+                          title={`Filter by ${item.institute}`}
+                          className={`w-full text-left rounded-xl px-2.5 py-2 border transition-all active:scale-[0.99] cursor-pointer space-y-1 ${
+                            isSelected
+                              ? 'border-teal-500/50 bg-teal-50/70 dark:bg-teal-950/35'
+                              : 'border-zinc-200/60 dark:border-zinc-800/70 bg-stone-50/60 dark:bg-zinc-950/50 hover:border-zinc-300 dark:hover:border-zinc-700'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`font-mono text-[11px] font-bold w-5 text-center shrink-0 ${
+                                  item.rank === 1
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-zinc-500 dark:text-zinc-400'
+                                }`}
+                              >
+                                #{item.rank}
+                              </span>
+                              <span className="font-medium text-zinc-800 dark:text-zinc-100 truncate">
+                                {item.institute}
+                              </span>
+                            </span>
+                            <span className="font-mono text-[11px] font-semibold text-teal-700 dark:text-teal-400 tabular-nums shrink-0">
+                              {item.count}
+                            </span>
+                          </div>
+                          <div className="h-1 w-full rounded-full bg-zinc-200/80 dark:bg-zinc-800 overflow-hidden">
+                            <div
+                              className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${
+                                item.rank === 1
+                                  ? 'bg-gradient-to-r from-amber-500 to-teal-500'
+                                  : 'bg-teal-500/80 dark:bg-teal-400/75'
+                              }`}
+                              style={{
+                                transform: `scaleX(${Math.max(0.08, item.sharePct / 100)})`,
+                              }}
+                            />
+                          </div>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              ) : (
+                <p
+                  data-testid="leaderboard-empty"
+                  className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed"
+                >
+                  {s.leaderboardEmpty}
+                </p>
+              )}
+            </div>
+
             {/* Quick Access: Your Friends & Saved Chats */}
             <div className="flex flex-wrap items-center gap-2.5">
               <button
@@ -423,6 +518,85 @@ export function LandingScreen({
                 />
                 <span>{activeAccent.shortLabel}</span>
               </span>
+            </div>
+
+            {/* Bento Cell 0: Adda Mode vs. Study / DUET / Career Mode */}
+            <div className="rounded-2xl border border-zinc-200/75 dark:border-zinc-800/80 bg-stone-50/75 dark:bg-zinc-950/60 p-3.5 sm:p-4 space-y-2.5">
+              <fieldset className="space-y-2">
+                <legend className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                  {s.chatModeLabel}
+                </legend>
+                <div
+                  data-testid="chat-mode-toggle"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                  role="group"
+                  aria-label={s.chatModeLabel}
+                >
+                  <button
+                    type="button"
+                    data-testid="mode-adda-btn"
+                    aria-pressed={currentChatMode === 'adda'}
+                    onClick={() =>
+                      onChangePreferences({ ...preferences, chatMode: 'adda' })
+                    }
+                    className={`min-h-[56px] px-3.5 py-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-all active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
+                      currentChatMode === 'adda'
+                        ? 'bg-white dark:bg-zinc-900 border-teal-500/70 shadow-xs'
+                        : 'bg-white/50 dark:bg-zinc-900/40 border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        currentChatMode === 'adda'
+                          ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300'
+                          : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      <Coffee className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-50 leading-tight">
+                        {s.addaModeTitle}
+                      </span>
+                      <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+                        {s.addaModeSub}
+                      </span>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="mode-study-btn"
+                    aria-pressed={currentChatMode === 'study'}
+                    onClick={() =>
+                      onChangePreferences({ ...preferences, chatMode: 'study' })
+                    }
+                    className={`min-h-[56px] px-3.5 py-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-all active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer ${
+                      currentChatMode === 'study'
+                        ? 'bg-white dark:bg-zinc-900 border-emerald-500/75 shadow-xs'
+                        : 'bg-white/50 dark:bg-zinc-900/40 border-zinc-200/80 dark:border-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-700'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                        currentChatMode === 'study'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-zinc-200/70 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      <GraduationCap className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-50 leading-tight">
+                        {s.studyModeTitle}
+                      </span>
+                      <span className="block text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
+                        {s.studyModeSub}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </fieldset>
             </div>
 
             {/* Bento Cell 1: Match Mode */}
@@ -706,7 +880,33 @@ export function LandingScreen({
       {/* Quiet Minimal Footer */}
       <footer className="pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] px-4 sm:px-6 border-t border-zinc-200/70 dark:border-zinc-800/70 bg-stone-50/70 dark:bg-zinc-950/70 backdrop-blur-sm">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-          <span>Polytechnic Strangers · polytechnicstrangers.bd</span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <span>Polytechnic Strangers · polytechnicstrangers.bd</span>
+            {sponsor && (
+              <span
+                data-testid="sponsor-badge-footer"
+                className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400"
+              >
+                <span aria-hidden="true">·</span>
+                <span>{s.poweredBy}</span>
+                {sponsor.url ? (
+                  <a
+                    href={sponsor.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-0.5 font-semibold text-teal-700 dark:text-teal-400 hover:underline underline-offset-2"
+                  >
+                    <span>{sponsor.name}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span className="font-semibold text-zinc-700 dark:text-zinc-200">
+                    {sponsor.name}
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"

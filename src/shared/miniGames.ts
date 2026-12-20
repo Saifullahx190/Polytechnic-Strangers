@@ -74,10 +74,114 @@ export interface TriviaClientView {
   score: { you: number; stranger: number };
 }
 
-export type RoomGameServerState = TicTacToeServerState | TriviaServerState;
-export type RoomGameClientView = TicTacToeClientView | TriviaClientView;
+export interface TypingPrompt {
+  id: string;
+  category: string;
+  text: string;
+}
+
+export interface TypingPlayerProgress {
+  typedChars: number;
+  correctChars: number;
+  progressPct: number;
+  wpm: number;
+  accuracy: number;
+  finishedAt: number | null;
+}
+
+export interface TypingSprintServerState {
+  type: 'typing';
+  prompt: TypingPrompt;
+  startedAt: number;
+  endsAt: number;
+  durationMs: number;
+  players: Record<string, TypingPlayerProgress>;
+  scoresBySocket: Record<string, number>;
+  finished: boolean;
+  winnerSocketId: string | null;
+  isDraw: boolean;
+  round: number;
+}
+
+export interface TypingSprintClientView {
+  type: 'typing';
+  round: number;
+  promptText: string;
+  promptCategory: string;
+  startedAt: number;
+  endsAt: number;
+  durationMs: number;
+  finished: boolean;
+  status: 'playing' | 'won' | 'lost' | 'draw';
+  you: TypingPlayerProgress;
+  stranger: TypingPlayerProgress;
+  score: { you: number; stranger: number };
+}
+
+export type RoomGameServerState =
+  | TicTacToeServerState
+  | TriviaServerState
+  | TypingSprintServerState;
+export type RoomGameClientView =
+  | TicTacToeClientView
+  | TriviaClientView
+  | TypingSprintClientView;
 
 export const TRIVIA_QUESTIONS_PER_MATCH = 5;
+export const TYPING_SPRINT_DURATION_MS = 20_000;
+
+export const POLYTECHNIC_TYPING_PROMPTS: readonly TypingPrompt[] = [
+  {
+    id: 'ts-ohms',
+    category: 'Electrical · JS',
+    text: 'const voltage = current * resistance; // Ohms Law in action',
+  },
+  {
+    id: 'ts-git',
+    category: 'CST · Dev',
+    text: 'git commit -m "fixed semester project bug before lab viva"',
+  },
+  {
+    id: 'ts-duet',
+    category: 'DUET · SQL',
+    text: 'SELECT name FROM duet_toppers WHERE polytechnic_rank <= 50;',
+  },
+  {
+    id: 'ts-bteb',
+    category: 'Polytechnic BD',
+    text: 'BTEB 8th semester industrial attachment builds real engineering skills',
+  },
+  {
+    id: 'ts-autocad',
+    category: 'Civil · CAD',
+    text: 'AutoCAD trim shortcut TR saves hours during campus blueprint drafting',
+  },
+  {
+    id: 'ts-motor',
+    category: 'Power · AC',
+    text: 'Three-phase induction motors run smoothly on 50Hz AC supply in BD',
+  },
+  {
+    id: 'ts-python',
+    category: 'CST · Python',
+    text: 'for sem in range(1, 9): print("Diploma Engineer Loading", sem)',
+  },
+  {
+    id: 'ts-arduino',
+    category: 'Electronics · IoT',
+    text: 'digitalWrite(LED_BUILTIN, HIGH); // Arduino robotics club sprint',
+  },
+  {
+    id: 'ts-concrete',
+    category: 'Civil · Mix',
+    text: 'Standard M20 concrete nominal mix ratio is 1 : 1.5 : 3 by volume',
+  },
+  {
+    id: 'ts-freelance',
+    category: 'Career · Tech',
+    text: 'Clean portfolio projects win remote freelance clients faster than luck',
+  },
+];
 
 export const POLYTECHNIC_TRIVIA_BANK: readonly TriviaQuestion[] = [
   {
@@ -493,3 +597,243 @@ export function serializeTriviaForSocket(
     },
   };
 }
+
+function emptyTypingProgress(): TypingPlayerProgress {
+  return {
+    typedChars: 0,
+    correctChars: 0,
+    progressPct: 0,
+    wpm: 0,
+    accuracy: 100,
+    finishedAt: null,
+  };
+}
+
+export function createTypingSprint(
+  socketA: string,
+  socketB: string,
+  prev?: TypingSprintServerState,
+  now = Date.now(),
+  randomFn: () => number = Math.random,
+): TypingSprintServerState {
+  const pool = prev
+    ? POLYTECHNIC_TYPING_PROMPTS.filter((p) => p.id !== prev.prompt.id)
+    : POLYTECHNIC_TYPING_PROMPTS;
+  const chosenPool = pool.length > 0 ? pool : POLYTECHNIC_TYPING_PROMPTS;
+  const prompt =
+    chosenPool[Math.floor(randomFn() * chosenPool.length)] ??
+    POLYTECHNIC_TYPING_PROMPTS[0];
+
+  return {
+    type: 'typing',
+    prompt,
+    startedAt: now,
+    endsAt: now + TYPING_SPRINT_DURATION_MS,
+    durationMs: TYPING_SPRINT_DURATION_MS,
+    players: {
+      [socketA]: emptyTypingProgress(),
+      [socketB]: emptyTypingProgress(),
+    },
+    scoresBySocket: {
+      [socketA]: prev?.scoresBySocket[socketA] ?? 0,
+      [socketB]: prev?.scoresBySocket[socketB] ?? 0,
+    },
+    finished: false,
+    winnerSocketId: null,
+    isDraw: false,
+    round: prev ? prev.round + 1 : 1,
+  };
+}
+
+export function evaluateTypingInput(
+  promptText: string,
+  rawTyped: string,
+  elapsedMs: number,
+): TypingPlayerProgress & { completed: boolean } {
+  const cleanTyped = rawTyped.slice(0, promptText.length + 12);
+  const typedChars = cleanTyped.length;
+  let correctChars = 0;
+  let prefixMatched = 0;
+  let prefixOpen = true;
+
+  const limit = Math.min(typedChars, promptText.length);
+  for (let i = 0; i < limit; i++) {
+    if (cleanTyped[i] === promptText[i]) {
+      correctChars += 1;
+      if (prefixOpen) prefixMatched += 1;
+    } else {
+      prefixOpen = false;
+    }
+  }
+
+  const completed = prefixMatched >= promptText.length;
+  const progressPct = Math.min(
+    100,
+    Math.round((prefixMatched / Math.max(1, promptText.length)) * 100),
+  );
+  const accuracy =
+    typedChars === 0 ? 100 : Math.round((correctChars / typedChars) * 100);
+  // Require at least 1.5s floor so initial keystroke bursts stay realistic
+  const minutes = Math.max(elapsedMs, 1500) / 60_000;
+  const wpm = Math.min(240, Math.round(correctChars / 5 / minutes));
+
+  return {
+    typedChars,
+    correctChars,
+    progressPct,
+    wpm,
+    accuracy,
+    finishedAt: null,
+    completed,
+  };
+}
+
+export function finalizeTypingSprint(
+  state: TypingSprintServerState,
+  participants: [string, string],
+  now = Date.now(),
+): TypingSprintServerState {
+  if (state.finished) return state;
+
+  const [sockA, sockB] = participants;
+  const pA = state.players[sockA] ?? emptyTypingProgress();
+  const pB = state.players[sockB] ?? emptyTypingProgress();
+
+  // Rank by: (1) completed status / progressPct, (2) WPM, (3) earlier finish time, (4) accuracy
+  let winnerSocketId: string | null = null;
+  let isDraw = false;
+
+  const scoreA =
+    (pA.finishedAt !== null ? 10_000 : 0) +
+    pA.progressPct * 10 +
+    pA.wpm * 3 +
+    pA.accuracy;
+  const scoreB =
+    (pB.finishedAt !== null ? 10_000 : 0) +
+    pB.progressPct * 10 +
+    pB.wpm * 3 +
+    pB.accuracy;
+
+  if (pA.typedChars === 0 && pB.typedChars === 0) {
+    isDraw = true;
+  } else if (scoreA > scoreB) {
+    winnerSocketId = sockA;
+  } else if (scoreB > scoreA) {
+    winnerSocketId = sockB;
+  } else if (pA.finishedAt !== null && pB.finishedAt !== null) {
+    if (pA.finishedAt < pB.finishedAt) winnerSocketId = sockA;
+    else if (pB.finishedAt < pA.finishedAt) winnerSocketId = sockB;
+    else isDraw = true;
+  } else {
+    isDraw = true;
+  }
+
+  const nextScores = { ...state.scoresBySocket };
+  if (winnerSocketId) {
+    nextScores[winnerSocketId] = (nextScores[winnerSocketId] ?? 0) + 1;
+  }
+
+  return {
+    ...state,
+    endsAt: Math.min(state.endsAt, now),
+    scoresBySocket: nextScores,
+    finished: true,
+    winnerSocketId,
+    isDraw,
+  };
+}
+
+export function applyTypingProgress(
+  state: TypingSprintServerState,
+  socketId: string,
+  typedText: string,
+  participants: [string, string],
+  now = Date.now(),
+): { ok: true; state: TypingSprintServerState; finishedNow: boolean } | { ok: false; error: string } {
+  if (state.finished) {
+    return { ok: false, error: 'Typing sprint already finished.' };
+  }
+  if (!participants.includes(socketId)) {
+    return { ok: false, error: 'Not a participant in this sprint.' };
+  }
+  if (now >= state.endsAt) {
+    const ended = finalizeTypingSprint(state, participants, now);
+    return { ok: true, state: ended, finishedNow: true };
+  }
+
+  const existing = state.players[socketId] ?? emptyTypingProgress();
+  if (existing.finishedAt !== null) {
+    return { ok: true, state, finishedNow: false };
+  }
+
+  // Soft anti-paste guard: reject sudden single-event jumps larger than 28 characters
+  if (typedText.length - existing.typedChars > 28) {
+    return { ok: false, error: 'Paste is disabled during Speed Typing Sprint.' };
+  }
+
+  const elapsedMs = Math.max(250, now - state.startedAt);
+  const evaluated = evaluateTypingInput(state.prompt.text, typedText, elapsedMs);
+  const updatedPlayer: TypingPlayerProgress = {
+    typedChars: evaluated.typedChars,
+    correctChars: evaluated.correctChars,
+    progressPct: evaluated.progressPct,
+    wpm: evaluated.wpm,
+    accuracy: evaluated.accuracy,
+    finishedAt: evaluated.completed ? now : null,
+  };
+
+  const nextState: TypingSprintServerState = {
+    ...state,
+    players: {
+      ...state.players,
+      [socketId]: updatedPlayer,
+    },
+  };
+
+  const [sockA, sockB] = participants;
+  const bothFinished =
+    nextState.players[sockA]?.finishedAt !== null &&
+    nextState.players[sockB]?.finishedAt !== null;
+
+  if (bothFinished) {
+    return {
+      ok: true,
+      state: finalizeTypingSprint(nextState, participants, now),
+      finishedNow: true,
+    };
+  }
+
+  return { ok: true, state: nextState, finishedNow: false };
+}
+
+export function serializeTypingForSocket(
+  state: TypingSprintServerState,
+  socketId: string,
+  peerSocketId: string,
+): TypingSprintClientView {
+  let status: TypingSprintClientView['status'] = 'playing';
+  if (state.finished) {
+    if (state.winnerSocketId === socketId) status = 'won';
+    else if (state.winnerSocketId === peerSocketId) status = 'lost';
+    else status = 'draw';
+  }
+
+  return {
+    type: 'typing',
+    round: state.round,
+    promptText: state.prompt.text,
+    promptCategory: state.prompt.category,
+    startedAt: state.startedAt,
+    endsAt: state.endsAt,
+    durationMs: state.durationMs,
+    finished: state.finished,
+    status,
+    you: state.players[socketId] ?? emptyTypingProgress(),
+    stranger: state.players[peerSocketId] ?? emptyTypingProgress(),
+    score: {
+      you: state.scoresBySocket[socketId] ?? 0,
+      stranger: state.scoresBySocket[peerSocketId] ?? 0,
+    },
+  };
+}
+

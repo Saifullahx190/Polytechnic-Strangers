@@ -1,0 +1,817 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Ban,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Flag,
+  Lock,
+  LogOut,
+  MessageSquare,
+  Moon,
+  RefreshCw,
+  Shield,
+  ShieldOff,
+  Sun,
+  Users,
+} from 'lucide-react';
+import type { ThemeMode } from '../hooks/useTheme';
+
+interface AdminStats {
+  onlineUsers: number;
+  activeRooms: number;
+  activeBans: number;
+  totalReports: number;
+  uptimeSec: number;
+}
+
+interface AdminBanRecord {
+  ip: string;
+  reason: string;
+  source: 'auto_report' | 'strike_limit' | 'admin';
+  bannedAt: number;
+  expiresAt: number | null;
+}
+
+interface AdminReportMessage {
+  senderRole: 'reporter' | 'reported';
+  text: string;
+  timestamp: number;
+}
+
+interface AdminReportRecord {
+  id: string;
+  createdAt: number;
+  reason: string;
+  reportedIp: string;
+  isCurrentlyBanned: boolean;
+  lastMessages: AdminReportMessage[];
+}
+
+interface AdminOverview {
+  stats: AdminStats;
+  bans: AdminBanRecord[];
+  reports: AdminReportRecord[];
+}
+
+interface AdminDashboardProps {
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  onBackToApp: () => void;
+}
+
+function formatTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function formatExpiry(expiresAt: number | null): string {
+  if (expiresAt === null) return 'Permanent';
+  const remainingMs = expiresAt - Date.now();
+  if (remainingMs <= 0) return 'Expiring';
+  const totalMinutes = Math.ceil(remainingMs / 60_000);
+  if (totalMinutes < 60) return `${totalMinutes}m left`;
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  return mins > 0 ? `${hours}h ${mins}m left` : `${hours}h left`;
+}
+
+function formatSourceLabel(source: AdminBanRecord['source']): string {
+  if (source === 'auto_report') return '2-Report Auto';
+  if (source === 'strike_limit') return '3rd Strike';
+  return 'Admin';
+}
+
+export function AdminDashboard({
+  theme,
+  onToggleTheme,
+  onBackToApp,
+}: AdminDashboardProps) {
+  const [availability, setAvailability] = useState<
+    'checking' | 'disabled' | 'ready'
+  >('checking');
+  // Stored strictly in memory (never localStorage or sessionStorage)
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [loadingOverview, setLoadingOverview] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [expandedReportId, setExpandedReportId] = useState<string | null>(null);
+
+  // Manual ban form state
+  const [manualIp, setManualIp] = useState('');
+  const [manualDuration, setManualDuration] = useState<'24h' | 'permanent'>(
+    '24h',
+  );
+  const [manualReason, setManualReason] = useState('');
+  const [busyIp, setBusyIp] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/admin/status', { cache: 'no-store' })
+      .then((res) => {
+        if (!active) return;
+        if (res.status === 404) {
+          setAvailability('disabled');
+        } else if (res.ok) {
+          setAvailability('ready');
+        } else {
+          setAvailability('disabled');
+        }
+      })
+      .catch(() => {
+        if (active) setAvailability('disabled');
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const fetchOverview = useCallback(async (token: string) => {
+    setLoadingOverview(true);
+    try {
+      const res = await fetch('/api/admin/overview', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        cache: 'no-store',
+      });
+      if (res.status === 401 || res.status === 404) {
+        setSessionToken(null);
+        setOverview(null);
+        setAuthError(
+          res.status === 404
+            ? 'Admin moderation is disabled on this server.'
+            : 'Session expired. Please sign in again.',
+        );
+        return;
+      }
+      if (!res.ok) {
+        throw new Error('Failed to load moderation data');
+      }
+      const data = (await res.json()) as AdminOverview;
+      setOverview(data);
+      setActionError(null);
+    } catch {
+      setActionError('Could not refresh moderation stats. Please retry.');
+    } finally {
+      setLoadingOverview(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sessionToken) return;
+    fetchOverview(sessionToken);
+    const interval = window.setInterval(() => {
+      fetchOverview(sessionToken);
+    }, 10_000);
+    return () => window.clearInterval(interval);
+  }, [sessionToken, fetchOverview]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const secret = passwordInput.trim();
+    if (!secret) return;
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        error?: string;
+      };
+      if (res.status === 404) {
+        setAvailability('disabled');
+        return;
+      }
+      if (!res.ok || !body.token) {
+        setAuthError(body.error ?? 'Invalid admin password.');
+        return;
+      }
+      setPasswordInput('');
+      setSessionToken(body.token);
+    } catch {
+      setAuthError('Network error while authenticating.');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    const token = sessionToken;
+    setSessionToken(null);
+    setOverview(null);
+    if (!token) return;
+    try {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // Ignore logout network failures
+    }
+  };
+
+  const handleBanIp = async (
+    ip: string,
+    duration: '24h' | 'permanent',
+    reason?: string,
+  ) => {
+    if (!sessionToken) return;
+    setBusyIp(ip);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/admin/bans', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ ip, duration, reason }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setActionError(body.error ?? 'Could not apply IP ban.');
+        return;
+      }
+      setActionNotice(
+        `Banned ${ip} (${duration === 'permanent' ? 'Permanent' : '24 hours'}).`,
+      );
+      await fetchOverview(sessionToken);
+    } catch {
+      setActionError('Network error while banning IP.');
+    } finally {
+      setBusyIp(null);
+    }
+  };
+
+  const handleUnbanIp = async (ip: string) => {
+    if (!sessionToken) return;
+    setBusyIp(ip);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await fetch(`/api/admin/bans/${encodeURIComponent(ip)}`, {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${sessionToken}`,
+        },
+      });
+      if (!res.ok) {
+        setActionError('Could not unban IP address.');
+        return;
+      }
+      setActionNotice(`Unbanned ${ip}.`);
+      await fetchOverview(sessionToken);
+    } catch {
+      setActionError('Network error while unbanning IP.');
+    } finally {
+      setBusyIp(null);
+    }
+  };
+
+  const handleManualBanSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = manualIp.trim();
+    if (!cleaned) return;
+    await handleBanIp(
+      cleaned,
+      manualDuration,
+      manualReason.trim() || undefined,
+    );
+    setManualIp('');
+    setManualReason('');
+  };
+
+  return (
+    <div
+      data-testid="admin-dashboard"
+      className="min-h-dvh bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 flex flex-col"
+    >
+      {/* Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto h-14 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Shield className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+            <div className="flex items-center gap-1.5 text-sm min-w-0">
+              <span className="font-display font-semibold truncate">
+                Polytechnic Strangers
+              </span>
+              <span className="text-zinc-400">/</span>
+              <span className="text-zinc-600 dark:text-zinc-300 font-medium truncate">
+                Moderation
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {sessionToken && (
+              <button
+                type="button"
+                onClick={() => fetchOverview(sessionToken)}
+                disabled={loadingOverview}
+                className="min-h-[38px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${loadingOverview ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              aria-label="Toggle color theme"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4" />
+              ) : (
+                <Moon className="w-4 h-4" />
+              )}
+            </button>
+
+            {sessionToken && (
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="min-h-[38px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onBackToApp}
+              className="min-h-[38px] px-3 rounded-lg bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Chat App</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        {availability === 'checking' && (
+          <div className="max-w-md mx-auto mt-16 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
+            Checking moderation endpoint…
+          </div>
+        )}
+
+        {availability === 'disabled' && (
+          <div
+            data-testid="admin-unavailable"
+            className="max-w-md mx-auto mt-12 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-4"
+          >
+            <div className="flex items-center gap-2.5 text-amber-600 dark:text-amber-400">
+              <ShieldOff className="w-5 h-5 shrink-0" />
+              <h1 className="font-display text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                404 — Admin Panel Disabled
+              </h1>
+            </div>
+            <p className="text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              The private moderation console is turned off because{' '}
+              <code className="font-mono text-xs px-1.5 py-0.5 rounded bg-stone-100 dark:bg-zinc-800 text-zinc-800 dark:text-zinc-200">
+                ADMIN_SECRET
+              </code>{' '}
+              is not configured on the server. Set a strong secret in your
+              server <code className="font-mono text-xs">.env</code> file and
+              restart to enable access.
+            </p>
+            <button
+              type="button"
+              onClick={onBackToApp}
+              className="w-full min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold cursor-pointer"
+            >
+              Return to Polytechnic Strangers
+            </button>
+          </div>
+        )}
+
+        {availability === 'ready' && !sessionToken && (
+          <div
+            data-testid="admin-login-card"
+            className="max-w-md mx-auto mt-12 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 space-y-5"
+          >
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-teal-600 dark:text-teal-400">
+                <Lock className="w-4 h-4" />
+                <span className="text-xs font-semibold uppercase tracking-wider">
+                  Private Access
+                </span>
+              </div>
+              <h1 className="font-display text-xl font-bold">
+                Moderation Sign In
+              </h1>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Enter your server admin secret to review live reports and manage
+                IP bans.
+              </p>
+            </div>
+
+            {authError && (
+              <div
+                role="alert"
+                data-testid="admin-auth-error"
+                className="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="admin-secret-input"
+                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  Admin Password
+                </label>
+                <input
+                  id="admin-secret-input"
+                  data-testid="admin-secret-input"
+                  type="password"
+                  autoComplete="current-password"
+                  value={passwordInput}
+                  onChange={(e) => setPasswordInput(e.target.value)}
+                  placeholder="Enter ADMIN_SECRET"
+                  className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3.5 text-sm focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+
+              <button
+                type="submit"
+                data-testid="admin-login-submit"
+                disabled={authLoading || passwordInput.trim().length === 0}
+                className="w-full min-h-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 disabled:opacity-50 text-white text-sm font-semibold cursor-pointer transition-colors"
+              >
+                {authLoading ? 'Verifying…' : 'Unlock Moderation Console'}
+              </button>
+            </form>
+          </div>
+        )}
+
+        {availability === 'ready' && sessionToken && (
+          <div data-testid="admin-console-body" className="space-y-6">
+            {/* Feedback Alerts */}
+            {actionNotice && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-2"
+              >
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{actionNotice}</span>
+              </div>
+            )}
+            {actionError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 px-4 py-2.5 text-xs font-medium text-rose-700 dark:text-rose-300 flex items-center gap-2"
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+
+            {/* 4 Live KPI Metrics (Single-Elevation Grid, Tabular Numerals) */}
+            <section
+              aria-label="Live server statistics"
+              className="grid grid-cols-2 lg:grid-cols-4 gap-3"
+            >
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>Online Users</span>
+                  <Users className="w-4 h-4 text-emerald-500" />
+                </div>
+                <p
+                  data-testid="admin-stat-online"
+                  className="mt-2 font-mono text-2xl font-bold tabular-nums"
+                >
+                  {overview?.stats.onlineUsers ?? '—'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>Active Rooms</span>
+                  <MessageSquare className="w-4 h-4 text-teal-500" />
+                </div>
+                <p
+                  data-testid="admin-stat-rooms"
+                  className="mt-2 font-mono text-2xl font-bold tabular-nums"
+                >
+                  {overview?.stats.activeRooms ?? '—'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>Active IP Bans</span>
+                  <Ban className="w-4 h-4 text-rose-500" />
+                </div>
+                <p
+                  data-testid="admin-stat-bans"
+                  className="mt-2 font-mono text-2xl font-bold tabular-nums"
+                >
+                  {overview?.stats.activeBans ?? '—'}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                  <span>Recent Reports (24h)</span>
+                  <Flag className="w-4 h-4 text-amber-500" />
+                </div>
+                <p
+                  data-testid="admin-stat-reports"
+                  className="mt-2 font-mono text-2xl font-bold tabular-nums"
+                >
+                  {overview?.stats.totalReports ?? '—'}
+                </p>
+              </div>
+            </section>
+
+            {/* Main 2-Column Moderation Workspace */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left: Recent Reported Chat Snippets */}
+              <section className="lg:col-span-7 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+                <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+                  <h2 className="font-display text-sm font-semibold">
+                    Recent Reports (Last 20 Messages)
+                  </h2>
+                  <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                    {overview?.reports.length ?? 0} logged
+                  </span>
+                </div>
+
+                {!overview || overview.reports.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+                    No reports in the last 24 hours. Reported chat transcripts
+                    appear here temporarily in memory.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {overview.reports.map((rep) => {
+                      const isExpanded = expandedReportId === rep.id;
+                      const canBan =
+                        rep.reportedIp !== 'unknown' && !rep.isCurrentlyBanned;
+                      return (
+                        <div key={rep.id} className="p-4 space-y-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2 text-xs">
+                                <span className="font-semibold text-rose-600 dark:text-rose-400">
+                                  {rep.reason}
+                                </span>
+                                <span className="text-zinc-400">·</span>
+                                <span className="font-mono text-zinc-700 dark:text-zinc-300">
+                                  {rep.reportedIp}
+                                </span>
+                                {rep.isCurrentlyBanned && (
+                                  <span className="font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                    [BANNED]
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums">
+                                {formatTime(rep.createdAt)} ·{' '}
+                                {rep.lastMessages.length} msg
+                                {rep.lastMessages.length === 1 ? '' : 's'}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {canBan && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busyIp === rep.reportedIp}
+                                    onClick={() =>
+                                      handleBanIp(
+                                        rep.reportedIp,
+                                        '24h',
+                                        `Reported: ${rep.reason}`,
+                                      )
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 text-xs font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer whitespace-nowrap"
+                                  >
+                                    Ban 24h
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyIp === rep.reportedIp}
+                                    onClick={() =>
+                                      handleBanIp(
+                                        rep.reportedIp,
+                                        'permanent',
+                                        `Permanent ban: ${rep.reason}`,
+                                      )
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                                  >
+                                    Permanent
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedReportId(
+                                    isExpanded ? null : rep.id,
+                                  )
+                                }
+                                className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 dark:border-zinc-700 text-xs font-medium inline-flex items-center gap-1 hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+                              >
+                                <span>{isExpanded ? 'Hide' : 'Transcript'}</span>
+                                {isExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 p-3 space-y-1.5 max-h-64 overflow-y-auto">
+                              {rep.lastMessages.length === 0 ? (
+                                <p className="text-xs text-zinc-500">
+                                  No messages were sent before this report.
+                                </p>
+                              ) : (
+                                rep.lastMessages.map((m, idx) => (
+                                  <div
+                                    key={`${rep.id}_${idx}`}
+                                    className="text-xs flex items-baseline gap-2 leading-relaxed"
+                                  >
+                                    <span className="font-mono text-[10px] text-zinc-400 tabular-nums shrink-0">
+                                      {formatTime(m.timestamp)}
+                                    </span>
+                                    <span
+                                      className={`font-semibold shrink-0 ${
+                                        m.senderRole === 'reported'
+                                          ? 'text-rose-600 dark:text-rose-400'
+                                          : 'text-teal-700 dark:text-teal-400'
+                                      }`}
+                                    >
+                                      {m.senderRole === 'reported'
+                                        ? 'Reported:'
+                                        : 'Reporter:'}
+                                    </span>
+                                    <span className="break-words text-zinc-800 dark:text-zinc-200">
+                                      {m.text}
+                                    </span>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Right: Active IP Bans + Manual IP Ban */}
+              <section className="lg:col-span-5 space-y-4">
+                {/* Manual Ban Form */}
+                <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+                  <h2 className="font-display text-sm font-semibold">
+                    Quick IP Ban
+                  </h2>
+                  <form onSubmit={handleManualBanSubmit} className="space-y-2.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        data-testid="admin-manual-ip-input"
+                        value={manualIp}
+                        onChange={(e) => setManualIp(e.target.value)}
+                        placeholder="IPv4 or IPv6 (e.g. 203.0.113.42)"
+                        className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs font-mono focus:outline-none focus:border-teal-600"
+                      />
+                      <select
+                        value={manualDuration}
+                        onChange={(e) =>
+                          setManualDuration(
+                            e.target.value === 'permanent'
+                              ? 'permanent'
+                              : '24h',
+                          )
+                        }
+                        aria-label="Ban duration"
+                        className="min-h-[40px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-2.5 text-xs font-medium"
+                      >
+                        <option value="24h">24 Hours</option>
+                        <option value="permanent">Permanent</option>
+                      </select>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={manualReason}
+                        onChange={(e) => setManualReason(e.target.value)}
+                        placeholder="Optional reason"
+                        maxLength={140}
+                        className="flex-1 min-w-0 min-h-[40px] rounded-lg border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs focus:outline-none focus:border-teal-600"
+                      />
+                      <button
+                        type="submit"
+                        data-testid="admin-manual-ban-btn"
+                        disabled={!manualIp.trim() || busyIp !== null}
+                        className="min-h-[40px] px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        Ban IP
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* Active IP Bans List */}
+                <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+                  <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+                    <h2 className="font-display text-sm font-semibold">
+                      Active IP Bans
+                    </h2>
+                    <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {overview?.bans.length ?? 0} active
+                    </span>
+                  </div>
+
+                  {!overview || overview.bans.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                      No active IP bans right now.
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-zinc-200 dark:divide-zinc-800">
+                      {overview.bans.map((ban) => (
+                        <div
+                          key={ban.ip}
+                          data-testid={`admin-ban-row-${ban.ip}`}
+                          className="p-3.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="font-mono font-semibold truncate">
+                                {ban.ip}
+                              </span>
+                              <span className="text-zinc-400">·</span>
+                              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                                {formatSourceLabel(ban.source)}
+                              </span>
+                            </div>
+                            <p className="text-xs text-zinc-600 dark:text-zinc-400 truncate">
+                              {ban.reason}
+                            </p>
+                            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-mono tabular-nums inline-flex items-center gap-1">
+                              <Clock className="w-3 h-3" />
+                              <span>{formatExpiry(ban.expiresAt)}</span>
+                            </p>
+                          </div>
+
+                          <button
+                            type="button"
+                            data-testid={`admin-unban-btn-${ban.ip}`}
+                            disabled={busyIp === ban.ip}
+                            onClick={() => handleUnbanIp(ban.ip)}
+                            className="min-h-[34px] px-3 rounded-lg border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Unban
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

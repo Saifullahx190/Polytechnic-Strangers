@@ -1,10 +1,15 @@
 import type {
+  ChatMode,
   Department,
   Interest,
   MatchInfo,
   MatchPreferences,
 } from './constants.ts';
 import { ANY_INSTITUTE } from './institutes.ts';
+
+export function resolveChatMode(prefs: MatchPreferences): ChatMode {
+  return prefs.chatMode === 'study' ? 'study' : 'adda';
+}
 
 export interface QueueEntry {
   socketId: string;
@@ -36,6 +41,7 @@ export function computeSharedInterests(
 
 export function hasStrictPreference(prefs: MatchPreferences): boolean {
   return (
+    resolveChatMode(prefs) === 'study' ||
     (prefs.matchMode === 'same_institute' &&
       prefs.institute !== ANY_INSTITUTE) ||
     (prefs.matchMode === 'same_department' &&
@@ -48,6 +54,10 @@ function isExactPairCompatible(
   a: MatchPreferences,
   b: MatchPreferences,
 ): boolean {
+  if (resolveChatMode(a) !== resolveChatMode(b)) {
+    return false;
+  }
+
   if (a.matchMode === 'same_institute' && a.institute !== ANY_INSTITUTE) {
     if (b.institute !== a.institute) return false;
   }
@@ -81,6 +91,10 @@ export function arePreferencesCompatible(
 export function scorePair(a: QueueEntry, b: QueueEntry): number {
   let score = 0;
 
+  if (resolveChatMode(a.prefs) === resolveChatMode(b.prefs)) {
+    score += 25;
+  }
+
   if (
     a.prefs.institute !== ANY_INSTITUTE &&
     a.prefs.institute === b.prefs.institute
@@ -107,9 +121,16 @@ export function scorePair(a: QueueEntry, b: QueueEntry): number {
 
 function buildFallbackNote(
   self: MatchPreferences,
+  peer: MatchPreferences,
   isFallback: boolean,
 ): string | null {
   if (!isFallback) return null;
+  if (
+    resolveChatMode(self) === 'study' &&
+    resolveChatMode(peer) !== 'study'
+  ) {
+    return 'No Study / DUET peer found in 8s · Matched with an available student';
+  }
   if (
     self.matchMode === 'same_institute' &&
     self.institute !== ANY_INSTITUTE
@@ -151,9 +172,13 @@ export function buildMatchInfo(
     hasStrictPreference(self) &&
     !isExactPairCompatible(self, peer);
 
+  const selfMode = resolveChatMode(self);
+  const peerMode = resolveChatMode(peer);
+
   return {
     roomId,
     isDirectChat,
+    chatMode: selfMode === 'study' && peerMode === 'study' ? 'study' : 'adda',
     strangerInstitute: peer.institute !== ANY_INSTITUTE ? peer.institute : null,
     matchedInstitute,
     strangerDepartment:
@@ -162,7 +187,7 @@ export function buildMatchInfo(
     matchedDepartment,
     sharedInterests,
     isFallbackMatch: userNeededFallback,
-    fallbackNote: buildFallbackNote(self, userNeededFallback),
+    fallbackNote: buildFallbackNote(self, peer, userNeededFallback),
   };
 }
 

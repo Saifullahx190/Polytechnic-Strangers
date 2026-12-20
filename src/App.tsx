@@ -29,6 +29,15 @@ import {
   type VibeStampId,
 } from './shared/chemistry';
 import { sanitizeNickname, validateMessageText } from './shared/validation';
+import {
+  markMessagesSeenUpTo,
+  reconcileIncomingMessage,
+} from './shared/receipts';
+import {
+  getDepartmentAccent,
+  getShortDepartmentName,
+} from './shared/departmentTheme';
+import { resolveSponsorConfig } from './shared/sponsor';
 import { useTheme } from './hooks/useTheme';
 import { useLanguage } from './hooks/useLanguage';
 import {
@@ -48,6 +57,7 @@ import {
   saveFriends,
 } from './utils/localStorageVault';
 import { exportChatAsPng } from './utils/chatImageExport';
+import { exportStoryCardPng } from './utils/storyCardExport';
 import { LandingScreen } from './components/LandingScreen';
 import { MatchingScreen } from './components/MatchingScreen';
 import {
@@ -60,11 +70,16 @@ import { SafetyHelpModal } from './components/SafetyHelpModal';
 import { ReportModal } from './components/ReportModal';
 import { FriendsDrawer } from './components/FriendsDrawer';
 import { SavedChatsDrawer } from './components/SavedChatsDrawer';
+import { AdminDashboard } from './components/AdminDashboard';
 
 const SOUND_STORAGE_KEY = 'ps_sound_enabled';
 const TURNSTILE_SITE_KEY = (
   import.meta.env.VITE_TURNSTILE_SITE_KEY ?? ''
 ).trim();
+const SPONSOR_CONFIG = resolveSponsorConfig(
+  import.meta.env.VITE_SPONSOR_NAME,
+  import.meta.env.VITE_SPONSOR_URL,
+);
 
 function getInitialSoundEnabled(): boolean {
   if (typeof window === 'undefined') return true;
@@ -80,11 +95,24 @@ function getInitialSoundEnabled(): boolean {
 export default function App() {
   const { theme, toggleTheme } = useTheme();
   const { lang, toggleLang } = useLanguage();
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' && window.location.pathname === '/admin',
+  );
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setIsAdminRoute(window.location.pathname === '/admin');
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   const [screen, setScreen] = useState<AppScreen>('landing');
   const [onlineCount, setOnlineCount] = useState<number>(1);
   const [campusPulse, setCampusPulse] = useState<CampusPulsePayload>({
     topDepartments: [],
+    topInstitutes: [],
     totalActive: 1,
   });
   const [isSocketConnected, setIsSocketConnected] = useState<boolean>(false);
@@ -172,6 +200,8 @@ export default function App() {
   const friendsRef = useRef<FriendRecord[]>(friends);
   const turnstileTokenRef = useRef<string | null>(turnstileToken);
   const roomGameRef = useRef<RoomGameClientView | null>(roomGame);
+  const sessionStartedAtRef = useRef<number>(Date.now());
+  const sessionGameWinsRef = useRef<number>(0);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -234,6 +264,8 @@ export default function App() {
   }, []);
 
   const resetActiveRoomState = useCallback((nextMatchInfo: MatchInfo | null) => {
+    sessionStartedAtRef.current = Date.now();
+    sessionGameWinsRef.current = 0;
     setMatchInfo(nextMatchInfo);
     setMessages([]);
     setMessageCounts({ you: 0, stranger: 0 });
@@ -255,6 +287,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (isAdminRoute) return;
     const socket = io({
       path: '/socket.io',
       transports: ['websocket', 'polling'],
@@ -286,6 +319,14 @@ export default function App() {
       setIsSocketConnected(false);
     });
 
+    socket.on('connect_error', (err: Error) => {
+      setIsSocketConnected(false);
+      if (err?.message && /access suspended|banned/i.test(err.message)) {
+        setScreen('landing');
+        setQueueError(err.message);
+      }
+    });
+
     socket.on('stats:online', (payload: { onlineCount?: number }) => {
       if (typeof payload?.onlineCount === 'number') {
         setOnlineCount(Math.max(1, payload.onlineCount));
@@ -296,6 +337,9 @@ export default function App() {
       if (payload && Array.isArray(payload.topDepartments)) {
         setCampusPulse({
           topDepartments: payload.topDepartments,
+          topInstitutes: Array.isArray(payload.topInstitutes)
+            ? payload.topInstitutes
+            : [],
           totalActive: Math.max(1, payload.totalActive ?? 1),
         });
       }
@@ -346,10 +390,7 @@ export default function App() {
     });
 
     socket.on('chat:message', (incoming: ChatMessage) => {
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === incoming.id)) return prev;
-        return [...prev, incoming];
-      });
+      setMessages((prev) => reconcileIncomingMessage(prev, incoming));
       if (incoming.kind === 'stamp') {
         if (incoming.sender === 'stranger') setStrangerTyping(false);
         playStampSound(soundEnabledRef.current);
@@ -359,6 +400,14 @@ export default function App() {
       ) {
         if (incoming.sender === 'stranger') setStrangerTyping(false);
         playMessageSound(soundEnabledRef.current);
+      }
+    });
+
+    socket.on('message_seen', (payload: { upToMessageId?: string }) => {
+      if (typeof payload?.upToMessageId === 'string') {
+        setMessages((prev) =>
+          markMessagesSeenUpTo(prev, payload.upToMessageId as string),
+        );
       }
     });
 
@@ -444,9 +493,31 @@ export default function App() {
         setGameDrawerOpen(false);
         return;
       }
-      const hadNoGame = roomGameRef.current === null;
-      const switchedType =
-        roomGameRef.current !== null && roomGameRef.current.type !== state.type;
+      const prev = roomGameRef.current;
+      const hadNoGame = prev === null;
+      const switchedType = prev !== null && prev.type !== state.type;
+
+      // Track anonymous mini-game wins for the 9:16 Adda Summary Story Card
+      const wonTtt =
+        state.type === 'tictactoe' &&
+        state.status === 'won' &&
+        (prev?.type !== 'tictactoe' ||
+          prev.status !== 'won' ||
+          prev.round !== state.round);
+      const wonTrivia =
+        state.type === 'trivia' &&
+        state.finished &&
+        state.score.you > state.score.stranger &&
+        (prev?.type !== 'trivia' || !prev.finished || prev.round !== state.round);
+      const wonTyping =
+        state.type === 'typing' &&
+        state.finished &&
+        state.status === 'won' &&
+        (prev?.type !== 'typing' || !prev.finished || prev.round !== state.round);
+      if (wonTtt || wonTrivia || wonTyping) {
+        sessionGameWinsRef.current += 1;
+      }
+
       setRoomGame(state);
       if (hadNoGame || switchedType) {
         setSketchpadOpen(false);
@@ -564,11 +635,31 @@ export default function App() {
       }
     });
 
+    socket.on(
+      'chat:banned',
+      (payload: {
+        reason?: string;
+        expiresAt?: number | null;
+        permanent?: boolean;
+      }) => {
+        resetActiveRoomState(null);
+        setScreen('landing');
+        const reason = payload?.reason || 'policy violation';
+        const suffix =
+          payload?.permanent || payload?.expiresAt === null
+            ? 'permanently suspended'
+            : typeof payload?.expiresAt === 'number'
+              ? `temporarily suspended until ${new Date(payload.expiresAt).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
+              : 'temporarily suspended';
+        setQueueError(`Access ${suffix}: ${reason}.`);
+      },
+    );
+
     return () => {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, []);
+  }, [isAdminRoute, resetActiveRoomState]);
 
   const enterMatchmaking = useCallback(() => {
     resetActiveRoomState(null);
@@ -606,9 +697,33 @@ export default function App() {
         return false;
       }
 
-      const clientMessageId = `m_${Date.now()}_${Math.random()
+      const now = Date.now();
+      const clientMessageId = `m_${now}_${Math.random()
         .toString(36)
         .slice(2, 8)}`;
+
+      // Optimistically render outgoing message with 'sent' (✓) until server confirms 'delivered' (✓✓)
+      setMessages((prev) => {
+        const replyTarget = replyToId
+          ? prev.find((m) => m.id === replyToId)
+          : undefined;
+        const optimistic: ChatMessage = {
+          id: clientMessageId,
+          sender: 'you',
+          text: check.text,
+          timestamp: now,
+          replyTo: replyTarget
+            ? {
+                id: replyTarget.id,
+                sender: replyTarget.sender,
+                text: replyTarget.text.slice(0, 120),
+              }
+            : undefined,
+          reactions: {},
+          deliveryStatus: 'sent',
+        };
+        return reconcileIncomingMessage(prev, optimistic);
+      });
 
       socketRef.current?.emit('chat:message', {
         clientMessageId,
@@ -628,6 +743,10 @@ export default function App() {
     socketRef.current?.emit('chat:react', { messageId, emoji });
   }, []);
 
+  const handleMarkSeen = useCallback((lastMessageId: string) => {
+    socketRef.current?.emit('message_seen', { lastMessageId });
+  }, []);
+
   const handleTriggerIcebreaker = useCallback(() => {
     socketRef.current?.emit('chat:icebreaker');
   }, []);
@@ -641,11 +760,14 @@ export default function App() {
     setRevealState('declined');
   }, []);
 
-  const handleStartGame = useCallback((gameType: 'tictactoe' | 'trivia') => {
-    setSketchpadOpen(false);
-    setGameDrawerOpen(true);
-    socketRef.current?.emit('game:start', { gameType });
-  }, []);
+  const handleStartGame = useCallback(
+    (gameType: 'tictactoe' | 'trivia' | 'typing') => {
+      setSketchpadOpen(false);
+      setGameDrawerOpen(true);
+      socketRef.current?.emit('game:start', { gameType });
+    },
+    [],
+  );
 
   const handleTicTacToeMove = useCallback((cellIndex: number) => {
     socketRef.current?.emit('game:ttt_move', { cellIndex });
@@ -653,6 +775,10 @@ export default function App() {
 
   const handleTriviaAnswer = useCallback((optionIndex: number) => {
     socketRef.current?.emit('game:trivia_answer', { optionIndex });
+  }, []);
+
+  const handleTypingProgress = useCallback((typedText: string) => {
+    socketRef.current?.emit('game:typing_progress', { typedText });
   }, []);
 
   const handleGameRematch = useCallback(() => {
@@ -762,6 +888,40 @@ export default function App() {
     }
   }, [messages, currentContextLine, theme]);
 
+  const handleExportStoryCard = useCallback(() => {
+    const dept =
+      matchInfo?.matchedDepartment ||
+      matchInfo?.strangerDepartment ||
+      preferences.department;
+    const accent = getDepartmentAccent(dept);
+    const messagesExchanged = Math.max(
+      messageCounts.you + messageCounts.stranger,
+      messages.filter((m) => m.sender !== 'system').length,
+    );
+    const ok = exportStoryCardPng({
+      durationMs: Math.max(1000, Date.now() - sessionStartedAtRef.current),
+      messagesExchanged,
+      chemistryPoints: chemistry.points,
+      miniGameWins: sessionGameWinsRef.current,
+      chatMode: matchInfo?.chatMode ?? preferences.chatMode ?? 'adda',
+      departmentLabel:
+        dept !== 'Any Department' ? getShortDepartmentName(dept) : null,
+      accentHex: accent.swatchHex,
+    });
+    if (ok) {
+      setActionFeedback('9:16 Story Card downloaded!');
+    } else {
+      setChatError('Could not create 9:16 Story Card right now.');
+    }
+  }, [
+    matchInfo,
+    messages,
+    messageCounts,
+    chemistry.points,
+    preferences.department,
+    preferences.chatMode,
+  ]);
+
   const handleRenameFriend = useCallback((token: string, nickname: string) => {
     const cleaned = sanitizeNickname(nickname, 'Campus Friend');
     setFriends((prev) =>
@@ -796,6 +956,19 @@ export default function App() {
     () => friends.filter((f) => friendOnlineMap[f.token]).length,
     [friends, friendOnlineMap],
   );
+
+  if (isAdminRoute) {
+    return (
+      <AdminDashboard
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onBackToApp={() => {
+          window.history.pushState({}, '', '/');
+          setIsAdminRoute(false);
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -852,6 +1025,7 @@ export default function App() {
           vibeCooldownUntil={vibeCooldownUntil}
           onPostVibe={handlePostVibe}
           onClearVibeError={() => setVibeError(null)}
+          sponsor={SPONSOR_CONFIG}
         />
       )}
 
@@ -865,6 +1039,7 @@ export default function App() {
           onToggleLang={toggleLang}
           preferences={preferences}
           onCancel={handleCancelMatching}
+          sponsor={SPONSOR_CONFIG}
         />
       )}
 
@@ -894,6 +1069,7 @@ export default function App() {
           onSendMessage={handleSendMessage}
           onTypingChange={handleTypingChange}
           onReact={handleReact}
+          onMarkSeen={handleMarkSeen}
           onNextStranger={handleNextStranger}
           onOpenReportModal={() => setReportModalOpen(true)}
           onBlockStranger={handleBlockStranger}
@@ -913,6 +1089,7 @@ export default function App() {
           }}
           onSaveChatLocally={handleSaveChatLocally}
           onSaveChatAsPicture={handleSaveChatAsPicture}
+          onExportStoryCard={handleExportStoryCard}
           remainingDailySaves={remainingDailySaves}
           actionFeedback={actionFeedback}
           onDismissActionFeedback={() => setActionFeedback(null)}
@@ -934,6 +1111,7 @@ export default function App() {
           onStartGame={handleStartGame}
           onTicTacToeMove={handleTicTacToeMove}
           onTriviaAnswer={handleTriviaAnswer}
+          onTypingProgress={handleTypingProgress}
           onGameRematch={handleGameRematch}
           onCloseGameForRoom={handleCloseGameForRoom}
           lang={lang}

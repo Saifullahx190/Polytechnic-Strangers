@@ -40,6 +40,10 @@ export const MATCH_MODES = ['any', 'same_department', 'same_institute'] as const
 
 export type MatchMode = (typeof MATCH_MODES)[number];
 
+export const CHAT_MODES = ['adda', 'study'] as const;
+
+export type ChatMode = (typeof CHAT_MODES)[number];
+
 export const QUICK_REACTIONS = ['👍', '😂', '❤️', '🔥', '😮', '👏'] as const;
 
 export type QuickReaction = (typeof QUICK_REACTIONS)[number];
@@ -56,12 +60,14 @@ export type ReportReason = (typeof REPORT_REASONS)[number];
 export const MAX_INTERESTS = 5;
 export const MAX_MESSAGE_LENGTH = 1000;
 export const FALLBACK_MATCH_MS = 5000;
+export const STUDY_FALLBACK_MATCH_MS = 8000;
 export const FRIEND_UNLOCK_THRESHOLD = 10;
 export const MAX_REPORT_MESSAGES = 20;
 export const MAX_DAILY_SAVES = 5;
 export const SAVED_CHAT_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 export interface MatchPreferences {
+  chatMode?: ChatMode;
   matchMode: MatchMode;
   institute: string;
   department: Department;
@@ -70,6 +76,7 @@ export interface MatchPreferences {
 }
 
 export const DEFAULT_PREFERENCES: MatchPreferences = {
+  chatMode: 'adda',
   matchMode: 'any',
   institute: ANY_INSTITUTE,
   department: 'Any Department',
@@ -80,6 +87,7 @@ export const DEFAULT_PREFERENCES: MatchPreferences = {
 export interface MatchInfo {
   roomId: string;
   isDirectChat?: boolean;
+  chatMode?: ChatMode;
   strangerInstitute: string | null;
   matchedInstitute: string | null;
   strangerDepartment: Department | null;
@@ -101,6 +109,8 @@ export interface MessageReactions {
   stranger?: QuickReaction;
 }
 
+export type DeliveryStatus = 'sent' | 'delivered' | 'seen';
+
 export interface ChatMessage {
   id: string;
   sender: 'you' | 'stranger' | 'system';
@@ -111,6 +121,9 @@ export interface ChatMessage {
   timestamp: number;
   replyTo?: ReplySnippet;
   reactions: MessageReactions;
+  deliveryStatus?: DeliveryStatus;
+  flaggedBlur?: boolean;
+  blurReason?: string | null;
 }
 
 export interface CampusRevealProfile {
@@ -135,6 +148,8 @@ export interface SafetyWarningPayload {
   strikes: number;
   maxStrikes: number;
   cooldownUntil: number | null;
+  action?: 'warning' | 'cooldown' | 'ip_ban';
+  bannedUntil?: number | null;
 }
 
 export interface FriendRecord {
