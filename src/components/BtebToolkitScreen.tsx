@@ -57,6 +57,7 @@ interface BtebToolkitScreenProps {
   defaultShift: Shift;
   initialTab?: ToolkitTab;
   onBackToHome: () => void;
+  onFlexCardExported?: (institute?: string) => void;
 }
 
 const EMPTY_SEMESTERS: readonly string[] = ['', '', '', '', '', '', '', ''];
@@ -81,6 +82,7 @@ export function BtebToolkitScreen({
   defaultShift,
   initialTab = 'cgpa',
   onBackToHome,
+  onFlexCardExported,
 }: BtebToolkitScreenProps) {
   const s = getUiStrings(lang);
 
@@ -165,8 +167,10 @@ export function BtebToolkitScreen({
       });
       if (result === 'shared') {
         setExportFeedback(s.toolkitCardSharedNotice);
+        onFlexCardExported?.(cardInstitute);
       } else if (result === 'downloaded') {
         setExportFeedback(s.toolkitCardSavedNotice);
+        onFlexCardExported?.(cardInstitute);
       }
     } finally {
       setExporting(false);
@@ -186,8 +190,10 @@ export function BtebToolkitScreen({
       });
       if (result === 'shared') {
         setExportFeedback(s.toolkitCardSharedNotice);
+        onFlexCardExported?.(flexConfig.institute);
       } else if (result === 'downloaded') {
         setExportFeedback(s.toolkitCardSavedNotice);
+        onFlexCardExported?.(flexConfig.institute);
       }
     } finally {
       setExporting(false);

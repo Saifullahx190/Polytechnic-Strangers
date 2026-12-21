@@ -1,3 +1,26 @@
+import type {
+  ReflexClientView,
+  ReflexServerState,
+  RpsClientView,
+  RpsServerState,
+  WyrClientView,
+  WyrServerState,
+} from './arcadeGames.ts';
+import type {
+  HangmanClientView,
+  HangmanServerState,
+  PictionaryClientView,
+  PictionaryServerState,
+} from './creativeGames.ts';
+import type {
+  VivaDuelClientView,
+  VivaDuelServerState,
+} from './vivaDuel.ts';
+
+export * from './arcadeGames.ts';
+export * from './creativeGames.ts';
+export * from './vivaDuel.ts';
+
 export type TicTacToeSymbol = 'X' | 'O';
 export type TicTacToeCell = TicTacToeSymbol | null;
 
@@ -210,21 +233,39 @@ export type RoomGameType =
   | 'trivia'
   | 'typing'
   | 'truth_or_dare'
-  | 'vibe_check';
+  | 'vibe_check'
+  | 'rps'
+  | 'reflex'
+  | 'wyr'
+  | 'pictionary'
+  | 'hangman'
+  | 'viva';
 
 export type RoomGameServerState =
   | TicTacToeServerState
   | TriviaServerState
   | TypingSprintServerState
   | TruthOrDareServerState
-  | VibeCheckServerState;
+  | VibeCheckServerState
+  | RpsServerState
+  | ReflexServerState
+  | WyrServerState
+  | PictionaryServerState
+  | HangmanServerState
+  | VivaDuelServerState;
 
 export type RoomGameClientView =
   | TicTacToeClientView
   | TriviaClientView
   | TypingSprintClientView
   | TruthOrDareClientView
-  | VibeCheckClientView;
+  | VibeCheckClientView
+  | RpsClientView
+  | ReflexClientView
+  | WyrClientView
+  | PictionaryClientView
+  | HangmanClientView
+  | VivaDuelClientView;
 
 export const TRIVIA_QUESTIONS_PER_MATCH = 5;
 export const TYPING_SPRINT_DURATION_MS = 20_000;

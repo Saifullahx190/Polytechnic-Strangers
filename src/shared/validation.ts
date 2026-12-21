@@ -17,6 +17,7 @@ import {
   type Shift,
 } from './constants.ts';
 import { ANY_INSTITUTE, sanitizeInstituteName } from './institutes.ts';
+import { sanitizeDivisionPreference } from './divisions.ts';
 
 export function sanitizePreferences(input: unknown): MatchPreferences {
   if (!input || typeof input !== 'object') {
@@ -38,6 +39,7 @@ export function sanitizePreferences(input: unknown): MatchPreferences {
       : 'any';
 
   const institute: string = sanitizeInstituteName(raw.institute);
+  const division = sanitizeDivisionPreference(raw.division);
 
   const department: Department =
     typeof raw.department === 'string' &&
@@ -69,6 +71,7 @@ export function sanitizePreferences(input: unknown): MatchPreferences {
     chatMode,
     matchMode,
     institute,
+    division,
     department,
     shift,
     interests,

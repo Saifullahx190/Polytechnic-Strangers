@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -5,6 +6,7 @@ import {
   ChevronDown,
   CloudRain,
   Coffee,
+  Compass,
   ExternalLink,
   FileText,
   GraduationCap,
@@ -12,8 +14,8 @@ import {
   Moon,
   ShieldCheck,
   Sun,
-  Trophy,
   Users,
+  Vibrate,
   X,
 } from 'lucide-react';
 import {
@@ -42,8 +44,13 @@ import type { ThemeMode } from '../hooks/useTheme';
 import { InstituteSelector } from './InstituteSelector';
 import { TurnstileWidget } from './TurnstileWidget';
 import { CampusVibeTicker } from './CampusVibeTicker';
+import { CampusChampionshipCard } from './CampusChampionshipCard';
 import { DailyPollCard } from './DailyPollCard';
 import { PWAInstallButton } from './PWAInstallButton';
+import { BlueprintLazyFallback } from './BlueprintLazyFallback';
+import { getDivisionMeta, type BangladeshDivisionId } from '../shared/divisions';
+
+const LazyBangladeshPulseMap = lazy(() => import('./BangladeshPulseMap'));
 
 interface LandingScreenProps {
   onlineCount: number;
@@ -90,13 +97,15 @@ interface LandingScreenProps {
   inviteWelcomeInstitute: string | null;
   onDismissInviteWelcome: () => void;
   campusInviteToast: string | null;
-  onShareCampusInvite: () => void;
+  onShareCampusInvite: (institute?: string) => void;
   onOpenTransparency: () => void;
   confessionsCount: number;
   onOpenConfessions: () => void;
   tongActiveCount: number;
   onOpenTongAdda: () => void;
   onOpenToolkit: () => void;
+  hapticsEnabled: boolean;
+  onToggleHaptics: () => void;
   sponsor?: SponsorConfig | null;
 }
 
@@ -152,6 +161,8 @@ export function LandingScreen({
   tongActiveCount,
   onOpenTongAdda,
   onOpenToolkit,
+  hapticsEnabled,
+  onToggleHaptics,
   sponsor = null,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
@@ -230,7 +241,11 @@ export function LandingScreen({
               <span>
                 {isSocketConnected ? (
                   <>
-                    {onlineCount} {s.onlineShort}
+                    {onlineCount}
+                    <span className="hidden min-[360px]:inline">
+                      {' '}
+                      {s.onlineShort}
+                    </span>
                     <span className="hidden min-[430px]:inline">
                       {lang === 'en' ? ' Now' : ''}
                     </span>
@@ -254,6 +269,35 @@ export function LandingScreen({
               {lang === 'en' ? 'বাং' : 'EN'}
             </button>
 
+            {/* Subtle Haptics Feedback Toggle (default ON, silently ignored on unsupported browsers) */}
+            <button
+              type="button"
+              onClick={onToggleHaptics}
+              data-testid="landing-haptics-toggle"
+              aria-pressed={hapticsEnabled}
+              aria-label={
+                hapticsEnabled
+                  ? 'Disable haptic vibration feedback'
+                  : 'Enable haptic vibration feedback'
+              }
+              title={
+                hapticsEnabled
+                  ? lang === 'bn'
+                    ? 'হ্যাপটিক ভাইব্রেশন: চালু'
+                    : 'Haptic feedback: ON'
+                  : lang === 'bn'
+                    ? 'হ্যাপটিক ভাইব্রেশন: বন্ধ'
+                    : 'Haptic feedback: OFF'
+              }
+              className={`min-h-[44px] min-w-[38px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl border transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0 ${
+                hapticsEnabled
+                  ? 'border-teal-500/35 bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/15'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800'
+              }`}
+            >
+              <Vibrate className="w-4 h-4" aria-hidden="true" />
+            </button>
+
             <button
               type="button"
               onClick={onToggleTheme}
@@ -263,7 +307,7 @@ export function LandingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[44px] min-w-[40px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-5 h-5" />
@@ -481,92 +525,57 @@ export function LandingScreen({
               </div>
             </div>
 
-            {/* Live "Top Active Polytechnics" Anonymized Top-5 Campus Leaderboard */}
-            <div
-              data-testid="campus-leaderboard"
-              aria-live="polite"
-              className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white/80 dark:bg-zinc-900/75 backdrop-blur-md px-4 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-800 dark:text-zinc-200">
-                  <Trophy
-                    className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>{s.leaderboardTitle}</span>
-                </span>
-                <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                  Live Top 5
-                </span>
-              </div>
+            {/* Live Daily / Weekly "Campus Championship" & Department Battle */}
+            <CampusChampionshipCard
+              campusPulse={campusPulse}
+              selectedInstitute={preferences.institute}
+              lang={lang}
+              rallyToast={campusInviteToast}
+              onSelectInstitute={(institute) =>
+                onChangePreferences({
+                  ...preferences,
+                  institute,
+                })
+              }
+              onRallyCampus={(inst) => onShareCampusInvite(inst)}
+            />
 
-              {campusPulse.topInstitutes.length > 0 ? (
-                <ol className="space-y-1.5">
-                  {campusPulse.topInstitutes.map((item) => {
-                    const isSelected = preferences.institute === item.institute;
-                    return (
-                      <li key={item.institute}>
-                        <button
-                          type="button"
-                          data-testid={`leaderboard-row-${item.rank}`}
-                          onClick={() =>
-                            onChangePreferences({
-                              ...preferences,
-                              institute: item.institute,
-                            })
-                          }
-                          title={`Filter by ${item.institute}`}
-                          className={`w-full text-left rounded-xl px-2.5 py-2 border transition-all active:scale-[0.99] cursor-pointer space-y-1 ${
-                            isSelected
-                              ? 'border-teal-500/50 bg-teal-50/70 dark:bg-teal-950/35'
-                              : 'border-zinc-200/60 dark:border-zinc-800/70 bg-stone-50/60 dark:bg-zinc-950/50 hover:border-zinc-300 dark:hover:border-zinc-700'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`font-mono text-[11px] font-bold w-5 text-center shrink-0 ${
-                                  item.rank === 1
-                                    ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-zinc-500 dark:text-zinc-400'
-                                }`}
-                              >
-                                #{item.rank}
-                              </span>
-                              <span className="font-medium text-zinc-800 dark:text-zinc-100 truncate">
-                                {item.institute}
-                              </span>
-                            </span>
-                            <span className="font-mono text-[11px] font-semibold text-teal-700 dark:text-teal-400 tabular-nums shrink-0">
-                              {item.count}
-                            </span>
-                          </div>
-                          <div className="h-1 w-full rounded-full bg-zinc-200/80 dark:bg-zinc-800 overflow-hidden">
-                            <div
-                              className={`h-full w-full origin-left rounded-full transition-transform duration-300 ${
-                                item.rank === 1
-                                  ? 'bg-gradient-to-r from-amber-500 to-teal-500'
-                                  : 'bg-teal-500/80 dark:bg-teal-400/75'
-                              }`}
-                              style={{
-                                transform: `scaleX(${Math.max(0.08, item.sharePct / 100)})`,
-                              }}
-                            />
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ol>
-              ) : (
-                <p
-                  data-testid="leaderboard-empty"
-                  className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed"
-                >
-                  {s.leaderboardEmpty}
-                </p>
-              )}
-            </div>
+            {/* Lazy-Loaded Pure Inline SVG Bangladesh 8-Division Pulse Map */}
+            <Suspense
+              fallback={
+                <BlueprintLazyFallback
+                  variant="inline"
+                  label={
+                    lang === 'bn'
+                      ? 'বাংলাদেশ পালস ম্যাপ লোড হচ্ছে…'
+                      : 'Loading Bangladesh Pulse Map…'
+                  }
+                />
+              }
+            >
+              <LazyBangladeshPulseMap
+                lang={lang}
+                divisionPulse={campusPulse.divisionPulse}
+                activeDivisionFilter={preferences.division ?? 'any'}
+                onSelectDivisionMatch={(division: BangladeshDivisionId) => {
+                  onChangePreferences({
+                    ...preferences,
+                    division,
+                    institute: ANY_INSTITUTE,
+                    matchMode:
+                      preferences.matchMode === 'same_institute'
+                        ? 'any'
+                        : preferences.matchMode,
+                  });
+                }}
+                onClearDivisionFilter={() => {
+                  onChangePreferences({
+                    ...preferences,
+                    division: 'any',
+                  });
+                }}
+              />
+            </Suspense>
 
             {/* Daily National Polytechnic Poll (Rotates daily at 00:00 BD Time UTC+6) */}
             <DailyPollCard
@@ -834,7 +843,7 @@ export function LandingScreen({
                   <button
                     type="button"
                     data-testid="invite-campus-btn"
-                    onClick={onShareCampusInvite}
+                    onClick={() => onShareCampusInvite()}
                     className="min-h-[44px] sm:min-h-[38px] px-3.5 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/15 dark:bg-teal-500/10 dark:hover:bg-teal-500/20 text-teal-800 dark:text-teal-300 text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.98] cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1031,6 +1040,43 @@ export function LandingScreen({
                 >
                   {queueError}
                 </p>
+              )}
+
+              {preferences.division && preferences.division !== 'any' && (
+                <div
+                  data-testid="active-division-filter-banner"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-teal-500/40 bg-teal-50/85 px-3 py-2 text-xs text-teal-900 dark:border-teal-400/35 dark:bg-teal-950/40 dark:text-teal-200"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2 font-semibold">
+                    <Compass
+                      className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {lang === 'bn'
+                        ? `আঞ্চলিক ফিল্টার: ${getDivisionMeta(preferences.division).nameBn} বিভাগ`
+                        : `Regional filter: ${getDivisionMeta(preferences.division).nameEn} Division`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="clear-division-filter-btn"
+                    onClick={() =>
+                      onChangePreferences({
+                        ...preferences,
+                        division: 'any',
+                      })
+                    }
+                    aria-label={
+                      lang === 'bn'
+                        ? 'বিভাগ ফিল্টার সরাও'
+                        : 'Clear regional division filter'
+                    }
+                    className="inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-lg text-teal-800 transition-colors hover:bg-teal-200/60 dark:text-teal-200 dark:hover:bg-teal-900/60 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               )}
 
               <button

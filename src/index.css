@@ -263,6 +263,56 @@
   transform: rotateY(180deg);
 }
 
+/* 8-Division Blueprint SVG Beacon Pulse (GPU-composited transform + opacity only) */
+@keyframes map-beacon-pulse {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.72;
+  }
+  70% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.animate-map-beacon {
+  transform-box: fill-box;
+  transform-origin: center;
+  will-change: transform, opacity;
+  animation: map-beacon-pulse 2.4s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* 60fps GPU-Only Floating Reaction Burst Particles (transform + opacity only) */
+@keyframes reaction-burst-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.65) rotate(0deg);
+  }
+  16% {
+    opacity: 1;
+    transform: translate3d(calc(var(--rb-drift-x, 0px) * 0.25), -26px, 0) scale(var(--rb-scale, 1.1)) rotate(calc(var(--rb-rot, 0deg) * 0.3));
+  }
+  78% {
+    opacity: 0.92;
+    transform: translate3d(calc(var(--rb-drift-x, 0px) * 0.85), calc(var(--rb-rise-y, -220px) * 0.82), 0) scale(var(--rb-scale, 1.05)) rotate(calc(var(--rb-rot, 0deg) * 0.85));
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--rb-drift-x, 0px), var(--rb-rise-y, -220px), 0) scale(0.82) rotate(var(--rb-rot, 0deg));
+  }
+}
+
+.reaction-burst-particle {
+  will-change: transform, opacity;
+  animation-name: reaction-burst-float;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-fill-mode: both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .blueprint-grid-layer,
   .animate-pulse-ring,
@@ -272,11 +322,62 @@
   .animate-modal-in,
   .animate-drawer-in,
   .animate-stamp-in,
-  .animate-vibe-marquee {
+  .animate-vibe-marquee,
+  .animate-map-beacon,
+  .reaction-burst-particle {
     animation: none !important;
+  }
+
+  .reaction-burst-particle {
+    display: none !important;
   }
 
   .flip-card {
     transition-duration: 1ms !important;
   }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
 }
+
+/* Native-grade View Transitions API (progressive enhancement, zero white flash in Dark Mode) */
+:root {
+  background-color: #f8fafc;
+}
+
+:root.dark {
+  background-color: #090d16;
+}
+
+::view-transition-old(root) {
+  animation: vt-fade-out 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+::view-transition-new(root) {
+  animation: vt-fade-in 210ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes vt-fade-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0) scale(0.995);
+  }
+}
+
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+

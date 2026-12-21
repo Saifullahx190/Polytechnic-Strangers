@@ -183,6 +183,8 @@ test('buildSecurityHeaders enforces strict anti-clickjacking & CSP headers on pr
   assert.ok(prodHeaders['Permissions-Policy'].includes('camera=()'));
   assert.ok(prodHeaders['Content-Security-Policy'].includes('fonts.googleapis.com'));
   assert.ok(prodHeaders['Content-Security-Policy'].includes('challenges.cloudflare.com'));
+  assert.ok(prodHeaders['Content-Security-Policy'].includes("worker-src 'self' blob:"));
+  assert.ok(prodHeaders['Content-Security-Policy'].includes("object-src 'none'"));
   assert.ok(prodHeaders['Content-Security-Policy'].includes("frame-ancestors 'none'"));
 
   // API routes always send X-Frame-Options: DENY even on preview hosts

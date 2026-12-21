@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
-  Brain,
+  ArrowLeft,
   CheckCircle2,
-  ChevronUp,
+  ChevronDown,
   Dices,
-  Grid3X3,
-  Keyboard,
+  Gamepad2,
   Lock,
   RotateCcw,
   Sparkles,
@@ -13,64 +12,299 @@ import {
   Trophy,
   X,
   XCircle,
-  Zap,
 } from 'lucide-react';
 import type {
   RoomGameClientView,
   RoomGameType,
+  RpsMove,
   TruthOrDareSpinChoice,
   VibeCheckPick,
+  VivaDepartmentId,
+  WyrPick,
 } from '../shared/miniGames';
+import type { SketchStroke } from '../shared/sketchpad';
+import type { UiLanguage } from '../shared/i18n';
+import { BlueprintLazyFallback } from './BlueprintLazyFallback';
+
+const LazyArcadeNewGames = lazy(() =>
+  import('./ArcadeNewGames').then((m) => ({ default: m.ArcadeNewGames })),
+);
+
+const LazyArcadeCreativeGames = lazy(() =>
+  import('./ArcadeCreativeGames').then((m) => ({
+    default: m.ArcadeCreativeGames,
+  })),
+);
+
+const LazyArcadeVivaDuel = lazy(() =>
+  import('./ArcadeVivaDuel').then((m) => ({
+    default: m.ArcadeVivaDuel,
+  })),
+);
+
+const LazyBlueprintSketchpad = lazy(() =>
+  import('./BlueprintSketchpad').then((m) => ({
+    default: m.BlueprintSketchpad,
+  })),
+);
 
 interface MiniGameDrawerProps {
   open: boolean;
   game: RoomGameClientView | null;
+  sketchpadActive: boolean;
+  sketchStrokes: SketchStroke[];
+  isP2pActive: boolean;
+  remoteCursor: { x: number; y: number } | null;
   disabled: boolean;
+  isSocketConnected: boolean;
+  lang: UiLanguage;
+  hapticsEnabled: boolean;
   onStartGame: (gameType: RoomGameType) => void;
+  onOpenSketchpad: () => void;
+  onCloseSketchpad: () => void;
+  onEmitStroke: (stroke: SketchStroke) => void;
+  onEmitCursor: (cursor: { x: number; y: number } | null) => void;
+  onClearSketchpad: () => void;
   onTicTacToeMove: (cellIndex: number) => void;
   onTriviaAnswer: (optionIndex: number) => void;
   onTypingProgress: (typedText: string) => void;
   onTruthOrDareSpin: (choice?: TruthOrDareSpinChoice) => void;
   onVibeCheckAnswer: (questionIndex: number, pick: VibeCheckPick) => void;
+  onRpsMove: (move: RpsMove) => void;
+  onRpsNext: () => void;
+  onReflexTap: () => void;
+  onWyrPick: (pick: WyrPick) => void;
+  onWyrNext: () => void;
+  onPictionaryGuess: (guess: string) => void;
+  onPictionaryNext: () => void;
+  onHangmanSetWord: (payload: {
+    mode: 'preset' | 'custom';
+    presetId?: string;
+    word?: string;
+    hint?: string;
+  }) => void;
+  onHangmanGuess: (letter: string) => void;
+  onVivaPickDept: (dept: VivaDepartmentId) => void;
+  onVivaAnswer: (optionIndex: number) => void;
   onRematch: () => void;
   onCloseGameForRoom: () => void;
   onCollapse: () => void;
 }
 
+interface ArcadeGameCard {
+  id: RoomGameType | 'sketchpad';
+  emoji: string;
+  titleEn: string;
+  titleBn: string;
+  subEn: string;
+  subBn: string;
+  isNew?: boolean;
+  accentBorder: string;
+}
+
+const ARCADE_CATALOG: readonly ArcadeGameCard[] = [
+  {
+    id: 'viva',
+    emoji: '⚡',
+    titleEn: 'BTEB Viva Duel',
+    titleBn: 'BTEB ভাইভা ডুয়েল',
+    subEn: '5×10s Dept rapid-fire battle',
+    subBn: '৫×১০ সে. ডিপার্টমেন্ট ভাইভা',
+    isNew: true,
+    accentBorder: 'hover:border-amber-500/70',
+  },
+  {
+    id: 'pictionary',
+    emoji: '🎨',
+    titleEn: 'Sketch & Guess',
+    titleBn: 'আঁকো আর গেস করো',
+    subEn: '45s Pictionary · 44 BD words',
+    subBn: '৪৫ সেকেন্ড পিকশনারি · P2P',
+    accentBorder: 'hover:border-cyan-500/70',
+  },
+  {
+    id: 'hangman',
+    emoji: '🕵️',
+    titleEn: 'Campus Word Guess',
+    titleBn: 'ক্যাম্পাস ওয়ার্ড গেস',
+    subEn: 'Hangman · Preset or custom',
+    subBn: 'হ্যাংম্যান · ৬ সুযোগে শব্দ বের করো',
+    accentBorder: 'hover:border-emerald-500/70',
+  },
+  {
+    id: 'rps',
+    emoji: '✊✋✌️',
+    titleEn: 'Rock Paper Scissors',
+    titleBn: 'পাথর-কাগজ-কাঁচি',
+    subEn: 'Best of 3 · Double-blind flip',
+    subBn: 'বেস্ট অফ ৩ · ৩-২-১ রিভিল',
+    accentBorder: 'hover:border-teal-500/70',
+  },
+  {
+    id: 'reflex',
+    emoji: '⚡',
+    titleEn: 'Reflex Tap Duel',
+    titleBn: 'রিফ্লেক্স ট্যাপ ডুয়েল',
+    subEn: 'Millisecond reaction battle',
+    subBn: 'মিলিসেকেন্ড স্পিড ব্যাটল',
+    accentBorder: 'hover:border-emerald-500/70',
+  },
+  {
+    id: 'wyr',
+    emoji: '🤔',
+    titleEn: 'Would You Rather',
+    titleBn: 'কোনটা বেছে নেবে?',
+    subEn: '28 Polytechnic dilemmas',
+    subBn: '২৮+ পলিটেকনিক ডাইলেমা',
+    accentBorder: 'hover:border-violet-500/70',
+  },
+  {
+    id: 'tictactoe',
+    emoji: '❌⭕',
+    titleEn: 'Tic-Tac-Toe',
+    titleBn: 'টিক-ট্যাক-টো',
+    subEn: 'Synced 3×3 board',
+    subBn: 'লাইভ ৩×৩ বোর্ড',
+    accentBorder: 'hover:border-sky-500/70',
+  },
+  {
+    id: 'trivia',
+    emoji: '🧠',
+    titleEn: 'Tech Quiz Duel',
+    titleBn: 'টেক কুইজ ডুয়েল',
+    subEn: '5-Q BTEB & Eng trivia',
+    subBn: '৫ প্রশ্নের টেক ট্রিভিয়া',
+    accentBorder: 'hover:border-cyan-500/70',
+  },
+  {
+    id: 'typing',
+    emoji: '⌨️',
+    titleEn: 'Speed Sprint',
+    titleBn: 'স্পিড টাইপিং',
+    subEn: '20s live WPM race',
+    subBn: '২০ সেকেন্ড WPM রেস',
+    accentBorder: 'hover:border-amber-500/70',
+  },
+  {
+    id: 'truth_or_dare',
+    emoji: '🎲',
+    titleEn: 'Truth or Dare',
+    titleBn: 'ট্রুথ অর ডেয়ার',
+    subEn: 'Campus wheel spinner',
+    subBn: 'ক্যাম্পাস হুইল স্পিনার',
+    accentBorder: 'hover:border-amber-500/70',
+  },
+  {
+    id: 'vibe_check',
+    emoji: '💜',
+    titleEn: '3Q Vibe Check',
+    titleBn: '৩-প্রশ্নের ভাইব চেক',
+    subEn: 'Double-blind compatibility',
+    subBn: 'সঙ্গতি % ম্যাচিং গেম',
+    accentBorder: 'hover:border-violet-500/70',
+  },
+  {
+    id: 'sketchpad',
+    emoji: '📐',
+    titleEn: 'Blueprint Sketchpad',
+    titleBn: 'ব্লুপ্রিন্ট স্কেচপ্যাড',
+    subEn: 'Live shared vector board (P2P)',
+    subBn: 'একসাথে ড্রইং ও ডায়াগ্রাম (P2P)',
+    accentBorder: 'hover:border-teal-500/70',
+  },
+];
+
+function getActiveExperienceTitle(
+  game: RoomGameClientView | null,
+  sketchpadActive: boolean,
+  lang: UiLanguage,
+): string {
+  if (sketchpadActive) {
+    return lang === 'bn' ? '📐 ব্লুপ্রিন্ট স্কেচপ্যাড' : '📐 Blueprint Sketchpad';
+  }
+  if (!game) {
+    return lang === 'bn' ? '🎮 পলিটেকনিক আর্কেড' : '🎮 Polytechnic Arcade';
+  }
+  const found = ARCADE_CATALOG.find((c) => c.id === game.type);
+  if (!found) return '🎮 Polytechnic Arcade';
+  return `${found.emoji} ${lang === 'bn' ? found.titleBn : found.titleEn}`;
+}
+
 export function MiniGameDrawer({
   open,
   game,
+  sketchpadActive,
+  sketchStrokes,
+  isP2pActive,
+  remoteCursor,
   disabled,
+  isSocketConnected,
+  lang,
+  hapticsEnabled,
   onStartGame,
+  onOpenSketchpad,
+  onCloseSketchpad,
+  onEmitStroke,
+  onEmitCursor,
+  onClearSketchpad,
   onTicTacToeMove,
   onTriviaAnswer,
   onTypingProgress,
   onTruthOrDareSpin,
   onVibeCheckAnswer,
+  onRpsMove,
+  onRpsNext,
+  onReflexTap,
+  onWyrPick,
+  onWyrNext,
+  onPictionaryGuess,
+  onPictionaryNext,
+  onHangmanSetWord,
+  onHangmanGuess,
+  onVivaPickDept,
+  onVivaAnswer,
   onRematch,
   onCloseGameForRoom,
   onCollapse,
 }: MiniGameDrawerProps) {
   const [typedInput, setTypedInput] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showLobbyOverride, setShowLobbyOverride] = useState(false);
   const typingInputRef = useRef<HTMLInputElement | null>(null);
-  const tabListRef = useRef<HTMLDivElement | null>(null);
+  const prevGameKeyRef = useRef<string | null>(null);
+  const prevSketchpadRef = useRef<boolean>(false);
 
   const typingRoundKey =
     game?.type === 'typing' ? `${game.round}:${game.startedAt}` : '';
   const isTypingActive = game?.type === 'typing' && !game.finished;
 
+  // Automatically jump into newly started/switched game or newly opened sketchpad
+  useEffect(() => {
+    const nextGameKey = game
+      ? `${game.type}:${'round' in game ? game.round : game.matchNumber}`
+      : null;
+    if (nextGameKey && nextGameKey !== prevGameKeyRef.current) {
+      setShowLobbyOverride(false);
+    }
+    prevGameKeyRef.current = nextGameKey;
+
+    if (sketchpadActive && !prevSketchpadRef.current) {
+      setShowLobbyOverride(false);
+    }
+    prevSketchpadRef.current = sketchpadActive;
+  }, [game, sketchpadActive]);
+
   useEffect(() => {
     setTypedInput('');
     setNowMs(Date.now());
-    if (typingRoundKey && open) {
+    if (typingRoundKey && open && !showLobbyOverride && !sketchpadActive) {
       const focusTimer = window.setTimeout(
         () => typingInputRef.current?.focus(),
         40,
       );
       return () => window.clearTimeout(focusTimer);
     }
-  }, [typingRoundKey, open]);
+  }, [typingRoundKey, open, showLobbyOverride, sketchpadActive]);
 
   useEffect(() => {
     if (!isTypingActive) return;
@@ -78,146 +312,135 @@ export function MiniGameDrawer({
     return () => window.clearInterval(timer);
   }, [isTypingActive]);
 
+  // Close bottom-sheet on Escape
   useEffect(() => {
-    if (!open || !game?.type || !tabListRef.current) return;
-    const activeTab = tabListRef.current.querySelector<HTMLElement>(
-      '[aria-selected="true"]',
-    );
-    activeTab?.scrollIntoView({
-      behavior: 'smooth',
-      inline: 'nearest',
-      block: 'nearest',
-    });
-  }, [open, game?.type]);
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCollapse();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onCollapse]);
 
   if (!open) return null;
 
-  return (
-    <section
-      aria-label="In-chat mini-game widget"
-      data-testid="mini-game-drawer"
-      className="shrink-0 max-h-[56dvh] sm:max-h-[50dvh] overflow-y-auto overscroll-contain border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md animate-bubble-in"
-    >
-      <div className="max-w-3xl mx-auto px-3 sm:px-5 py-2.5 sm:py-3 space-y-2.5 sm:space-y-3">
-        {/* Top Mode Bar — single compact row on mobile & desktop */}
-        <div className="flex items-center justify-between gap-1.5 sm:gap-2">
-          <div
-            ref={tabListRef}
-            className="flex-1 min-w-0 inline-flex items-center gap-1 p-1 rounded-xl bg-stone-100 dark:bg-zinc-950 border border-zinc-200/80 dark:border-zinc-800 overflow-x-auto"
-            role="tablist"
-            aria-label="Choose mini-game"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={game?.type === 'tictactoe'}
-              disabled={disabled}
-              onClick={() => onStartGame('tictactoe')}
-              className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                game?.type === 'tictactoe'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Grid3X3 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Tic-Tac-Toe</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={game?.type === 'trivia'}
-              disabled={disabled}
-              onClick={() => onStartGame('trivia')}
-              className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                game?.type === 'trivia'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Brain className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Quiz Duel</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-testid="tab-typing-sprint"
-              aria-selected={game?.type === 'typing'}
-              disabled={disabled}
-              onClick={() => onStartGame('typing')}
-              className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                game?.type === 'typing'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Keyboard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Speed Sprint</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-testid="tab-truth-or-dare"
-              aria-selected={game?.type === 'truth_or_dare'}
-              disabled={disabled}
-              onClick={() => onStartGame('truth_or_dare')}
-              className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                game?.type === 'truth_or_dare'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Dices className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Truth or Dare</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-testid="tab-vibe-check"
-              aria-selected={game?.type === 'vibe_check'}
-              disabled={disabled}
-              onClick={() => onStartGame('vibe_check')}
-              className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
-                game?.type === 'vibe_check'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Vibe Check</span>
-            </button>
-          </div>
+  const isViewingLobby = showLobbyOverride || (!game && !sketchpadActive);
+  const showScorePill =
+    !isViewingLobby &&
+    !sketchpadActive &&
+    game &&
+    game.type !== 'truth_or_dare' &&
+    game.type !== 'vibe_check' &&
+    game.type !== 'wyr';
 
-          <div className="flex items-center gap-1 shrink-0 ml-auto">
-            {game &&
-              game.type !== 'truth_or_dare' &&
-              game.type !== 'vibe_check' && (
-                <span
-                  data-testid="game-score-readout"
-                  className="text-xs font-mono font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums px-1.5 sm:px-2"
-                >
-                  You {game.score.you} – {game.score.stranger}
-                  <span className="hidden min-[380px]:inline"> Stranger</span>
-                </span>
-              )}
-            <button
-              type="button"
-              onClick={onCollapse}
-              aria-label="Collapse game drawer"
-              title="Minimize"
-              className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
-            >
-              <ChevronUp className="w-4 h-4" />
-            </button>
-            {game && !disabled && (
+  return (
+    <div
+      className="fixed inset-0 z-40 flex flex-col justify-end"
+      role="dialog"
+      aria-modal="false"
+      aria-label={lang === 'bn' ? 'পলিটেকনিক আর্কেড' : 'Polytechnic Arcade'}
+      data-testid="mini-game-drawer"
+    >
+      {/* Subtle Backdrop (tap to minimize sheet while keeping active game alive) */}
+      <div
+        className="fixed inset-0 bg-zinc-950/55 backdrop-blur-[2px] transition-opacity"
+        onClick={onCollapse}
+        aria-hidden="true"
+      />
+
+      {/* Dark Blueprint Bottom-Sheet Container */}
+      <section className="relative z-10 w-full max-w-2xl mx-auto max-h-[82dvh] flex flex-col rounded-t-3xl border-t border-x border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl animate-bubble-in pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        {/* Mobile Drag Handle Bar */}
+        <div className="shrink-0 flex justify-center pt-2.5 pb-1">
+          <span
+            className="w-10 h-1 rounded-full bg-zinc-300 dark:bg-zinc-700"
+            aria-hidden="true"
+          />
+        </div>
+
+        {/* Unified Arcade Header Bar */}
+        <div className="shrink-0 px-3.5 sm:px-5 pb-2.5 border-b border-zinc-200/80 dark:border-zinc-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {!isViewingLobby ? (
               <button
                 type="button"
+                data-testid="arcade-back-lobby-btn"
                 onClick={() => {
-                  onCloseGameForRoom();
+                  if (sketchpadActive) onCloseSketchpad();
+                  setShowLobbyOverride(true);
+                }}
+                className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 hover:border-teal-500/50 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden min-[360px]:inline">
+                  {lang === 'bn' ? 'সব গেম' : 'Arcade'}
+                </span>
+              </button>
+            ) : (
+              <span className="w-8 h-8 rounded-xl bg-teal-500/15 border border-teal-500/30 text-teal-600 dark:text-teal-400 flex items-center justify-center shrink-0">
+                <Gamepad2 className="w-4 h-4" />
+              </span>
+            )}
+
+            <div className="min-w-0">
+              <h2 className="text-sm sm:text-base font-display font-bold text-zinc-900 dark:text-zinc-50 truncate">
+                {isViewingLobby
+                  ? lang === 'bn'
+                    ? 'পলিটেকনিক আর্কেড'
+                    : 'Polytechnic Arcade'
+                  : getActiveExperienceTitle(game, sketchpadActive, lang)}
+              </h2>
+              {isViewingLobby && (
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                  {lang === 'bn'
+                    ? '১২টি লাইভ ২-প্লেয়ার মিনি-গেম ও P2P স্কেচপ্যাড'
+                    : '12 live 2-player mini-games & P2P whiteboard'}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {showScorePill && (
+              <span
+                data-testid="game-score-readout"
+                className="text-xs font-mono font-semibold text-zinc-700 dark:text-zinc-300 tabular-nums px-2 py-1 rounded-lg bg-stone-100 dark:bg-zinc-800"
+              >
+                {game.type === 'pictionary' || game.type === 'hangman'
+                  ? `${game.myScore}–${game.partnerScore}`
+                  : `${game.score.you}–${game.score.stranger}`}
+              </span>
+            )}
+
+            <button
+              type="button"
+              data-testid="arcade-minimize-btn"
+              onClick={onCollapse}
+              aria-label="Minimize Arcade"
+              title="Minimize"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              <ChevronDown className="w-5 h-5" />
+            </button>
+
+            {(game || sketchpadActive) && !disabled && !isViewingLobby && (
+              <button
+                type="button"
+                data-testid="arcade-end-game-btn"
+                onClick={() => {
+                  if (sketchpadActive) {
+                    onCloseSketchpad();
+                  } else {
+                    onCloseGameForRoom();
+                  }
+                  setShowLobbyOverride(false);
                   onCollapse();
                 }}
                 aria-label="End game for both players"
                 title="End game"
-                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:text-zinc-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:text-zinc-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -225,79 +448,201 @@ export function MiniGameDrawer({
           </div>
         </div>
 
-        {/* Picker Empty State */}
-        {!game && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onStartGame('tictactoe')}
-              className="min-h-[56px] p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950/60 hover:border-teal-500/60 text-left transition-colors cursor-pointer disabled:opacity-50"
+        {/* Scrollable Sheet Content */}
+        <div className="flex-1 overflow-y-auto overscroll-contain px-3.5 sm:px-5 py-3 space-y-3">
+          {/* Unified 9-Experience Arcade Lobby */}
+          {isViewingLobby && (
+            <div className="space-y-3">
+              {/* Active Session Resume Strip if user pressed "Arcade" while a game is running */}
+              {game && (
+                <button
+                  type="button"
+                  onClick={() => setShowLobbyOverride(false)}
+                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-teal-500/40 bg-teal-500/10 text-teal-800 dark:text-teal-200 text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span>
+                    {lang === 'bn' ? 'চলমান গেমে ফিরে যাও:' : 'Resume active game:'}{' '}
+                    {getActiveExperienceTitle(game, false, lang)}
+                  </span>
+                  <span className="font-mono text-[11px] underline">
+                    {lang === 'bn' ? 'খোলো →' : 'Open →'}
+                  </span>
+                </button>
+              )}
+
+              <div
+                data-testid="arcade-lobby-grid"
+                className="grid grid-cols-2 sm:grid-cols-3 gap-2"
+              >
+                {ARCADE_CATALOG.map((item) => {
+                  const isActive =
+                    item.id === 'sketchpad'
+                      ? sketchpadActive
+                      : game?.type === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-testid={`arcade-card-${item.id}`}
+                      disabled={disabled}
+                      onClick={() => {
+                        setShowLobbyOverride(false);
+                        if (item.id === 'sketchpad') {
+                          onOpenSketchpad();
+                        } else {
+                          if (sketchpadActive) onCloseSketchpad();
+                          onStartGame(item.id);
+                        }
+                      }}
+                      className={`relative min-h-[82px] p-3 rounded-2xl border text-left transition-all active:scale-[0.97] cursor-pointer disabled:opacity-50 flex flex-col justify-between gap-1.5 ${
+                        isActive
+                          ? 'border-teal-500 bg-teal-500/10 ring-1 ring-teal-500/30'
+                          : `border-zinc-200 dark:border-zinc-800 bg-stone-50/90 dark:bg-zinc-950/70 ${item.accentBorder}`
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-lg leading-none" aria-hidden="true">
+                          {item.emoji}
+                        </span>
+                        {item.isNew ? (
+                          <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                            NEW
+                          </span>
+                        ) : isActive ? (
+                          <span className="w-2 h-2 rounded-full bg-teal-500" />
+                        ) : null}
+                      </div>
+                      <div>
+                        <p className="text-xs sm:text-[13px] font-bold text-zinc-900 dark:text-zinc-100 leading-snug">
+                          {lang === 'bn' ? item.titleBn : item.titleEn}
+                        </p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-tight mt-0.5 line-clamp-2">
+                          {lang === 'bn' ? item.subBn : item.subEn}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Blueprint Sketchpad (integrated inside Arcade Drawer, P2P enabled) */}
+          {!isViewingLobby && sketchpadActive && (
+            <Suspense
+              fallback={
+                <BlueprintLazyFallback
+                  variant="inline"
+                  label="Loading Blueprint Sketchpad…"
+                />
+              }
             >
-              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                Play Tic-Tac-Toe
-              </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Live synced 3×3 match with instant rematch
-              </p>
-            </button>
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onStartGame('trivia')}
-              className="min-h-[56px] p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950/60 hover:border-teal-500/60 text-left transition-colors cursor-pointer disabled:opacity-50"
+              <LazyBlueprintSketchpad
+                strokes={sketchStrokes}
+                disabled={disabled || !isSocketConnected}
+                isP2pActive={isP2pActive}
+                remoteCursor={remoteCursor}
+                lang={lang}
+                onEmitStroke={onEmitStroke}
+                onEmitCursor={onEmitCursor}
+                onClearBoard={onClearSketchpad}
+                onClose={() => {
+                  onCloseSketchpad();
+                  setShowLobbyOverride(true);
+                }}
+              />
+            </Suspense>
+          )}
+
+          {/* Lazy-Loaded BTEB Viva Rapid-Fire Duel */}
+          {!isViewingLobby && !sketchpadActive && game && game.type === 'viva' && (
+            <Suspense
+              fallback={
+                <BlueprintLazyFallback
+                  variant="inline"
+                  label="Loading BTEB Viva Duel…"
+                />
+              }
             >
-              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                5-Question Tech Duel
-              </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                CST, Electrical, Civil, Mechanical &amp; BTEB rapid trivia
-              </p>
-            </button>
-            <button
-              type="button"
-              data-testid="pick-typing-sprint-btn"
-              disabled={disabled}
-              onClick={() => onStartGame('typing')}
-              className="min-h-[56px] p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950/60 hover:border-teal-500/60 text-left transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                20s Speed Typing Sprint
-              </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Race Polytechnic &amp; coding lines with live WPM bars
-              </p>
-            </button>
-            <button
-              type="button"
-              data-testid="pick-truth-or-dare-btn"
-              disabled={disabled}
-              onClick={() => onStartGame('truth_or_dare')}
-              className="min-h-[56px] p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950/60 hover:border-amber-500/60 text-left transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                Truth or Dare Spinner
-              </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Synced campus wheel with hilarious BD Polytechnic prompts
-              </p>
-            </button>
-            <button
-              type="button"
-              data-testid="pick-vibe-check-btn"
-              disabled={disabled}
-              onClick={() => onStartGame('vibe_check')}
-              className="min-h-[56px] p-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50/80 dark:bg-zinc-950/60 hover:border-violet-500/60 text-left transition-colors cursor-pointer disabled:opacity-50 sm:col-span-2"
-            >
-              <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                3-Question Vibe Check
-              </p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                Secretly pick A/B on 3 campus choices — flips open together with Compatibility %
-              </p>
-            </button>
-          </div>
-        )}
+              <LazyArcadeVivaDuel
+                game={game}
+                disabled={disabled}
+                lang={lang}
+                hapticsEnabled={hapticsEnabled}
+                onPickDept={onVivaPickDept}
+                onAnswer={onVivaAnswer}
+                onRematch={onRematch}
+              />
+            </Suspense>
+          )}
+
+          {/* 2 Lazy-Loaded Creative/Brain Games (Sketch & Guess Pictionary + Campus Word Guess Hangman) */}
+          {!isViewingLobby &&
+            !sketchpadActive &&
+            game &&
+            (game.type === 'pictionary' || game.type === 'hangman') && (
+              <Suspense
+                fallback={
+                  <BlueprintLazyFallback
+                    variant="inline"
+                    label="Loading Creative Game…"
+                  />
+                }
+              >
+                <LazyArcadeCreativeGames
+                  game={game}
+                  sketchStrokes={sketchStrokes}
+                  disabled={disabled}
+                  isSocketConnected={isSocketConnected}
+                  isP2pActive={isP2pActive}
+                  remoteCursor={remoteCursor}
+                  lang={lang}
+                  hapticsEnabled={hapticsEnabled}
+                  onEmitStroke={onEmitStroke}
+                  onEmitCursor={onEmitCursor}
+                  onClearSketchpad={onClearSketchpad}
+                  onPictionaryGuess={onPictionaryGuess}
+                  onPictionaryNext={onPictionaryNext}
+                  onHangmanSetWord={onHangmanSetWord}
+                  onHangmanGuess={onHangmanGuess}
+                  onRematch={onRematch}
+                />
+              </Suspense>
+            )}
+
+          {/* 3 Synchronized Arcade Games (RPS, Reflex Tap Duel, Would You Rather) */}
+          {!isViewingLobby &&
+            !sketchpadActive &&
+            game &&
+            (game.type === 'rps' ||
+              game.type === 'reflex' ||
+              game.type === 'wyr') && (
+              <Suspense
+                fallback={
+                  <BlueprintLazyFallback
+                    variant="inline"
+                    label="Loading Arcade Game…"
+                  />
+                }
+              >
+                <LazyArcadeNewGames
+                  game={game}
+                  disabled={disabled}
+                  lang={lang}
+                  hapticsEnabled={hapticsEnabled}
+                  onRpsMove={onRpsMove}
+                  onRpsNext={onRpsNext}
+                  onReflexTap={onReflexTap}
+                  onWyrPick={onWyrPick}
+                  onWyrNext={onWyrNext}
+                  onRematch={onRematch}
+                />
+              </Suspense>
+            )}
+
+          {/* Existing 5 Games (only rendered when not in lobby & not sketchpad) */}
+          {!isViewingLobby && !sketchpadActive && game && (
+            <>
 
         {/* Tic-Tac-Toe Live Board */}
         {game && game.type === 'tictactoe' && (
@@ -1022,8 +1367,11 @@ export function MiniGameDrawer({
               </p>
             )}
           </div>
-        )}
-      </div>
-    </section>
+          )}
+            </>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }

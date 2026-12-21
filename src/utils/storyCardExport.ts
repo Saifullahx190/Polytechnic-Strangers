@@ -10,6 +10,11 @@ export interface StoryCardMetrics {
   chatMode: ChatMode;
   departmentLabel: string | null;
   accentHex?: string;
+  highestStreakRank?: {
+    emoji: string;
+    labelEn: string;
+    minMinutes: number;
+  } | null;
 }
 
 export function formatStoryDuration(durationMs: number): string {
@@ -36,6 +41,7 @@ export interface NormalizedStoryCardSummary {
   modeLabel: string;
   departmentBadge: string | null;
   accentHex: string;
+  streakRankLabel: string | null;
 }
 
 const CHEMISTRY_TIER_COPY: Record<
@@ -73,6 +79,10 @@ export function buildStoryCardSummary(
     ? stripControlAndBidi(metrics.departmentLabel, false).trim().slice(0, 24)
     : null;
 
+  const streakRankLabel = metrics.highestStreakRank
+    ? `${metrics.highestStreakRank.emoji} ${stripControlAndBidi(metrics.highestStreakRank.labelEn, false).trim().slice(0, 28)} · ${metrics.highestStreakRank.minMinutes}m+`
+    : null;
+
   return {
     durationLabel: formatStoryDuration(metrics.durationMs),
     messagesLabel: String(Math.max(0, Math.floor(metrics.messagesExchanged))),
@@ -84,6 +94,7 @@ export function buildStoryCardSummary(
       metrics.chatMode === 'study' ? 'STUDY / DUET MODE' : 'ADDA MODE',
     departmentBadge: cleanDept || null,
     accentHex: metrics.accentHex || '#14b8a6',
+    streakRankLabel,
   };
 }
 
@@ -253,8 +264,28 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
   ctx.fillText(summary.chemistryTitle, ringX, ringY + 106);
 
   ctx.fillStyle = '#a1a1aa';
-  ctx.font = `500 26px ${displayFont}`;
-  ctx.fillText(summary.chemistrySubtitle, ringX, ringY + 275);
+  ctx.font = `500 25px ${displayFont}`;
+  ctx.fillText(
+    summary.chemistrySubtitle,
+    ringX,
+    summary.streakRankLabel ? ringY + 258 : ringY + 275,
+  );
+
+  // Optional Adda Streak Rank Ribbon (2m Cha Starter -> 20m Legendary Adda)
+  if (summary.streakRankLabel) {
+    const rankText = `STREAK RANK  ·  ${summary.streakRankLabel.toUpperCase()}`;
+    ctx.font = `700 22px ${monoFont}`;
+    const rankW = Math.min(820, Math.ceil(ctx.measureText(rankText).width + 56));
+    drawRoundedRect(ctx, (W - rankW) / 2, ringY + 282, rankW, 48, 24);
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(rankText, W / 2, ringY + 314);
+  }
 
   // 4. 2x2 Anonymous Engineering Metrics Bento Grid
   const gridLeft = 104;

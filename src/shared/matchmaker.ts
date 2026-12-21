@@ -5,10 +5,24 @@ import type {
   MatchInfo,
   MatchPreferences,
 } from './constants.ts';
+import {
+  getDivisionMeta,
+  resolveInstituteDivision,
+  type BangladeshDivisionId,
+} from './divisions.ts';
 import { ANY_INSTITUTE } from './institutes.ts';
 
 export function resolveChatMode(prefs: MatchPreferences): ChatMode {
   return prefs.chatMode === 'study' ? 'study' : 'adda';
+}
+
+function resolveEffectiveDivision(
+  prefs: MatchPreferences,
+): BangladeshDivisionId | null {
+  if (prefs.division && prefs.division !== 'any') {
+    return prefs.division;
+  }
+  return resolveInstituteDivision(prefs.institute);
 }
 
 function sameInstituteName(a: string, b: string): boolean {
@@ -54,6 +68,7 @@ export function hasStrictPreference(prefs: MatchPreferences): boolean {
       prefs.institute !== ANY_INSTITUTE) ||
     (prefs.matchMode === 'same_department' &&
       prefs.department !== 'Any Department') ||
+    Boolean(prefs.division && prefs.division !== 'any') ||
     prefs.shift !== 'Any'
   );
 }
@@ -78,6 +93,15 @@ function isExactPairCompatible(
   }
   if (b.matchMode === 'same_department' && b.department !== 'Any Department') {
     if (a.department !== b.department) return false;
+  }
+
+  if (a.division && a.division !== 'any') {
+    const peerDiv = resolveEffectiveDivision(b);
+    if (peerDiv !== a.division) return false;
+  }
+  if (b.division && b.division !== 'any') {
+    const peerDiv = resolveEffectiveDivision(a);
+    if (peerDiv !== b.division) return false;
   }
 
   if (a.shift !== 'Any' && b.shift !== 'Any' && a.shift !== b.shift) {
@@ -105,6 +129,12 @@ export function scorePair(a: QueueEntry, b: QueueEntry): number {
 
   if (sameInstituteName(a.prefs.institute, b.prefs.institute)) {
     score += 20;
+  }
+
+  const divA = resolveEffectiveDivision(a.prefs);
+  const divB = resolveEffectiveDivision(b.prefs);
+  if (divA && divB && divA === divB) {
+    score += 12;
   }
 
   const shared = computeSharedInterests(a.prefs.interests, b.prefs.interests);
@@ -135,6 +165,10 @@ function buildFallbackNote(
     resolveChatMode(peer) !== 'study'
   ) {
     return 'No Study / DUET peer found in 8s · Matched with an available student';
+  }
+  if (self.division && self.division !== 'any') {
+    const divName = getDivisionMeta(self.division).nameEn;
+    return `No ${divName} Division peer in 5s · Matched nationwide`;
   }
   if (
     self.matchMode === 'same_institute' &&
@@ -172,6 +206,12 @@ export function buildMatchInfo(
   )
     ? self.institute
     : null;
+  const selfDivision = resolveEffectiveDivision(self);
+  const peerDivision = resolveEffectiveDivision(peer);
+  const matchedDivision: BangladeshDivisionId | null =
+    selfDivision && peerDivision && selfDivision === peerDivision
+      ? selfDivision
+      : null;
 
   const userNeededFallback =
     !isDirectChat &&
@@ -188,6 +228,8 @@ export function buildMatchInfo(
     chatMode: selfMode === 'study' && peerMode === 'study' ? 'study' : 'adda',
     strangerInstitute: peer.institute !== ANY_INSTITUTE ? peer.institute : null,
     matchedInstitute,
+    strangerDivision: peerDivision,
+    matchedDivision,
     strangerDepartment:
       peer.department !== 'Any Department' ? peer.department : null,
     strangerShift: peer.shift !== 'Any' ? peer.shift : null,

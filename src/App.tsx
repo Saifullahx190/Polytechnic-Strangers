@@ -17,12 +17,28 @@ import {
   type SavedChatRecord,
 } from './shared/constants';
 import type { CampusPulsePayload } from './shared/campusPulse';
+import type { PomodoroClientState } from './shared/pomodoro';
+import {
+  BURST_PARTICLE_LIFETIME_MS,
+  BURST_PARTICLES_PER_TAP,
+  MAX_ACTIVE_BURST_PARTICLES,
+  appendCappedParticles,
+  createReactionBurstParticles,
+  isValidBurstEmoji,
+  type ReactionBurstEmoji,
+  type ReactionBurstParticle,
+} from './shared/reactionBursts';
+import { ANY_INSTITUTE } from './shared/institutes';
 import type {
   RoomGameClientView,
   RoomGameType,
+  RpsMove,
   TruthOrDareSpinChoice,
   VibeCheckPick,
+  VivaDepartmentId,
+  WyrPick,
 } from './shared/miniGames';
+import { getAddaStreakRank } from './shared/championship';
 import type { CampusVibe } from './shared/vibes';
 import type {
   CampusConfessionPublic,
@@ -60,12 +76,22 @@ import { getUiStrings } from './shared/i18n';
 import { useTheme } from './hooks/useTheme';
 import { useLanguage } from './hooks/useLanguage';
 import { useNightOwl } from './hooks/useNightOwl';
+import { useWakeLock } from './hooks/useWakeLock';
+import { useRtcDataChannel } from './hooks/useRtcDataChannel';
+import type { RtcSignalPayload } from './shared/webrtcSignaling';
 import {
   playLeaveSound,
   playMatchSound,
   playMessageSound,
   playStampSound,
 } from './utils/sound';
+import { ChatEngineClient } from './utils/chatEngineClient';
+import {
+  loadHapticsPreference,
+  saveHapticsPreference,
+  triggerHaptic,
+} from './utils/haptics';
+import { runViewTransition } from './utils/viewTransitions';
 import {
   E2EE_MAX_REPORT_SNIPPETS,
   computeSessionFingerprint,
@@ -103,7 +129,6 @@ import { BlueprintLazyFallback } from './components/BlueprintLazyFallback';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
 const loadChatRoomScreen = () => import('./components/ChatRoomScreen');
-const loadClientSafetyFilter = () => import('../server/safetyFilter');
 const LazyChatRoomScreen = lazy(() =>
   loadChatRoomScreen().then((m) => ({ default: m.ChatRoomScreen })),
 );
@@ -403,6 +428,51 @@ export default function App() {
   const tongTableIdRef = useRef<string | null>(null);
   const tongTypingTimersRef = useRef<Map<TongSeatNumber, number>>(new Map());
 
+  // V4 Prompt 7: Synced 25/5 Pomodoro Study Sprint & 60fps GPU Reaction Bursts
+  const [pomodoroState, setPomodoroState] =
+    useState<PomodoroClientState | null>(null);
+  const [burstParticles, setBurstParticles] = useState<ReactionBurstParticle[]>(
+    [],
+  );
+  const burstPruneTimersRef = useRef<Set<number>>(new Set());
+
+  const clearAllBurstParticles = useCallback(() => {
+    for (const timerId of burstPruneTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    burstPruneTimersRef.current.clear();
+    setBurstParticles([]);
+  }, []);
+
+  const spawnBurstParticles = useCallback((emoji: ReactionBurstEmoji) => {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+      return;
+    }
+    const created = createReactionBurstParticles(
+      emoji,
+      BURST_PARTICLES_PER_TAP,
+      Date.now(),
+    );
+    const createdIds = new Set(created.map((p) => p.id));
+    setBurstParticles((prev) =>
+      appendCappedParticles(prev, created, MAX_ACTIVE_BURST_PARTICLES),
+    );
+    const pruneId = window.setTimeout(() => {
+      burstPruneTimersRef.current.delete(pruneId);
+      setBurstParticles((prev) => prev.filter((p) => !createdIds.has(p.id)));
+    }, BURST_PARTICLE_LIFETIME_MS + 450);
+    burstPruneTimersRef.current.add(pruneId);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearAllBurstParticles();
+    };
+  }, [clearAllBurstParticles]);
+
   // Smart Campus Invite welcome banner & copy confirmation toast
   const [inviteWelcomeInstitute, setInviteWelcomeInstitute] = useState<
     string | null
@@ -471,6 +541,7 @@ export default function App() {
   const [gameDrawerOpen, setGameDrawerOpen] = useState<boolean>(false);
   const [sketchStrokes, setSketchStrokes] = useState<SketchStroke[]>([]);
   const [sketchpadOpen, setSketchpadOpen] = useState<boolean>(false);
+  const [remoteCursor, setRemoteCursor] = useState<{ x: number; y: number } | null>(null);
   const [chemistry, setChemistry] = useState<ChemistryState>(() =>
     computeChemistryState(0),
   );
@@ -487,9 +558,17 @@ export default function App() {
   const [soundEnabled, setSoundEnabled] = useState<boolean>(
     getInitialSoundEnabled,
   );
+  const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(
+    loadHapticsPreference,
+  );
+  const [smartQuickReplies, setSmartQuickReplies] = useState<string[]>([]);
 
   const socketRef = useRef<Socket | null>(null);
+  const chatEngineRef = useRef<ChatEngineClient | null>(null);
+  const quickReplySeqRef = useRef<number>(0);
+  const chemistrySeqRef = useRef<number>(0);
   const soundEnabledRef = useRef<boolean>(soundEnabled);
+  const hapticsEnabledRef = useRef<boolean>(hapticsEnabled);
   const screenRef = useRef<AppScreen>(screen);
   const preferencesRef = useRef<MatchPreferences>(preferences);
   const userTokenRef = useRef<string>(userToken);
@@ -497,12 +576,12 @@ export default function App() {
   const turnstileTokenRef = useRef<string | null>(turnstileToken);
   const roomGameRef = useRef<RoomGameClientView | null>(roomGame);
   const sessionStartedAtRef = useRef<number>(Date.now());
+  const [sessionStartedAt, setSessionStartedAt] = useState<number>(() => Date.now());
   const sessionGameWinsRef = useRef<number>(0);
   const messagesRef = useRef<ChatMessage[]>([]);
-  const safetyFilterModRef = useRef<typeof import('../server/safetyFilter') | null>(
-    null,
-  );
   const clientSafetyStrikesRef = useRef<number>(0);
+  const handleRtcSignalRef = useRef<(raw: unknown) => void>(() => {});
+  const teardownP2pRef = useRef<() => void>(() => {});
   const e2eeRef = useRef<{
     roomId: string | null;
     status: E2eeSessionView['status'];
@@ -543,6 +622,84 @@ export default function App() {
       // Ignore storage write errors
     }
   }, [soundEnabled]);
+
+  useEffect(() => {
+    hapticsEnabledRef.current = hapticsEnabled;
+    saveHapticsPreference(hapticsEnabled);
+  }, [hapticsEnabled]);
+
+  const handleToggleHaptics = useCallback(() => {
+    setHapticsEnabled((prev) => {
+      const next = !prev;
+      if (next) {
+        triggerHaptic('tap', true);
+      }
+      return next;
+    });
+  }, []);
+
+  // Dedicated off-main-thread Web Worker lifecycle (strict worker.terminate() on unmount)
+  useEffect(() => {
+    if (isAdminRoute) return;
+    const engine = new ChatEngineClient();
+    chatEngineRef.current = engine;
+    return () => {
+      engine.dispose();
+      if (chatEngineRef.current === engine) {
+        chatEngineRef.current = null;
+      }
+    };
+  }, [isAdminRoute]);
+
+  // Keep mobile screen awake during active Pomodoro Focus Sprints, Study Mode, mini-games, or Tong Adda tables
+  const shouldKeepAwake =
+    !isAdminRoute &&
+    ((screen === 'chat' &&
+      !strangerDisconnected &&
+      (pomodoroState?.phase === 'focus' ||
+        matchInfo?.chatMode === 'study' ||
+        roomGame !== null)) ||
+      (screen === 'tong' && tongTable !== null));
+  useWakeLock(shouldKeepAwake);
+
+  // Off-main-thread Bangla/Banglish contextual quick-reply chips for active 1-on-1 chat
+  useEffect(() => {
+    if (screen !== 'chat' || !matchInfo || strangerDisconnected) {
+      setSmartQuickReplies([]);
+      return;
+    }
+    const engine = chatEngineRef.current;
+    if (!engine) return;
+
+    const seq = ++quickReplySeqRef.current;
+    const sample = messages.slice(-8).map((m) => ({
+      sender: m.sender,
+      text: m.text,
+      kind: m.kind,
+    }));
+
+    void engine
+      .suggestQuickReplies({
+        messages: sample,
+        lang,
+        chatMode: matchInfo.chatMode ?? preferences.chatMode ?? 'adda',
+        userDepartment: preferences.department,
+      })
+      .then((chips) => {
+        if (quickReplySeqRef.current === seq) {
+          setSmartQuickReplies(chips);
+        }
+      });
+  }, [
+    screen,
+    matchInfo?.roomId,
+    matchInfo?.chatMode,
+    messages,
+    lang,
+    preferences.chatMode,
+    preferences.department,
+    strangerDisconnected,
+  ]);
 
   useEffect(() => {
     screenRef.current = screen;
@@ -806,15 +963,6 @@ export default function App() {
       wipeE2eeSession();
       e2eeRef.current.roomId = roomId;
 
-      // Warm up client-side pre-send safety filter alongside keypair generation
-      if (!safetyFilterModRef.current) {
-        void loadClientSafetyFilter()
-          .then((mod) => {
-            safetyFilterModRef.current = mod;
-          })
-          .catch(() => {});
-      }
-
       if (!isWebCryptoE2eeSupported()) {
         e2eeRef.current.status = 'fallback';
         setE2eeSession({
@@ -870,7 +1018,9 @@ export default function App() {
     (nextMatchInfo: MatchInfo | null) => {
       wipeE2eeSession();
       clientSafetyStrikesRef.current = 0;
-      sessionStartedAtRef.current = Date.now();
+      const now = Date.now();
+      sessionStartedAtRef.current = now;
+      setSessionStartedAt(now);
       sessionGameWinsRef.current = 0;
       setMatchInfo(nextMatchInfo);
       setMessages([]);
@@ -880,9 +1030,12 @@ export default function App() {
       setCampusReveal(null);
       setRoomGame(null);
       setGameDrawerOpen(false);
+      setPomodoroState(null);
+      clearAllBurstParticles();
       setSketchStrokes([]);
       setSketchpadOpen(false);
       setChemistry(computeChemistryState(0));
+      setSmartQuickReplies([]);
       setActionFeedback(null);
       setStrangerTyping(false);
       setStrangerDisconnected(false);
@@ -891,7 +1044,7 @@ export default function App() {
       setSafetyWarning(null);
       setReportModalOpen(false);
     },
-    [wipeE2eeSession],
+    [clearAllBurstParticles, wipeE2eeSession],
   );
 
   useEffect(() => {
@@ -949,6 +1102,11 @@ export default function App() {
             ? payload.topInstitutes
             : [],
           totalActive: Math.max(1, payload.totalActive ?? 1),
+          safetyStats: payload.safetyStats,
+          championship: payload.championship,
+          divisionPulse: Array.isArray(payload.divisionPulse)
+            ? payload.divisionPulse
+            : undefined,
         });
       }
     });
@@ -1081,7 +1239,11 @@ export default function App() {
       setFriendsDrawerOpen(false);
       setSavedChatsDrawerOpen(false);
       setConfessionsDrawerOpen(false);
-      setScreen('tong');
+      if (screenRef.current !== 'tong') {
+        runViewTransition(() => setScreen('tong'));
+      } else {
+        setScreen('tong');
+      }
     });
 
     socket.on('tong:message', (incoming: TongChatMessage) => {
@@ -1183,8 +1345,9 @@ export default function App() {
       setIncomingInvite(null);
       setInvitePendingToken(null);
       setInviteFeedback(null);
-      setScreen('chat');
+      runViewTransition(() => setScreen('chat'));
       playMatchSound(soundEnabledRef.current);
+      triggerHaptic('match', hapticsEnabledRef.current);
       void startE2eeHandshake(info.roomId);
     });
 
@@ -1238,8 +1401,22 @@ export default function App() {
 
     socket.on('chat:chemistry', (state: ChemistryState) => {
       if (state && typeof state.points === 'number') {
-        setChemistry(state);
+        const engine = chatEngineRef.current;
+        if (engine) {
+          const seq = ++chemistrySeqRef.current;
+          void engine.computeChemistry({ points: state.points }).then((computed) => {
+            if (chemistrySeqRef.current === seq) {
+              setChemistry(computed);
+            }
+          });
+        } else {
+          setChemistry(state);
+        }
       }
+    });
+
+    socket.on('rtc:signal', (payload: unknown) => {
+      handleRtcSignalRef.current(payload);
     });
 
     socket.on('sketch:stroke', (stroke: SketchStroke) => {
@@ -1251,12 +1428,15 @@ export default function App() {
           ? next.slice(next.length - MAX_ROOM_STROKES)
           : next;
       });
-      setGameDrawerOpen(false);
-      setSketchpadOpen(true);
+      if (roomGameRef.current?.type !== 'pictionary') {
+        setSketchpadOpen(true);
+      }
+      setGameDrawerOpen(true);
     });
 
     socket.on('sketch:cleared', () => {
       setSketchStrokes([]);
+      setRemoteCursor(null);
     });
 
     socket.on('chat:counts', (counts: MessageCounts) => {
@@ -1309,6 +1489,7 @@ export default function App() {
       setCampusReveal(payload);
       setActionFeedback('Mutual Campus Reveal unlocked!');
       playMatchSound(soundEnabledRef.current);
+      triggerHaptic('reveal', hapticsEnabledRef.current);
     });
 
     // Live Synchronized Mini-Game events
@@ -1339,8 +1520,53 @@ export default function App() {
         state.finished &&
         state.status === 'won' &&
         (prev?.type !== 'typing' || !prev.finished || prev.round !== state.round);
-      if (wonTtt || wonTrivia || wonTyping) {
+      const wonRps =
+        state.type === 'rps' &&
+        state.matchFinished &&
+        state.matchStatus === 'won' &&
+        (prev?.type !== 'rps' ||
+          !prev.matchFinished ||
+          prev.matchNumber !== state.matchNumber);
+      const wonReflex =
+        state.type === 'reflex' &&
+        state.phase === 'finished' &&
+        state.matchStatus === 'won' &&
+        (prev?.type !== 'reflex' ||
+          prev.phase !== 'finished' ||
+          prev.matchNumber !== state.matchNumber);
+      const wonPictionary =
+        state.type === 'pictionary' &&
+        state.phase === 'round_over' &&
+        state.outcome === 'guessed' &&
+        (prev?.type !== 'pictionary' ||
+          prev.phase !== 'round_over' ||
+          prev.round !== state.round);
+      const wonHangman =
+        state.type === 'hangman' &&
+        ((state.phase === 'won' && state.role === 'guesser') ||
+          (state.phase === 'lost' && state.role === 'setter')) &&
+        (prev?.type !== 'hangman' ||
+          (prev.phase !== 'won' && prev.phase !== 'lost') ||
+          prev.round !== state.round);
+      const wonViva =
+        state.type === 'viva' &&
+        state.phase === 'finished' &&
+        state.matchStatus === 'won' &&
+        (prev?.type !== 'viva' ||
+          prev.phase !== 'finished' ||
+          prev.matchNumber !== state.matchNumber);
+      if (
+        wonTtt ||
+        wonTrivia ||
+        wonTyping ||
+        wonRps ||
+        wonReflex ||
+        wonPictionary ||
+        wonHangman ||
+        wonViva
+      ) {
         sessionGameWinsRef.current += 1;
+        triggerHaptic('win', hapticsEnabledRef.current);
       }
 
       const newlySpunTod =
@@ -1352,8 +1578,21 @@ export default function App() {
         state.type === 'vibe_check' &&
         state.revealed &&
         (prev?.type !== 'vibe_check' || !prev.revealed || prev.round !== state.round);
-      if (newlySpunTod || newlyRevealedVibe) {
+      const newlyRevealedWyr =
+        state.type === 'wyr' &&
+        state.revealed &&
+        (prev?.type !== 'wyr' || !prev.revealed || prev.round !== state.round);
+      const newlyGoReflex =
+        state.type === 'reflex' &&
+        state.phase === 'go' &&
+        (prev?.type !== 'reflex' ||
+          prev.phase !== 'go' ||
+          prev.subRound !== state.subRound);
+      if (newlySpunTod || newlyRevealedVibe || newlyRevealedWyr) {
         playStampSound(soundEnabledRef.current);
+        triggerHaptic('reveal', hapticsEnabledRef.current);
+      } else if (newlyGoReflex) {
+        triggerHaptic('tap', hapticsEnabledRef.current);
       }
 
       setRoomGame(state);
@@ -1366,6 +1605,24 @@ export default function App() {
     socket.on('game:closed', () => {
       setRoomGame(null);
       setGameDrawerOpen(false);
+    });
+
+    // Synchronized 25/5 Pomodoro Study Sprint state
+    socket.on('pomodoro:state', (state: PomodoroClientState | null) => {
+      setPomodoroState(state ?? null);
+    });
+
+    // 60fps GPU-only floating reaction burst relays (1-on-1 Chat & Tong Adda)
+    socket.on('chat:reaction_burst', (payload: { emoji?: unknown }) => {
+      if (isValidBurstEmoji(payload?.emoji)) {
+        spawnBurstParticles(payload.emoji);
+      }
+    });
+
+    socket.on('tong:reaction_burst', (payload: { emoji?: unknown }) => {
+      if (isValidBurstEmoji(payload?.emoji)) {
+        spawnBurstParticles(payload.emoji);
+      }
     });
 
     // Mutual Friends events
@@ -1433,9 +1690,12 @@ export default function App() {
       (payload: { reason?: 'stranger_left' | 'reported' | 'blocked' }) => {
         setStrangerTyping(false);
         setStrangerDisconnected(true);
+        setPomodoroState(null);
+        clearAllBurstParticles();
         setFriendRequestState('idle');
         setRevealState((prev) => (prev === 'revealed' ? 'revealed' : 'idle'));
         wipeE2eeSession();
+        teardownP2pRef.current();
         setDisconnectNotice(
           payload?.reason === 'reported'
             ? 'This chat has been closed.'
@@ -1535,7 +1795,7 @@ export default function App() {
   const enterMatchmaking = useCallback(() => {
     resetActiveRoomState(null);
     setQueueError(null);
-    setScreen('matching');
+    runViewTransition(() => setScreen('matching'));
     // Pre-warm 1-on-1 ChatRoomScreen chunk in the background while matching
     void loadChatRoomScreen();
     socketRef.current?.emit('queue:join', {
@@ -1559,7 +1819,7 @@ export default function App() {
 
   const handleCancelMatching = useCallback(() => {
     socketRef.current?.emit('queue:leave');
-    setScreen('landing');
+    runViewTransition(() => setScreen('landing'));
   }, []);
 
   const handleSendMessage = useCallback(
@@ -1580,36 +1840,6 @@ export default function App() {
         Boolean(session.roomId) &&
         (session.status === 'active' || session.status === 'negotiating');
 
-      let outgoingText = check.text;
-      let flaggedBlur = false;
-      let blurReason: string | null = null;
-      let triggered = false;
-
-      // Pre-send client-side safety screening for E2EE rooms (keeps phone/link/slur masking + Auto-Blur Shield intact)
-      if (useE2ee && safetyFilterModRef.current) {
-        const screened = safetyFilterModRef.current.filterMessageWithServerRules(
-          check.text,
-        );
-        outgoingText = screened.sanitizedText;
-        flaggedBlur = screened.flaggedBlur;
-        blurReason = screened.blurReason;
-        triggered = screened.triggered;
-
-        if (screened.triggered) {
-          clientSafetyStrikesRef.current = Math.min(
-            safetyFilterModRef.current.STRIKE_LIMIT,
-            clientSafetyStrikesRef.current + 1,
-          );
-          setSafetyWarning({
-            message: safetyFilterModRef.current.SAFETY_WARNING_MESSAGE,
-            strikes: clientSafetyStrikesRef.current,
-            maxStrikes: safetyFilterModRef.current.STRIKE_LIMIT,
-            cooldownUntil: null,
-            action: 'warning',
-          });
-        }
-      }
-
       const replyTarget = replyToId
         ? messagesRef.current.find((m) => m.id === replyToId)
         : undefined;
@@ -1623,7 +1853,7 @@ export default function App() {
         const optimistic: ChatMessage = {
           id: clientMessageId,
           sender: 'you',
-          text: outgoingText,
+          text: check.text,
           encrypted: useE2ee || undefined,
           timestamp: now,
           replyTo: localReplyTarget
@@ -1641,18 +1871,61 @@ export default function App() {
 
       if (useE2ee && session.roomId) {
         const activeRoomId = session.roomId;
-        if (session.status === 'active' && session.aesKey) {
-          void encryptMessageEnvelope(
-            session.aesKey,
-            {
-              text: outgoingText,
-              replyText,
-              flaggedBlur,
-              blurReason,
-            },
-            activeRoomId,
-          )
-            .then((envelope) => {
+        const engine = chatEngineRef.current;
+
+        void (async () => {
+          let outgoingText = check.text;
+          let flaggedBlur = false;
+          let blurReason: string | null = null;
+          let triggered = false;
+
+          // Off-main-thread pre-flight safety screening inside dedicated Web Worker
+          if (engine) {
+            const preflight = await engine.screenMessage(check.text);
+            if (e2eeRef.current.roomId !== activeRoomId) return;
+            outgoingText = preflight.result.sanitizedText;
+            flaggedBlur = preflight.result.flaggedBlur;
+            blurReason = preflight.result.blurReason;
+            triggered = preflight.result.triggered;
+
+            if (outgoingText !== check.text) {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === clientMessageId ? { ...m, text: outgoingText } : m,
+                ),
+              );
+            }
+
+            if (triggered) {
+              clientSafetyStrikesRef.current = Math.min(
+                preflight.strikeLimit,
+                clientSafetyStrikesRef.current + 1,
+              );
+              setSafetyWarning({
+                message: preflight.warningMessage,
+                strikes: clientSafetyStrikesRef.current,
+                maxStrikes: preflight.strikeLimit,
+                cooldownUntil: null,
+                action: 'warning',
+              });
+            }
+          }
+
+          const latestSession = e2eeRef.current;
+          if (latestSession.roomId !== activeRoomId) return;
+
+          if (latestSession.status === 'active' && latestSession.aesKey) {
+            try {
+              const envelope = await encryptMessageEnvelope(
+                latestSession.aesKey,
+                {
+                  text: outgoingText,
+                  replyText,
+                  flaggedBlur,
+                  blurReason,
+                },
+                activeRoomId,
+              );
               if (e2eeRef.current.roomId !== activeRoomId) return;
               socketRef.current?.emit('chat:message', {
                 clientMessageId,
@@ -1665,33 +1938,33 @@ export default function App() {
                     ? { triggered, flaggedBlur }
                     : undefined,
               });
-            })
-            .catch(() => {
+            } catch {
               if (e2eeRef.current.roomId !== activeRoomId) return;
               socketRef.current?.emit('chat:message', {
                 clientMessageId,
                 text: outgoingText,
                 replyToId,
               });
+            }
+          } else {
+            // Handshake still finishing (~10ms): queue briefly so first message is also E2EE
+            latestSession.pendingOutgoing.push({
+              clientMessageId,
+              text: outgoingText,
+              replyToId,
+              replyText,
+              flaggedBlur,
+              blurReason,
+              triggered,
             });
-        } else {
-          // Handshake still finishing (~10ms): queue briefly so first message is also E2EE
-          session.pendingOutgoing.push({
-            clientMessageId,
-            text: outgoingText,
-            replyToId,
-            replyText,
-            flaggedBlur,
-            blurReason,
-            triggered,
-          });
-        }
+          }
+        })();
         return true;
       }
 
       socketRef.current?.emit('chat:message', {
         clientMessageId,
-        text: outgoingText,
+        text: check.text,
         replyToId,
       });
       return true;
@@ -1758,6 +2031,60 @@ export default function App() {
     },
     [],
   );
+
+  const handleRpsMove = useCallback((move: RpsMove) => {
+    socketRef.current?.emit('game:rps_move', { move });
+  }, []);
+
+  const handleRpsNext = useCallback(() => {
+    socketRef.current?.emit('game:rps_next');
+  }, []);
+
+  const handleReflexTap = useCallback(() => {
+    socketRef.current?.emit('game:reflex_tap');
+  }, []);
+
+  const handleWyrPick = useCallback((pick: WyrPick) => {
+    socketRef.current?.emit('game:wyr_pick', { pick });
+  }, []);
+
+  const handleWyrNext = useCallback(() => {
+    socketRef.current?.emit('game:wyr_next');
+  }, []);
+
+  const handlePictionaryGuess = useCallback((guess: string) => {
+    socketRef.current?.emit('game:pictionary_guess', { guess });
+  }, []);
+
+  const handlePictionaryNext = useCallback(() => {
+    setSketchStrokes([]);
+    setRemoteCursor(null);
+    socketRef.current?.emit('game:pictionary_next');
+  }, []);
+
+  const handleHangmanSetWord = useCallback(
+    (payload: {
+      mode: 'preset' | 'custom';
+      presetId?: string;
+      word?: string;
+      hint?: string;
+    }) => {
+      socketRef.current?.emit('game:hangman_set_word', payload);
+    },
+    [],
+  );
+
+  const handleHangmanGuess = useCallback((letter: string) => {
+    socketRef.current?.emit('game:hangman_guess', { letter });
+  }, []);
+
+  const handleVivaPickDept = useCallback((department: VivaDepartmentId) => {
+    socketRef.current?.emit('game:viva_dept', { department });
+  }, []);
+
+  const handleVivaAnswer = useCallback((optionIndex: number) => {
+    socketRef.current?.emit('game:viva_answer', { optionIndex });
+  }, []);
 
   const handleGameRematch = useCallback(() => {
     socketRef.current?.emit('game:rematch');
@@ -1840,7 +2167,7 @@ export default function App() {
     setTongError(null);
     setTongSafetyWarning(null);
     setTongCooldownUntil(null);
-    setScreen('landing');
+    runViewTransition(() => setScreen('landing'));
   }, []);
 
   const handleReactConfession = useCallback(
@@ -1868,12 +2195,12 @@ export default function App() {
         typeof window !== 'undefined'
           ? window.location.origin
           : 'https://polytechnicstrangers.bd';
-      const url = buildCampusInviteUrl(origin, targetInstitute, mode);
-      if (!url) return;
+      const url = buildCampusInviteUrl(origin, targetInstitute, mode) ?? `${origin}/`;
 
       const result = await shareOrCopyCampusInvite({
         url,
-        institute: targetInstitute,
+        institute:
+          targetInstitute === ANY_INSTITUTE ? 'Bangladesh Polytechnics' : targetInstitute,
         chatMode: mode,
       });
       const strings = getUiStrings(lang);
@@ -1884,6 +2211,10 @@ export default function App() {
             ? strings.inviteCopied
             : null;
       if (!feedbackText) return;
+
+      socketRef.current?.emit('championship:flex_share', {
+        institute: targetInstitute,
+      });
 
       if (screenRef.current === 'chat') {
         setActionFeedback(feedbackText);
@@ -1900,48 +2231,140 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [campusInviteToast]);
 
-  const handleToggleSketchpad = useCallback(() => {
-    setSketchpadOpen((prev) => {
-      const next = !prev;
-      if (next) setGameDrawerOpen(false);
-      return next;
-    });
+  const handleEmitRtcSignal = useCallback((payload: RtcSignalPayload) => {
+    socketRef.current?.emit('rtc:signal', payload);
   }, []);
 
-  const handleEmitStroke = useCallback((stroke: SketchStroke) => {
+  const handleRemoteP2pStroke = useCallback((stroke: SketchStroke) => {
     setSketchStrokes((prev) => {
+      if (prev.some((s) => s.id === stroke.id)) return prev;
       const next = [...prev, stroke];
       return next.length > MAX_ROOM_STROKES
         ? next.slice(next.length - MAX_ROOM_STROKES)
         : next;
     });
-    socketRef.current?.emit('sketch:stroke', stroke);
+    if (roomGameRef.current?.type !== 'pictionary') {
+      setSketchpadOpen(true);
+    }
+    setGameDrawerOpen(true);
   }, []);
+
+  const handleRemoteP2pClear = useCallback(() => {
+    setSketchStrokes([]);
+    setRemoteCursor(null);
+  }, []);
+
+  const {
+    isP2pActive,
+    handleIncomingSignal: handleIncomingRtcSignal,
+    sendStrokeP2p,
+    sendClearP2p,
+    sendCursorP2p,
+    teardownP2p,
+  } = useRtcDataChannel({
+    roomId: screen === 'chat' && matchInfo ? matchInfo.roomId : null,
+    isInitiator: Boolean(matchInfo?.rtcInitiator),
+    enabled: screen === 'chat' && Boolean(matchInfo) && !strangerDisconnected && isSocketConnected,
+    emitSignal: handleEmitRtcSignal,
+    onRemoteStroke: handleRemoteP2pStroke,
+    onRemoteClear: handleRemoteP2pClear,
+    onRemoteCursor: setRemoteCursor,
+  });
+
+  useEffect(() => {
+    handleRtcSignalRef.current = handleIncomingRtcSignal;
+  }, [handleIncomingRtcSignal]);
+
+  useEffect(() => {
+    teardownP2pRef.current = teardownP2p;
+  }, [teardownP2p]);
+
+  const handleToggleSketchpad = useCallback(() => {
+    setSketchpadOpen(true);
+    setGameDrawerOpen(true);
+  }, []);
+
+  const handleEmitStroke = useCallback(
+    (stroke: SketchStroke) => {
+      setSketchStrokes((prev) => {
+        const next = [...prev, stroke];
+        return next.length > MAX_ROOM_STROKES
+          ? next.slice(next.length - MAX_ROOM_STROKES)
+          : next;
+      });
+      // Prefer zero-VPS-bandwidth WebRTC P2P DataChannel when open; fallback silently to WebSocket
+      if (!sendStrokeP2p(stroke)) {
+        socketRef.current?.emit('sketch:stroke', stroke);
+      }
+    },
+    [sendStrokeP2p],
+  );
+
+  const handleEmitCursor = useCallback(
+    (cursor: { x: number; y: number } | null) => {
+      // Ephemeral live cursor coordinates flow strictly over P2P (zero VPS load)
+      sendCursorP2p(cursor);
+    },
+    [sendCursorP2p],
+  );
 
   const handleClearSketchpad = useCallback(() => {
     setSketchStrokes([]);
-    socketRef.current?.emit('sketch:clear');
-  }, []);
+    setRemoteCursor(null);
+    if (!sendClearP2p()) {
+      socketRef.current?.emit('sketch:clear');
+    }
+  }, [sendClearP2p]);
 
   const handleSendStamp = useCallback((stampId: VibeStampId) => {
     socketRef.current?.emit('chat:stamp', { stampId });
   }, []);
 
+  const handleStartPomodoro = useCallback(() => {
+    socketRef.current?.emit('pomodoro:start');
+  }, []);
+
+  const handleRepeatPomodoro = useCallback(() => {
+    socketRef.current?.emit('pomodoro:repeat');
+  }, []);
+
+  const handleEndPomodoro = useCallback(() => {
+    socketRef.current?.emit('pomodoro:end');
+  }, []);
+
+  const handleSendChatReactionBurst = useCallback(
+    (emoji: ReactionBurstEmoji) => {
+      triggerHaptic('tap', hapticsEnabledRef.current);
+      socketRef.current?.emit('chat:reaction_burst', { emoji });
+    },
+    [],
+  );
+
+  const handleSendTongReactionBurst = useCallback(
+    (emoji: ReactionBurstEmoji) => {
+      triggerHaptic('tap', hapticsEnabledRef.current);
+      socketRef.current?.emit('tong:reaction_burst', { emoji });
+    },
+    [],
+  );
+
   const handleNextStranger = useCallback(() => {
     wipeE2eeSession();
+    teardownP2p();
     socketRef.current?.emit('chat:leave');
     enterMatchmaking();
-  }, [enterMatchmaking, wipeE2eeSession]);
+  }, [enterMatchmaking, teardownP2p, wipeE2eeSession]);
 
   const handleBlockStranger = useCallback(() => {
     wipeE2eeSession();
+    teardownP2p();
     socketRef.current?.emit('chat:block');
     setStrangerTyping(false);
     setStrangerDisconnected(true);
     setDisconnectNotice(
       'Stranger blocked for this session. You will not be re-matched.',
     );
-  }, [wipeE2eeSession]);
+  }, [teardownP2p, wipeE2eeSession]);
 
   const handleSubmitReport = useCallback(
     (reason: ReportReason) => {
@@ -1955,6 +2378,7 @@ export default function App() {
           timestamp: m.timestamp,
         }));
       wipeE2eeSession();
+      teardownP2p();
       socketRef.current?.emit('chat:report', {
         reason,
         reportSnippets: reportSnippets.length > 0 ? reportSnippets : undefined,
@@ -1967,7 +2391,7 @@ export default function App() {
 
   const handleOpenToolkit = useCallback((tab: ToolkitTab = 'cgpa') => {
     setToolkitInitialTab(tab);
-    setScreen('toolkit');
+    runViewTransition(() => setScreen('toolkit'));
     if (typeof window !== 'undefined' && window.location.pathname !== '/toolkit') {
       try {
         window.history.pushState(null, '', '/toolkit');
@@ -1978,7 +2402,7 @@ export default function App() {
   }, []);
 
   const handleCloseToolkit = useCallback(() => {
-    setScreen('landing');
+    runViewTransition(() => setScreen('landing'));
     if (
       typeof window !== 'undefined' &&
       isToolkitLocation(
@@ -1999,7 +2423,7 @@ export default function App() {
     socketRef.current?.emit('chat:leave');
     socketRef.current?.emit('queue:leave');
     resetActiveRoomState(null);
-    setScreen('landing');
+    runViewTransition(() => setScreen('landing'));
   }, [resetActiveRoomState]);
 
   const currentContextLine = useMemo(() => {
@@ -2056,6 +2480,7 @@ export default function App() {
       messages.filter((m) => m.sender !== 'system').length,
     );
     const durationMs = Math.max(1000, Date.now() - sessionStartedAtRef.current);
+    const highestStreakRank = getAddaStreakRank(durationMs);
     const miniGameWins = sessionGameWinsRef.current;
     const chatMode = matchInfo?.chatMode ?? preferences.chatMode ?? 'adda';
     const departmentLabel =
@@ -2071,8 +2496,18 @@ export default function App() {
           chatMode,
           departmentLabel,
           accentHex: accent.swatchHex,
+          highestStreakRank: highestStreakRank
+            ? {
+                emoji: highestStreakRank.emoji,
+                labelEn: highestStreakRank.labelEn,
+                minMinutes: highestStreakRank.minMinutes,
+              }
+            : null,
         });
         if (ok) {
+          socketRef.current?.emit('championship:flex_share', {
+            institute: preferencesRef.current.institute,
+          });
           setActionFeedback('9:16 Story Card downloaded!');
         } else {
           setChatError('Could not create 9:16 Story Card right now.');
@@ -2212,13 +2647,13 @@ export default function App() {
           inviteWelcomeInstitute={inviteWelcomeInstitute}
           onDismissInviteWelcome={() => setInviteWelcomeInstitute(null)}
           campusInviteToast={campusInviteToast}
-          onShareCampusInvite={() => void handleShareCampusInvite()}
+          onShareCampusInvite={(inst) => void handleShareCampusInvite(inst)}
           onOpenTransparency={() => setTransparencyModalOpen(true)}
           confessionsCount={confessions.length}
           onOpenConfessions={() => {
             setConfessionError(null);
             setConfessionSuccess(null);
-            setConfessionsDrawerOpen(true);
+            runViewTransition(() => setConfessionsDrawerOpen(true));
             socketRef.current?.emit('confessions:request');
           }}
           tongActiveCount={tongTopicCounts.totalActive}
@@ -2227,6 +2662,8 @@ export default function App() {
             setTongTopicModalOpen(true);
           }}
           onOpenToolkit={() => handleOpenToolkit('cgpa')}
+          hapticsEnabled={hapticsEnabled}
+          onToggleHaptics={handleToggleHaptics}
           sponsor={SPONSOR_CONFIG}
         />
       )}
@@ -2276,6 +2713,9 @@ export default function App() {
             }}
             soundEnabled={soundEnabled}
             onToggleSound={() => setSoundEnabled((prev) => !prev)}
+            hapticsEnabled={hapticsEnabled}
+            onToggleHaptics={handleToggleHaptics}
+            smartQuickReplies={smartQuickReplies}
             theme={theme}
             onToggleTheme={toggleTheme}
             onSendMessage={handleSendMessage}
@@ -2313,13 +2753,7 @@ export default function App() {
             onDeclineReveal={handleDeclineReveal}
             roomGame={roomGame}
             gameDrawerOpen={gameDrawerOpen}
-            onToggleGameDrawer={() =>
-              setGameDrawerOpen((prev) => {
-                const next = !prev;
-                if (next) setSketchpadOpen(false);
-                return next;
-              })
-            }
+            onToggleGameDrawer={() => setGameDrawerOpen((prev) => !prev)}
             onCollapseGameDrawer={() => setGameDrawerOpen(false)}
             onStartGame={handleStartGame}
             onTicTacToeMove={handleTicTacToeMove}
@@ -2327,21 +2761,43 @@ export default function App() {
             onTypingProgress={handleTypingProgress}
             onTruthOrDareSpin={handleTruthOrDareSpin}
             onVibeCheckAnswer={handleVibeCheckAnswer}
+            onRpsMove={handleRpsMove}
+            onRpsNext={handleRpsNext}
+            onReflexTap={handleReflexTap}
+            onWyrPick={handleWyrPick}
+            onWyrNext={handleWyrNext}
+            onPictionaryGuess={handlePictionaryGuess}
+            onPictionaryNext={handlePictionaryNext}
+            onHangmanSetWord={handleHangmanSetWord}
+            onHangmanGuess={handleHangmanGuess}
+            onVivaPickDept={handleVivaPickDept}
+            onVivaAnswer={handleVivaAnswer}
             onGameRematch={handleGameRematch}
             onCloseGameForRoom={handleCloseGameForRoom}
             lang={lang}
             onToggleLang={toggleLang}
             chemistry={chemistry}
+            sessionStartedAt={sessionStartedAt}
             onSendStamp={handleSendStamp}
             sketchStrokes={sketchStrokes}
             sketchpadOpen={sketchpadOpen}
+            isP2pActive={isP2pActive}
+            remoteCursor={remoteCursor}
             onToggleSketchpad={handleToggleSketchpad}
             onCollapseSketchpad={() => setSketchpadOpen(false)}
             onEmitStroke={handleEmitStroke}
+            onEmitCursor={handleEmitCursor}
             onClearSketchpad={handleClearSketchpad}
             isNightOwl={nightOwl.isNightOwl}
             rainPlaying={nightOwl.rainPlaying}
             onToggleRain={nightOwl.toggleRain}
+            pomodoroState={pomodoroState}
+            wakeLockActive={shouldKeepAwake}
+            onStartPomodoro={handleStartPomodoro}
+            onRepeatPomodoro={handleRepeatPomodoro}
+            onEndPomodoro={handleEndPomodoro}
+            burstParticles={burstParticles}
+            onSendReactionBurst={handleSendChatReactionBurst}
           />
         </Suspense>
       )}
@@ -2445,6 +2901,8 @@ export default function App() {
             onSwitchTable={handleSwitchTongTable}
             onVoteKick={handleVoteKick}
             onLeaveToHome={handleLeaveTongToHome}
+            burstParticles={burstParticles}
+            onSendReactionBurst={handleSendTongReactionBurst}
           />
         </Suspense>
       )}
@@ -2468,6 +2926,11 @@ export default function App() {
             defaultShift={preferences.shift}
             initialTab={toolkitInitialTab}
             onBackToHome={handleCloseToolkit}
+            onFlexCardExported={(inst) => {
+              socketRef.current?.emit('championship:flex_share', {
+                institute: inst,
+              });
+            }}
           />
         </Suspense>
       )}
@@ -2523,7 +2986,7 @@ export default function App() {
         >
           <LazyConfessionsDrawer
             open={confessionsDrawerOpen}
-            onClose={() => setConfessionsDrawerOpen(false)}
+            onClose={() => runViewTransition(() => setConfessionsDrawerOpen(false))}
             lang={lang}
             defaultInstitute={preferences.institute}
             defaultDepartment={preferences.department}

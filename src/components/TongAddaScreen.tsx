@@ -42,6 +42,14 @@ import {
 import { formatCountdown } from '../shared/validation';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
+import type {
+  ReactionBurstEmoji,
+  ReactionBurstParticle,
+} from '../shared/reactionBursts';
+import {
+  ReactionBurstBar,
+  ReactionBurstOverlay,
+} from './ReactionBurstOverlay';
 
 interface TongAddaScreenProps {
   table: TongTableSnapshot;
@@ -62,6 +70,8 @@ interface TongAddaScreenProps {
   onSwitchTable: (topic?: TongTopicId) => void;
   onVoteKick: (targetSeat: TongSeatNumber) => void;
   onLeaveToHome: () => void;
+  burstParticles: readonly ReactionBurstParticle[];
+  onSendReactionBurst: (emoji: ReactionBurstEmoji) => void;
 }
 
 function formatMsgTime(ts: number): string {
@@ -118,6 +128,8 @@ export function TongAddaScreen({
   onSwitchTable,
   onVoteKick,
   onLeaveToHome,
+  burstParticles,
+  onSendReactionBurst,
 }: TongAddaScreenProps) {
   const s = getUiStrings(lang);
   const topicMeta = getTongTopicMeta(table.topic);
@@ -778,6 +790,23 @@ export function TongAddaScreen({
             </div>
           )}
 
+          {/* 60fps GPU-Only Quick Vibe Burst Bar for 4-Seat Tong Adda */}
+          <div className="flex items-center justify-center sm:justify-between gap-2">
+            <span className="hidden sm:inline text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              {lang === 'bn' ? 'টেবিল ভাইব বার্স্ট' : 'Table Vibe Burst'}
+            </span>
+            <ReactionBurstBar
+              compact
+              disabled={inputLocked}
+              onBurst={onSendReactionBurst}
+              ariaLabel={
+                lang === 'bn'
+                  ? 'টং আড্ডা রিঅ্যাকশন বার্স্ট'
+                  : 'Tong Adda reaction burst'
+              }
+            />
+          </div>
+
           {/* Single-Row Mobile-Ergonomic Composer (320px safe, >=44px touch targets) */}
           <form
             onSubmit={handleSubmit}
@@ -842,6 +871,8 @@ export function TongAddaScreen({
           </form>
         </div>
       </footer>
+
+      <ReactionBurstOverlay particles={burstParticles} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { ANY_INSTITUTE } from './institutes.ts';
+import type { BangladeshDivisionId, DivisionPreference } from './divisions.ts';
 
 export const DEPARTMENTS = [
   'Any Department',
@@ -70,6 +71,8 @@ export interface MatchPreferences {
   chatMode?: ChatMode;
   matchMode: MatchMode;
   institute: string;
+  /** Optional regional Bangladesh division filter selected from the 8-Division Pulse Map */
+  division?: DivisionPreference;
   department: Department;
   shift: Shift;
   interests: Interest[];
@@ -79,6 +82,7 @@ export const DEFAULT_PREFERENCES: MatchPreferences = {
   chatMode: 'adda',
   matchMode: 'any',
   institute: ANY_INSTITUTE,
+  division: 'any',
   department: 'Any Department',
   shift: 'Any',
   interests: [],
@@ -90,12 +94,16 @@ export interface MatchInfo {
   chatMode?: ChatMode;
   strangerInstitute: string | null;
   matchedInstitute: string | null;
+  strangerDivision?: BangladeshDivisionId | null;
+  matchedDivision?: BangladeshDivisionId | null;
   strangerDepartment: Department | null;
   strangerShift: Shift | null;
   matchedDepartment: Department | null;
   sharedInterests: Interest[];
   isFallbackMatch: boolean;
   fallbackNote: string | null;
+  /** Deterministic WebRTC offerer (true) vs answerer (false) to prevent SDP offer glare. */
+  rtcInitiator?: boolean;
 }
 
 export interface ReplySnippet {

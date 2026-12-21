@@ -60,6 +60,7 @@ export interface UiStrings {
   addFriend: string;
   icebreaker: string;
   miniGames: string;
+  arcadeGames: string;
   sketchpad: string;
   stamps: string;
   typeMessage: string;
@@ -269,6 +270,7 @@ const EN_STRINGS: UiStrings = {
   addFriend: 'Add Friend',
   icebreaker: 'Icebreaker',
   miniGames: 'Mini-Games',
+  arcadeGames: 'Games',
   sketchpad: 'Sketchpad',
   stamps: 'Stamps',
   typeMessage: 'Type a message...',
@@ -481,6 +483,7 @@ const BN_STRINGS: UiStrings = {
   addFriend: 'বন্ধু করুন',
   icebreaker: 'আইসব্রেকার',
   miniGames: 'মিনি-গেম',
+  arcadeGames: 'গেমস',
   sketchpad: 'স্কেচপ্যাড',
   stamps: 'স্ট্যাম্প',
   typeMessage: 'মেসেজ লিখুন...',

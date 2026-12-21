@@ -22,29 +22,87 @@ import {
 } from './src/shared/constants.ts';
 import { ANY_INSTITUTE } from './src/shared/institutes.ts';
 import { computeCampusPulse } from './src/shared/campusPulse.ts';
+import { computeDivisionPulse, type DivisionActivitySample } from './src/shared/divisions.ts';
+import {
+  POMODORO_BREAK_MS,
+  POMODORO_FOCUS_MS,
+  createPomodoroFocus,
+  serializePomodoroForSocket,
+  transitionPomodoroToBreak,
+  type PomodoroServerState,
+} from './src/shared/pomodoro.ts';
+import {
+  isValidBurstEmoji,
+  mapStampIdToBurstEmoji,
+} from './src/shared/reactionBursts.ts';
 import { pickNextIcebreaker } from './src/shared/icebreakers.ts';
 import {
+  HANGMAN_PRESET_WORDS,
+  PICTIONARY_ROUND_DURATION_MS,
+  REFLEX_SECOND_TAP_TIMEOUT_MS,
   TYPING_SPRINT_DURATION_MS,
+  VIVA_QUESTION_DURATION_MS,
+  VIVA_REVEAL_DURATION_MS,
+  advanceHangmanRematch,
+  advancePictionaryRound,
+  advanceReflexRound,
+  advanceRpsRound,
   advanceTriviaQuestion,
+  advanceVivaQuestion,
+  applyHangmanLetter,
+  applyReflexTap,
+  applyRpsMove,
   applyTicTacToeMove,
   applyTriviaAnswer,
   applyTypingProgress,
   applyVibeCheckAnswer,
+  applyVivaAnswer,
+  applyWyrPick,
+  createHangmanGame,
+  createPictionaryGame,
+  createReflexGame,
+  createRpsGame,
   createTicTacToeGame,
   createTriviaDuel,
   createTruthOrDareGame,
   createTypingSprint,
   createVibeCheckGame,
+  createVivaDuelGame,
+  createWyrGame,
+  finalizePictionaryTimeout,
   finalizeTypingSprint,
+  isValidRpsMove,
+  isValidVivaDepartment,
+  pickRandomHangmanPreset,
+  pickVivaDepartment,
+  resolveReflexTimeout,
+  resolveVivaQuestionTimeout,
+  serializeHangmanForSocket,
+  serializePictionaryForSocket,
+  serializeReflexForSocket,
+  serializeRpsForSocket,
   serializeTicTacToeForSocket,
   serializeTriviaForSocket,
   serializeTruthOrDareForSocket,
   serializeTypingForSocket,
   serializeVibeCheckForSocket,
+  serializeVivaDuelForSocket,
+  serializeWyrForSocket,
+  setHangmanWord,
   spinTruthOrDare,
+  submitPictionaryGuess,
+  triggerReflexGo,
+  validateHangmanCustomWord,
   type RoomGameServerState,
   type TruthOrDareSpinChoice,
 } from './src/shared/miniGames.ts';
+import {
+  CampusChampionshipStore,
+  PEACEFUL_CHAT_MIN_DURATION_MS,
+  PEACEFUL_CHAT_MIN_MESSAGES_EACH,
+  type ChampionshipAwardReason,
+} from './src/shared/championship.ts';
+import { validateRtcSignalPayload } from './src/shared/webrtcSignaling.ts';
 import { DailyPollStore } from './src/shared/dailyPoll.ts';
 import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
@@ -185,6 +243,16 @@ interface EphemeralRoom {
   game: RoomGameServerState | null;
   triviaAdvanceTimer: NodeJS.Timeout | null;
   typingFinishTimer: NodeJS.Timeout | null;
+  rpsAdvanceTimer: NodeJS.Timeout | null;
+  reflexGoTimer: NodeJS.Timeout | null;
+  reflexSecondTapTimer: NodeJS.Timeout | null;
+  reflexNextRoundTimer: NodeJS.Timeout | null;
+  pictionaryTimer: NodeJS.Timeout | null;
+  vivaQuestionTimer: NodeJS.Timeout | null;
+  vivaRevealTimer: NodeJS.Timeout | null;
+  pomodoro: PomodoroServerState | null;
+  pomodoroTimer: NodeJS.Timeout | null;
+  championshipChatAwarded: boolean;
   strokes: SketchStroke[];
   chemistryPoints: number;
   lastSpeakerSocketId: string | null;
@@ -306,6 +374,9 @@ const adminApiLimiter = new SlidingWindowLimiter(60_000, 60);
 // Daily National Polytechnic Poll (rotates automatically at 00:00 BD Time UTC+6)
 const dailyPollStore = new DailyPollStore();
 
+// Live Daily/Weekly Campus Championship & Department Battle (anti-bot capped, zero PII)
+const campusChampionship = new CampusChampionshipStore();
+
 // Live Public Safety & Transparency anonymized counters (zero PII)
 const safetyTransparency = new SafetyTransparencyTracker();
 const transparencyApiLimiter = new SlidingWindowLimiter(10_000, 30);
@@ -329,6 +400,8 @@ const seenLimiter = new SlidingWindowLimiter(2_000, 12);
 const typingGameLimiter = new SlidingWindowLimiter(2_000, 28);
 const pollVoteLimiter = new SlidingWindowLimiter(10_000, 4);
 const todSpinLimiter = new SlidingWindowLimiter(3_000, 4);
+const rtcSignalLimiter = new SlidingWindowLimiter(15_000, 45);
+const flexShareLimiter = new SlidingWindowLimiter(60_000, 3);
 
 // Zero-tolerance anti-harassment IP bans, 2-report tracker & private /admin auth
 const ipBanStore = new IpBanStore();
@@ -355,6 +428,8 @@ const allSocketLimiters = [
   typingGameLimiter,
   pollVoteLimiter,
   todSpinLimiter,
+  rtcSignalLimiter,
+  flexShareLimiter,
   tongJoinLimiter,
   tongVoteLimiter,
 ];
@@ -697,11 +772,16 @@ async function startServer() {
   function getCampusPulsePayload() {
     const activeDepartments: MatchPreferences['department'][] = [];
     const activeInstitutes: string[] = [];
+    const divisionSamples: DivisionActivitySample[] = [];
     const campusActivityCounts: Record<string, number> = {};
     for (const [sockId, prefs] of lastPrefsBySocketId.entries()) {
       if (io.sockets.sockets.has(sockId)) {
         activeDepartments.push(prefs.department);
         activeInstitutes.push(prefs.institute);
+        divisionSamples.push({
+          institute: prefs.institute,
+          division: prefs.division,
+        });
         if (prefs.institute && prefs.institute !== ANY_INSTITUTE) {
           campusActivityCounts[prefs.institute] =
             (campusActivityCounts[prefs.institute] ?? 0) + 1;
@@ -737,6 +817,12 @@ async function startServer() {
         activeBansCount + activeCooldownsCount,
         now,
       ),
+      championship: campusChampionship.getSnapshot(
+        activeInstitutes,
+        activeDepartments,
+        now,
+      ),
+      divisionPulse: computeDivisionPulse(divisionSamples),
     };
   }
 
@@ -863,12 +949,13 @@ async function startServer() {
       limiter.prune(now);
     }
 
-    // 2. Prune expired bans, report trackers, admin sessions, block pairs, vibes & report logs
+    // 2. Prune expired bans, report trackers, admin sessions, block pairs, vibes, championship & report logs
     ipBanStore.prune(now);
     abuseReportTracker.prune(now);
     adminAuth.prune(now);
     blockedPairs.prune(now);
     campusVibeStore.prune(now);
+    campusChampionship.pruneExpiredLogs(now);
     while (reportsStore.length > 0 && now - reportsStore[0].createdAt >= REPORT_TTL_MS) {
       reportsStore.shift();
     }
@@ -997,6 +1084,97 @@ async function startServer() {
   const gcInterval = setInterval(runServerGarbageCollection, GC_INTERVAL_MS);
   gcInterval.unref();
 
+  function clearRoomGameTimers(room: EphemeralRoom) {
+    if (room.triviaAdvanceTimer) {
+      clearTimeout(room.triviaAdvanceTimer);
+      room.triviaAdvanceTimer = null;
+    }
+    if (room.typingFinishTimer) {
+      clearTimeout(room.typingFinishTimer);
+      room.typingFinishTimer = null;
+    }
+    if (room.rpsAdvanceTimer) {
+      clearTimeout(room.rpsAdvanceTimer);
+      room.rpsAdvanceTimer = null;
+    }
+    if (room.reflexGoTimer) {
+      clearTimeout(room.reflexGoTimer);
+      room.reflexGoTimer = null;
+    }
+    if (room.reflexSecondTapTimer) {
+      clearTimeout(room.reflexSecondTapTimer);
+      room.reflexSecondTapTimer = null;
+    }
+    if (room.reflexNextRoundTimer) {
+      clearTimeout(room.reflexNextRoundTimer);
+      room.reflexNextRoundTimer = null;
+    }
+    if (room.pictionaryTimer) {
+      clearTimeout(room.pictionaryTimer);
+      room.pictionaryTimer = null;
+    }
+    if (room.vivaQuestionTimer) {
+      clearTimeout(room.vivaQuestionTimer);
+      room.vivaQuestionTimer = null;
+    }
+    if (room.vivaRevealTimer) {
+      clearTimeout(room.vivaRevealTimer);
+      room.vivaRevealTimer = null;
+    }
+    if (room.pomodoroTimer) {
+      clearTimeout(room.pomodoroTimer);
+      room.pomodoroTimer = null;
+    }
+  }
+
+  function emitRoomPomodoroState(room: EphemeralRoom) {
+    const [sockA, sockB] = room.participants;
+    const now = Date.now();
+    io.to(sockA).emit(
+      'pomodoro:state',
+      serializePomodoroForSocket(room.pomodoro, sockA, now),
+    );
+    io.to(sockB).emit(
+      'pomodoro:state',
+      serializePomodoroForSocket(room.pomodoro, sockB, now),
+    );
+  }
+
+  function clearRoomPomodoroTimer(room: EphemeralRoom) {
+    if (room.pomodoroTimer) {
+      clearTimeout(room.pomodoroTimer);
+      room.pomodoroTimer = null;
+    }
+  }
+
+  function schedulePomodoroTimer(roomId: string) {
+    const room = roomsById.get(roomId);
+    if (!room || !room.pomodoro) return;
+    clearRoomPomodoroTimer(room);
+
+    const delayMs = Math.max(250, room.pomodoro.endsAt - Date.now());
+    room.pomodoroTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.pomodoro) return;
+      activeRoom.pomodoroTimer = null;
+
+      if (activeRoom.pomodoro.phase === 'focus') {
+        activeRoom.pomodoro = transitionPomodoroToBreak(
+          activeRoom.pomodoro,
+          Date.now(),
+          POMODORO_BREAK_MS,
+        );
+        emitRoomPomodoroState(activeRoom);
+        bumpRoomChemistry(activeRoom, 8);
+        schedulePomodoroTimer(roomId);
+      } else {
+        activeRoom.pomodoro = null;
+        emitRoomPomodoroState(activeRoom);
+      }
+    }, delayMs);
+    room.pomodoroTimer.unref();
+  }
+
   function emitRoomGameState(room: EphemeralRoom) {
     const [sockA, sockB] = room.participants;
     if (!room.game) {
@@ -1040,7 +1218,7 @@ async function startServer() {
         'game:state',
         serializeTruthOrDareForSocket(room.game, sockB, sockA),
       );
-    } else {
+    } else if (room.game.type === 'vibe_check') {
       io.to(sockA).emit(
         'game:state',
         serializeVibeCheckForSocket(room.game, sockA, sockB),
@@ -1049,7 +1227,81 @@ async function startServer() {
         'game:state',
         serializeVibeCheckForSocket(room.game, sockB, sockA),
       );
+    } else if (room.game.type === 'rps') {
+      io.to(sockA).emit(
+        'game:state',
+        serializeRpsForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeRpsForSocket(room.game, sockB, sockA),
+      );
+    } else if (room.game.type === 'reflex') {
+      io.to(sockA).emit(
+        'game:state',
+        serializeReflexForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeReflexForSocket(room.game, sockB, sockA),
+      );
+    } else if (room.game.type === 'pictionary') {
+      io.to(sockA).emit(
+        'game:state',
+        serializePictionaryForSocket(room.game, sockA),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializePictionaryForSocket(room.game, sockB),
+      );
+    } else if (room.game.type === 'hangman') {
+      io.to(sockA).emit(
+        'game:state',
+        serializeHangmanForSocket(room.game, sockA),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeHangmanForSocket(room.game, sockB),
+      );
+    } else if (room.game.type === 'viva') {
+      io.to(sockA).emit(
+        'game:state',
+        serializeVivaDuelForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeVivaDuelForSocket(room.game, sockB, sockA),
+      );
+    } else {
+      io.to(sockA).emit(
+        'game:state',
+        serializeWyrForSocket(room.game, sockA, sockB),
+      );
+      io.to(sockB).emit(
+        'game:state',
+        serializeWyrForSocket(room.game, sockB, sockA),
+      );
     }
+  }
+
+  function schedulePictionaryTimer(roomId: string, durationMs = PICTIONARY_ROUND_DURATION_MS) {
+    const room = roomsById.get(roomId);
+    if (!room) return;
+    if (room.pictionaryTimer) {
+      clearTimeout(room.pictionaryTimer);
+      room.pictionaryTimer = null;
+    }
+    room.pictionaryTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'pictionary') {
+        return;
+      }
+      activeRoom.pictionaryTimer = null;
+      const outcome = finalizePictionaryTimeout(activeRoom.game);
+      if (outcome.changed) {
+        emitRoomGameState(activeRoom);
+      }
+    }, durationMs);
   }
 
   function scheduleTypingFinishTimer(roomId: string, durationMs: number) {
@@ -1072,8 +1324,201 @@ async function startServer() {
         );
         emitRoomGameState(activeRoom);
         bumpRoomChemistry(activeRoom, 8);
+        if (activeRoom.game.winnerSocketId) {
+          awardChampionshipForSocket(
+            activeRoom.game.winnerSocketId,
+            'arcade_win',
+            `typing:${activeRoom.id}:${activeRoom.game.round}`,
+          );
+        }
       }
     }, durationMs);
+  }
+
+  function scheduleReflexGoTimer(roomId: string, delayMs: number) {
+    const room = roomsById.get(roomId);
+    if (!room) return;
+    if (room.reflexGoTimer) {
+      clearTimeout(room.reflexGoTimer);
+      room.reflexGoTimer = null;
+    }
+    room.reflexGoTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'reflex') {
+        return;
+      }
+      activeRoom.reflexGoTimer = null;
+      if (activeRoom.game.phase !== 'waiting') return;
+      activeRoom.game = triggerReflexGo(activeRoom.game, Date.now());
+      emitRoomGameState(activeRoom);
+    }, delayMs);
+  }
+
+  function scheduleReflexNextRoundTimer(roomId: string, delayMs = 3200) {
+    const room = roomsById.get(roomId);
+    if (!room) return;
+    if (room.reflexNextRoundTimer) {
+      clearTimeout(room.reflexNextRoundTimer);
+      room.reflexNextRoundTimer = null;
+    }
+    room.reflexNextRoundTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'reflex') {
+        return;
+      }
+      activeRoom.reflexNextRoundTimer = null;
+      if (activeRoom.game.phase !== 'round_result') return;
+      activeRoom.game = advanceReflexRound(
+        activeRoom.game,
+        activeRoom.participants,
+      );
+      emitRoomGameState(activeRoom);
+      scheduleReflexGoTimer(roomId, activeRoom.game.waitDelayMs);
+    }, delayMs);
+  }
+
+  function scheduleReflexSecondTapTimer(roomId: string) {
+    const room = roomsById.get(roomId);
+    if (!room) return;
+    if (room.reflexSecondTapTimer) {
+      clearTimeout(room.reflexSecondTapTimer);
+      room.reflexSecondTapTimer = null;
+    }
+    room.reflexSecondTapTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'reflex') {
+        return;
+      }
+      activeRoom.reflexSecondTapTimer = null;
+      if (activeRoom.game.phase !== 'go') return;
+      activeRoom.game = resolveReflexTimeout(
+        activeRoom.game,
+        activeRoom.participants,
+      );
+      emitRoomGameState(activeRoom);
+      if (activeRoom.game.phase === 'round_result') {
+        scheduleReflexNextRoundTimer(roomId);
+      } else if (activeRoom.game.phase === 'finished') {
+        bumpRoomChemistry(activeRoom, 8);
+        if (activeRoom.game.matchWinnerSocketId) {
+          awardChampionshipForSocket(
+            activeRoom.game.matchWinnerSocketId,
+            'arcade_win',
+            `reflex:${activeRoom.id}:${activeRoom.game.matchNumber}`,
+          );
+        }
+      }
+    }, REFLEX_SECOND_TAP_TIMEOUT_MS);
+  }
+
+  function awardChampionshipForSocket(
+    socketId: string,
+    reason: ChampionshipAwardReason,
+    dedupeKey?: string,
+    overrideInstitute?: string | null,
+  ) {
+    const ipKey = ipBySocketId.get(socketId) ?? socketId;
+    const roomId = roomBySocketId.get(socketId);
+    const room = roomId ? roomsById.get(roomId) : undefined;
+    const prefs =
+      room?.prefsBySocket[socketId] ?? lastPrefsBySocketId.get(socketId);
+
+    const institute =
+      overrideInstitute &&
+      overrideInstitute.trim() &&
+      overrideInstitute.trim() !== ANY_INSTITUTE
+        ? overrideInstitute.trim().slice(0, 120)
+        : prefs?.institute;
+    const department = prefs?.department;
+
+    const result = campusChampionship.awardPoints({
+      ipKey,
+      reason,
+      institute,
+      department,
+      dedupeKey,
+      nowMs: Date.now(),
+    });
+    if (result.awarded) {
+      broadcastCampusPulse(false);
+    }
+    return result;
+  }
+
+  function maybeAwardPeacefulChatChampionship(room: EphemeralRoom) {
+    if (room.championshipChatAwarded) return;
+    const now = Date.now();
+    if (now - room.createdAt < PEACEFUL_CHAT_MIN_DURATION_MS) return;
+    const [sockA, sockB] = room.participants;
+    const countA = room.sentCountsBySocket[sockA] ?? 0;
+    const countB = room.sentCountsBySocket[sockB] ?? 0;
+    if (
+      countA < PEACEFUL_CHAT_MIN_MESSAGES_EACH ||
+      countB < PEACEFUL_CHAT_MIN_MESSAGES_EACH
+    ) {
+      return;
+    }
+    room.championshipChatAwarded = true;
+    awardChampionshipForSocket(sockA, 'peaceful_chat_2m', `chat2m:${room.id}:${sockA}`);
+    awardChampionshipForSocket(sockB, 'peaceful_chat_2m', `chat2m:${room.id}:${sockB}`);
+  }
+
+  function scheduleVivaRevealTimer(roomId: string) {
+    const room = roomsById.get(roomId);
+    if (!room) return;
+    if (room.vivaRevealTimer) {
+      clearTimeout(room.vivaRevealTimer);
+      room.vivaRevealTimer = null;
+    }
+    room.vivaRevealTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'viva') {
+        return;
+      }
+      activeRoom.vivaRevealTimer = null;
+      if (activeRoom.game.phase !== 'reveal') return;
+      const advanced = advanceVivaQuestion(
+        activeRoom.game,
+        activeRoom.participants,
+        Date.now(),
+      );
+      activeRoom.game = advanced.state;
+      emitRoomGameState(activeRoom);
+      if (advanced.finishedNow) {
+        bumpRoomChemistry(activeRoom, 10);
+        if (activeRoom.game.winnerSocketId) {
+          awardChampionshipForSocket(
+            activeRoom.game.winnerSocketId,
+            'arcade_win',
+            `viva:${activeRoom.id}:${activeRoom.game.matchNumber}`,
+          );
+        }
+      } else {
+        scheduleVivaQuestionTimer(roomId);
+      }
+    }, VIVA_REVEAL_DURATION_MS);
+  }
+
+  function scheduleVivaQuestionTimer(roomId: string) {
+    const room = roomsById.get(roomId);
+    if (!room) return;
+    if (room.vivaQuestionTimer) {
+      clearTimeout(room.vivaQuestionTimer);
+      room.vivaQuestionTimer = null;
+    }
+    room.vivaQuestionTimer = setTimeout(() => {
+      const activeRoom = roomsById.get(roomId);
+      if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'viva') {
+        return;
+      }
+      activeRoom.vivaQuestionTimer = null;
+      const timedOut = resolveVivaQuestionTimeout(activeRoom.game);
+      if (timedOut.changed) {
+        activeRoom.game = timedOut.state;
+        emitRoomGameState(activeRoom);
+        scheduleVivaRevealTimer(roomId);
+      }
+    }, VIVA_QUESTION_DURATION_MS);
   }
 
   function bumpRoomChemistry(room: EphemeralRoom, delta: number) {
@@ -1153,6 +1598,16 @@ async function startServer() {
       game: null,
       triviaAdvanceTimer: null,
       typingFinishTimer: null,
+      rpsAdvanceTimer: null,
+      reflexGoTimer: null,
+      reflexSecondTapTimer: null,
+      reflexNextRoundTimer: null,
+      pictionaryTimer: null,
+      vivaQuestionTimer: null,
+      vivaRevealTimer: null,
+      pomodoro: null,
+      pomodoroTimer: null,
+      championshipChatAwarded: false,
       strokes: [],
       chemistryPoints: 0,
       lastSpeakerSocketId: null,
@@ -1171,8 +1626,14 @@ async function startServer() {
     roomBySocketId.set(socketB, roomId);
 
     const initialChemistry = computeChemistryState(0);
-    io.to(socketA).emit('chat:matched', infoForA);
-    io.to(socketB).emit('chat:matched', infoForB);
+    io.to(socketA).emit(
+      'chat:matched',
+      isPlainObject(infoForA) ? { ...infoForA, rtcInitiator: true } : infoForA,
+    );
+    io.to(socketB).emit(
+      'chat:matched',
+      isPlainObject(infoForB) ? { ...infoForB, rtcInitiator: false } : infoForB,
+    );
     io.to(socketA).emit('chat:counts', { you: 0, stranger: 0 });
     io.to(socketB).emit('chat:counts', { you: 0, stranger: 0 });
     io.to(socketA).emit('chat:chemistry', initialChemistry);
@@ -1195,20 +1656,18 @@ async function startServer() {
       return;
     }
 
+    if (reason === 'stranger_left') {
+      maybeAwardPeacefulChatChampionship(room);
+    }
+
     const peerId = getPeerSocketId(room, socketId);
     roomBySocketId.delete(socketId);
     roomBySocketId.delete(peerId);
 
-    // Ephemeral cleanup: messages, reveal state, and game timers are immediately discarded
-    if (room.triviaAdvanceTimer) {
-      clearTimeout(room.triviaAdvanceTimer);
-      room.triviaAdvanceTimer = null;
-    }
-    if (room.typingFinishTimer) {
-      clearTimeout(room.typingFinishTimer);
-      room.typingFinishTimer = null;
-    }
+    // Ephemeral cleanup: messages, reveal state, and all game/pomodoro timers are immediately discarded
+    clearRoomGameTimers(room);
     room.game = null;
+    room.pomodoro = null;
     room.strokes = [];
     room.chemistryPoints = 0;
     room.lastSpeakerSocketId = null;
@@ -1952,6 +2411,23 @@ async function startServer() {
       }
     });
 
+    socket.on('tong:reaction_burst', (payload: unknown) => {
+      if (!reactionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      if (!isValidBurstEmoji(payload.emoji)) return;
+      const ctx = tongManager.getMemberContext(socket.id);
+      if (!ctx) return;
+
+      const now = Date.now();
+      for (const recipientSockId of ctx.recipientSocketIds) {
+        io.to(recipientSockId).emit('tong:reaction_burst', {
+          emoji: payload.emoji,
+          from: recipientSockId === socket.id ? 'you' : 'seat',
+          seat: ctx.seat,
+          ts: now,
+        });
+      }
+    });
+
     socket.on('preferences:update', (rawPayload: unknown) => {
       if (!prefsUpdateLimiter.allow(socket.id)) return;
       const rawPrefs =
@@ -2331,6 +2807,7 @@ async function startServer() {
               : 0;
           room.lastSpeakerSocketId = socket.id;
           bumpRoomChemistry(room, 6 + alternatingBonus);
+          maybeAwardPeacefulChatChampionship(room);
           return;
         }
 
@@ -2526,6 +3003,7 @@ async function startServer() {
             : 0;
         room.lastSpeakerSocketId = socket.id;
         bumpRoomChemistry(room, 6 + alternatingBonus);
+        maybeAwardPeacefulChatChampionship(room);
       },
     );
 
@@ -2914,7 +3392,7 @@ async function startServer() {
       io.to(peerId).emit('reveal:declined');
     });
 
-    // Live In-Chat Mini-Game Widget (Tic-Tac-Toe, Tech Quiz Duel, Speed Typing Sprint, Truth or Dare & Vibe Check 3Q)
+    // Live In-Chat Polytechnic Arcade (11 synchronized games + Blueprint Sketchpad)
     socket.on('game:start', (payload: unknown) => {
       if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
       const roomId = roomBySocketId.get(socket.id);
@@ -2928,19 +3406,18 @@ async function startServer() {
         gameType !== 'trivia' &&
         gameType !== 'typing' &&
         gameType !== 'truth_or_dare' &&
-        gameType !== 'vibe_check'
+        gameType !== 'vibe_check' &&
+        gameType !== 'rps' &&
+        gameType !== 'reflex' &&
+        gameType !== 'wyr' &&
+        gameType !== 'pictionary' &&
+        gameType !== 'hangman' &&
+        gameType !== 'viva'
       ) {
         return;
       }
 
-      if (room.triviaAdvanceTimer) {
-        clearTimeout(room.triviaAdvanceTimer);
-        room.triviaAdvanceTimer = null;
-      }
-      if (room.typingFinishTimer) {
-        clearTimeout(room.typingFinishTimer);
-        room.typingFinishTimer = null;
-      }
+      clearRoomGameTimers(room);
 
       const [sockA, sockB] = room.participants;
       if (gameType === 'tictactoe') {
@@ -2972,11 +3449,53 @@ async function startServer() {
           room.game?.type === 'truth_or_dare' ? room.game : undefined,
         );
         emitRoomGameState(room);
-      } else {
+      } else if (gameType === 'vibe_check') {
         room.game = createVibeCheckGame(
           sockA,
           sockB,
           room.game?.type === 'vibe_check' ? room.game : undefined,
+        );
+        emitRoomGameState(room);
+      } else if (gameType === 'rps') {
+        room.game = createRpsGame(
+          sockA,
+          sockB,
+          room.game?.type === 'rps' ? room.game : undefined,
+        );
+        emitRoomGameState(room);
+      } else if (gameType === 'reflex') {
+        const nextReflex = createReflexGame(
+          sockA,
+          sockB,
+          room.game?.type === 'reflex' ? room.game : undefined,
+        );
+        room.game = nextReflex;
+        emitRoomGameState(room);
+        scheduleReflexGoTimer(roomId, nextReflex.waitDelayMs);
+      } else if (gameType === 'pictionary') {
+        const peerId = getPeerSocketId(room, socket.id);
+        room.strokes = [];
+        io.to(sockA).emit('sketch:cleared');
+        io.to(sockB).emit('sketch:cleared');
+        room.game = createPictionaryGame(socket.id, peerId, Date.now());
+        emitRoomGameState(room);
+        schedulePictionaryTimer(roomId, PICTIONARY_ROUND_DURATION_MS);
+      } else if (gameType === 'hangman') {
+        const peerId = getPeerSocketId(room, socket.id);
+        room.game = createHangmanGame(socket.id, peerId);
+        emitRoomGameState(room);
+      } else if (gameType === 'viva') {
+        room.game = createVivaDuelGame(
+          sockA,
+          sockB,
+          room.game?.type === 'viva' ? room.game : undefined,
+        );
+        emitRoomGameState(room);
+      } else {
+        room.game = createWyrGame(
+          sockA,
+          sockB,
+          room.game?.type === 'wyr' ? room.game : undefined,
         );
         emitRoomGameState(room);
       }
@@ -3005,6 +3524,13 @@ async function startServer() {
       room.game = outcome.state;
       emitRoomGameState(room);
       bumpRoomChemistry(room, 5);
+      if (outcome.state.winnerSocketId) {
+        awardChampionshipForSocket(
+          outcome.state.winnerSocketId,
+          'arcade_win',
+          `ttt:${room.id}:${outcome.state.round}`,
+        );
+      }
     });
 
     socket.on('game:trivia_answer', (payload: unknown) => {
@@ -3038,6 +3564,16 @@ async function startServer() {
           activeRoom.triviaAdvanceTimer = null;
           activeRoom.game = advanceTriviaQuestion(activeRoom.game);
           emitRoomGameState(activeRoom);
+          if (activeRoom.game.finished) {
+            const [sA, sB] = activeRoom.participants;
+            const scA = activeRoom.game.scoresBySocket[sA] ?? 0;
+            const scB = activeRoom.game.scoresBySocket[sB] ?? 0;
+            if (scA > scB) {
+              awardChampionshipForSocket(sA, 'arcade_win', `trivia:${activeRoom.id}:${activeRoom.game.round}`);
+            } else if (scB > scA) {
+              awardChampionshipForSocket(sB, 'arcade_win', `trivia:${activeRoom.id}:${activeRoom.game.round}`);
+            }
+          }
         }, 1600);
       }
     });
@@ -3066,6 +3602,13 @@ async function startServer() {
           room.typingFinishTimer = null;
         }
         bumpRoomChemistry(room, 8);
+        if (outcome.state.winnerSocketId) {
+          awardChampionshipForSocket(
+            outcome.state.winnerSocketId,
+            'arcade_win',
+            `typing:${room.id}:${outcome.state.round}`,
+          );
+        }
       }
     });
 
@@ -3119,6 +3662,371 @@ async function startServer() {
       }
     });
 
+    socket.on('game:rps_move', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'rps') return;
+
+      if (!isValidRpsMove(payload.move)) return;
+      const outcome = applyRpsMove(
+        room.game,
+        socket.id,
+        payload.move,
+        room.participants,
+        Date.now(),
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+      emitRoomGameState(room);
+
+      if (outcome.revealedNow) {
+        bumpRoomChemistry(room, outcome.matchFinishedNow ? 10 : 4);
+        if (outcome.matchFinishedNow && outcome.state.matchWinnerSocketId) {
+          awardChampionshipForSocket(
+            outcome.state.matchWinnerSocketId,
+            'arcade_win',
+            `rps:${room.id}:${outcome.state.matchNumber}`,
+          );
+        }
+        if (!outcome.matchFinishedNow) {
+          if (room.rpsAdvanceTimer) clearTimeout(room.rpsAdvanceTimer);
+          room.rpsAdvanceTimer = setTimeout(() => {
+            const activeRoom = roomsById.get(roomId);
+            if (!activeRoom || !activeRoom.game || activeRoom.game.type !== 'rps') {
+              return;
+            }
+            activeRoom.rpsAdvanceTimer = null;
+            if (!activeRoom.game.matchFinished && activeRoom.game.reveal) {
+              activeRoom.game = advanceRpsRound(
+                activeRoom.game,
+                activeRoom.participants,
+              );
+              emitRoomGameState(activeRoom);
+            }
+          }, 5500);
+        }
+      }
+    });
+
+    socket.on('game:rps_next', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'rps') return;
+      if (room.game.matchFinished || !room.game.reveal) return;
+
+      if (room.rpsAdvanceTimer) {
+        clearTimeout(room.rpsAdvanceTimer);
+        room.rpsAdvanceTimer = null;
+      }
+      room.game = advanceRpsRound(room.game, room.participants);
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:reflex_tap', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'reflex') return;
+
+      const outcome = applyReflexTap(
+        room.game,
+        socket.id,
+        room.participants,
+        Date.now(),
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+
+      if (outcome.falseStart) {
+        if (room.reflexGoTimer) {
+          clearTimeout(room.reflexGoTimer);
+          room.reflexGoTimer = null;
+        }
+      }
+
+      if (outcome.firstGoTap) {
+        scheduleReflexSecondTapTimer(roomId);
+      }
+
+      if (outcome.roundResolved) {
+        if (room.reflexSecondTapTimer) {
+          clearTimeout(room.reflexSecondTapTimer);
+          room.reflexSecondTapTimer = null;
+        }
+        if (outcome.matchFinishedNow) {
+          bumpRoomChemistry(room, 10);
+          if (outcome.state.matchWinnerSocketId) {
+            awardChampionshipForSocket(
+              outcome.state.matchWinnerSocketId,
+              'arcade_win',
+              `reflex:${room.id}:${outcome.state.matchNumber}`,
+            );
+          }
+        } else {
+          bumpRoomChemistry(room, 4);
+          scheduleReflexNextRoundTimer(roomId, 3200);
+        }
+      }
+
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:wyr_pick', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'wyr') return;
+
+      const pick = payload.pick === 'A' || payload.pick === 'B' ? payload.pick : null;
+      if (!pick) return;
+
+      const outcome = applyWyrPick(
+        room.game,
+        socket.id,
+        pick,
+        room.participants,
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+      emitRoomGameState(room);
+      if (outcome.revealedNow) {
+        bumpRoomChemistry(room, 7);
+      }
+    });
+
+    socket.on('game:wyr_next', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'wyr') return;
+
+      const [sockA, sockB] = room.participants;
+      room.game = createWyrGame(sockA, sockB, room.game);
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:pictionary_guess', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'pictionary') return;
+
+      const rawText = typeof payload.guess === 'string' ? payload.guess.trim() : '';
+      if (!rawText) return;
+
+      // Strict anti-harassment / phone / link screening on every Pictionary guess
+      const filtered = filterMessageWithServerRules(rawText);
+      if (filtered.triggered || filtered.flaggedBlur) {
+        safetyTransparency.recordMessageAutoBlocked(Date.now());
+        socket.emit('chat:error', {
+          message: 'Keep guesses clean — no links, phone numbers, or abusive words.',
+        });
+        return;
+      }
+
+      const outcome = submitPictionaryGuess(room.game, socket.id, rawText, Date.now());
+      if (!outcome.ok) {
+        if (outcome.error) socket.emit('chat:error', { message: outcome.error });
+        return;
+      }
+
+      if (outcome.correct) {
+        if (room.pictionaryTimer) {
+          clearTimeout(room.pictionaryTimer);
+          room.pictionaryTimer = null;
+        }
+        bumpRoomChemistry(room, 10);
+        awardChampionshipForSocket(
+          socket.id,
+          'arcade_win',
+          `pictionary:${room.id}:${room.game.round}`,
+        );
+      }
+
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:pictionary_next', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'pictionary') return;
+
+      clearRoomGameTimers(room);
+      room.strokes = [];
+      const [sockA, sockB] = room.participants;
+      io.to(sockA).emit('sketch:cleared');
+      io.to(sockB).emit('sketch:cleared');
+
+      room.game = advancePictionaryRound(room.game, Date.now());
+      emitRoomGameState(room);
+      schedulePictionaryTimer(roomId, PICTIONARY_ROUND_DURATION_MS);
+    });
+
+    socket.on('game:hangman_set_word', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'hangman') return;
+
+      const mode = payload.mode === 'custom' ? 'custom' : 'preset';
+      if (mode === 'preset') {
+        const presetId = typeof payload.presetId === 'string' ? payload.presetId : null;
+        const found = presetId
+          ? HANGMAN_PRESET_WORDS.find((p) => p.id === presetId)
+          : null;
+        const chosen = found ?? pickRandomHangmanPreset();
+        const outcome = setHangmanWord(
+          room.game,
+          socket.id,
+          chosen.word,
+          chosen.hint,
+          false,
+        );
+        if (!outcome.ok) {
+          if (outcome.error) socket.emit('chat:error', { message: outcome.error });
+          return;
+        }
+        emitRoomGameState(room);
+        return;
+      }
+
+      // Custom 4–12 letter word + optional short hint (strictly validated + safety filtered)
+      const check = validateHangmanCustomWord(payload.word, payload.hint);
+      if (!check.ok) {
+        socket.emit('chat:error', { message: check.error });
+        return;
+      }
+
+      const wordFilter = filterMessageWithServerRules(check.word);
+      const hintFilter = check.hint ? filterMessageWithServerRules(check.hint) : null;
+      if (
+        wordFilter.triggered ||
+        wordFilter.flaggedBlur ||
+        hintFilter?.triggered ||
+        hintFilter?.flaggedBlur
+      ) {
+        safetyTransparency.recordMessageAutoBlocked(Date.now());
+        socket.emit('chat:error', {
+          message: 'Please choose a safe campus/tech word without abusive terms or links.',
+        });
+        return;
+      }
+
+      const outcome = setHangmanWord(room.game, socket.id, check.word, check.hint, true);
+      if (!outcome.ok) {
+        if (outcome.error) socket.emit('chat:error', { message: outcome.error });
+        return;
+      }
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:hangman_guess', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'hangman') return;
+
+      const outcome = applyHangmanLetter(room.game, socket.id, payload.letter);
+      if (!outcome.ok) return;
+
+      if (outcome.finished) {
+        bumpRoomChemistry(room, 9);
+        const hangmanWinner =
+          room.game.phase === 'won'
+            ? room.game.guesserSocketId
+            : room.game.phase === 'lost'
+              ? room.game.setterSocketId
+              : null;
+        if (hangmanWinner) {
+          awardChampionshipForSocket(
+            hangmanWinner,
+            'arcade_win',
+            `hangman:${room.id}:${room.game.round}`,
+          );
+        }
+      }
+      emitRoomGameState(room);
+    });
+
+    socket.on('game:viva_dept', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'viva') return;
+      if (!isValidVivaDepartment(payload.department)) return;
+
+      const outcome = pickVivaDepartment(
+        room.game,
+        socket.id,
+        payload.department,
+        room.participants,
+        Date.now(),
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+      emitRoomGameState(room);
+      if (outcome.startedNow) {
+        scheduleVivaQuestionTimer(roomId);
+      }
+    });
+
+    socket.on('game:viva_answer', (payload: unknown) => {
+      if (!gameActionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room || !room.game || room.game.type !== 'viva') return;
+
+      const optionIndex =
+        typeof payload.optionIndex === 'number' ? payload.optionIndex : -1;
+      const outcome = applyVivaAnswer(
+        room.game,
+        socket.id,
+        optionIndex,
+        room.participants,
+        Date.now(),
+      );
+      if (!outcome.ok) return;
+
+      room.game = outcome.state;
+      emitRoomGameState(room);
+      bumpRoomChemistry(room, 4);
+
+      if (outcome.revealNow) {
+        if (room.vivaQuestionTimer) {
+          clearTimeout(room.vivaQuestionTimer);
+          room.vivaQuestionTimer = null;
+        }
+        scheduleVivaRevealTimer(roomId);
+      }
+    });
+
+    socket.on('championship:flex_share', (payload: unknown) => {
+      if (!allowWithShield(flexShareLimiter, socket.id)) return;
+      const rawInst =
+        isPlainObject(payload) && typeof payload.institute === 'string'
+          ? payload.institute.trim().slice(0, 120)
+          : null;
+      awardChampionshipForSocket(socket.id, 'flex_share', undefined, rawInst);
+    });
+
     socket.on('game:rematch', () => {
       if (!gameActionLimiter.allow(socket.id)) return;
       const roomId = roomBySocketId.get(socket.id);
@@ -3126,14 +4034,7 @@ async function startServer() {
       const room = roomsById.get(roomId);
       if (!room || !room.game) return;
 
-      if (room.triviaAdvanceTimer) {
-        clearTimeout(room.triviaAdvanceTimer);
-        room.triviaAdvanceTimer = null;
-      }
-      if (room.typingFinishTimer) {
-        clearTimeout(room.typingFinishTimer);
-        room.typingFinishTimer = null;
-      }
+      clearRoomGameTimers(room);
 
       const [sockA, sockB] = room.participants;
       if (room.game.type === 'tictactoe') {
@@ -3149,8 +4050,32 @@ async function startServer() {
       } else if (room.game.type === 'truth_or_dare') {
         room.game = createTruthOrDareGame(sockA, sockB, room.game);
         emitRoomGameState(room);
-      } else {
+      } else if (room.game.type === 'vibe_check') {
         room.game = createVibeCheckGame(sockA, sockB, room.game);
+        emitRoomGameState(room);
+      } else if (room.game.type === 'rps') {
+        room.game = createRpsGame(sockA, sockB, room.game);
+        emitRoomGameState(room);
+      } else if (room.game.type === 'reflex') {
+        const nextReflex = createReflexGame(sockA, sockB, room.game);
+        room.game = nextReflex;
+        emitRoomGameState(room);
+        scheduleReflexGoTimer(roomId, nextReflex.waitDelayMs);
+      } else if (room.game.type === 'pictionary') {
+        room.strokes = [];
+        io.to(sockA).emit('sketch:cleared');
+        io.to(sockB).emit('sketch:cleared');
+        room.game = advancePictionaryRound(room.game, Date.now());
+        emitRoomGameState(room);
+        schedulePictionaryTimer(roomId, PICTIONARY_ROUND_DURATION_MS);
+      } else if (room.game.type === 'hangman') {
+        room.game = advanceHangmanRematch(room.game);
+        emitRoomGameState(room);
+      } else if (room.game.type === 'viva') {
+        room.game = createVivaDuelGame(sockA, sockB, room.game);
+        emitRoomGameState(room);
+      } else {
+        room.game = createWyrGame(sockA, sockB, room.game);
         emitRoomGameState(room);
       }
     });
@@ -3162,16 +4087,24 @@ async function startServer() {
       const room = roomsById.get(roomId);
       if (!room) return;
 
-      if (room.triviaAdvanceTimer) {
-        clearTimeout(room.triviaAdvanceTimer);
-        room.triviaAdvanceTimer = null;
-      }
-      if (room.typingFinishTimer) {
-        clearTimeout(room.typingFinishTimer);
-        room.typingFinishTimer = null;
-      }
+      clearRoomGameTimers(room);
       room.game = null;
       emitRoomGameState(room);
+    });
+
+    // Optional WebRTC Peer-to-Peer DataChannel Signaling Relay (SDP Offer/Answer + ICE only)
+    socket.on('rtc:signal', (payload: unknown) => {
+      if (!rtcSignalLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const validated = validateRtcSignalPayload(payload);
+      if (!validated) return;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('rtc:signal', validated);
     });
 
     // Live Shared Blueprint Sketchpad (normalized vector strokes only, zero images)
@@ -3181,6 +4114,14 @@ async function startServer() {
       if (!roomId) return;
       const room = roomsById.get(roomId);
       if (!room) return;
+
+      // During Pictionary, only the active Drawer may emit strokes
+      if (
+        room.game?.type === 'pictionary' &&
+        (room.game.phase !== 'drawing' || room.game.drawerSocketId !== socket.id)
+      ) {
+        return;
+      }
 
       const stroke = validateSketchStroke(payload);
       if (!stroke) return;
@@ -3206,6 +4147,13 @@ async function startServer() {
       if (!roomId) return;
       const room = roomsById.get(roomId);
       if (!room) return;
+
+      if (
+        room.game?.type === 'pictionary' &&
+        (room.game.phase !== 'drawing' || room.game.drawerSocketId !== socket.id)
+      ) {
+        return;
+      }
 
       room.strokes = [];
       const [sockA, sockB] = room.participants;
@@ -3277,6 +4225,91 @@ async function startServer() {
       });
 
       bumpRoomChemistry(room, 3);
+
+      // Pair Vibe Stamps with a lightweight 60fps floating reaction burst for both peers
+      const burstEmoji = mapStampIdToBurstEmoji(stamp.id);
+      socket.emit('chat:reaction_burst', {
+        emoji: burstEmoji,
+        from: 'you',
+        ts: now,
+      });
+      io.to(peerId).emit('chat:reaction_burst', {
+        emoji: burstEmoji,
+        from: 'stranger',
+        ts: now,
+      });
+    });
+
+    // 60fps GPU-only floating reaction burst relay (1-on-1 room)
+    socket.on('chat:reaction_burst', (payload: unknown) => {
+      if (!reactionLimiter.allow(socket.id) || !isPlainObject(payload)) return;
+      if (!isValidBurstEmoji(payload.emoji)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      const now = Date.now();
+      socket.emit('chat:reaction_burst', {
+        emoji: payload.emoji,
+        from: 'you',
+        ts: now,
+      });
+      io.to(peerId).emit('chat:reaction_burst', {
+        emoji: payload.emoji,
+        from: 'stranger',
+        ts: now,
+      });
+    });
+
+    // Synchronized 25/5 Pomodoro Study Sprint (server-authoritative countdown)
+    socket.on('pomodoro:start', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const nextCycle = room.pomodoro ? room.pomodoro.cycle + 1 : 1;
+      room.pomodoro = createPomodoroFocus(
+        socket.id,
+        nextCycle,
+        Date.now(),
+        POMODORO_FOCUS_MS,
+      );
+      emitRoomPomodoroState(room);
+      schedulePomodoroTimer(roomId);
+    });
+
+    socket.on('pomodoro:repeat', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const nextCycle = (room.pomodoro?.cycle ?? 0) + 1;
+      room.pomodoro = createPomodoroFocus(
+        socket.id,
+        nextCycle,
+        Date.now(),
+        POMODORO_FOCUS_MS,
+      );
+      emitRoomPomodoroState(room);
+      schedulePomodoroTimer(roomId);
+    });
+
+    socket.on('pomodoro:end', () => {
+      if (!gameActionLimiter.allow(socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      clearRoomPomodoroTimer(room);
+      room.pomodoro = null;
+      emitRoomPomodoroState(room);
     });
 
     socket.on('chat:leave', () => {

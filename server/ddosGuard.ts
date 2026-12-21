@@ -142,7 +142,7 @@ export function buildSecurityHeaders(options: {
     "connect-src 'self' ws: wss: https://challenges.cloudflare.com",
     'frame-src https://challenges.cloudflare.com',
     "manifest-src 'self'",
-    "worker-src 'self'",
+    "worker-src 'self' blob:",
     "object-src 'none'",
     "base-uri 'self'",
     allowFrame

@@ -9,10 +9,8 @@ import {
   Check,
   Clock,
   CloudRain,
-  Dices,
   Flag,
   Flame,
-  Gamepad2,
   ImageDown,
   Languages,
   LifeBuoy,
@@ -21,14 +19,15 @@ import {
   LogOut,
   Moon,
   MoreVertical,
-  Pencil,
   Send,
   Share2,
   ShieldCheck,
   SkipForward,
   Sparkles,
   Sun,
+  Timer,
   UserPlus,
+  Vibrate,
   Volume2,
   VolumeX,
   WifiOff,
@@ -52,9 +51,16 @@ import { ANY_INSTITUTE } from '../shared/institutes';
 import type {
   RoomGameClientView,
   RoomGameType,
+  RpsMove,
   TruthOrDareSpinChoice,
   VibeCheckPick,
+  VivaDepartmentId,
+  WyrPick,
 } from '../shared/miniGames';
+import {
+  getAddaStreakRank,
+  type AddaStreakRank,
+} from '../shared/championship';
 import {
   CHEMISTRY_STAMP_UNLOCK_POINTS,
   VIBE_STAMPS,
@@ -72,20 +78,27 @@ import { formatCountdown, truncateSnippet } from '../shared/validation';
 import { computeMessageGroupPosition } from '../shared/messageGrouping';
 import type { ThemeMode } from '../hooks/useTheme';
 import { useVisualViewport } from '../hooks/useVisualViewport';
+import { triggerHaptic } from '../utils/haptics';
 import { MessageBubble } from './MessageBubble';
 import { CampusRevealCard } from './CampusRevealCard';
 import { BlueprintLazyFallback } from './BlueprintLazyFallback';
+import {
+  ReactionBurstBar,
+  ReactionBurstOverlay,
+} from './ReactionBurstOverlay';
+import type { PomodoroClientState } from '../shared/pomodoro';
+import type {
+  ReactionBurstEmoji,
+  ReactionBurstParticle,
+} from '../shared/reactionBursts';
 
 const LazyMiniGameDrawer = lazy(() =>
   import('./MiniGameDrawer').then((m) => ({
     default: m.MiniGameDrawer,
   })),
 );
-const LazyBlueprintSketchpad = lazy(() =>
-  import('./BlueprintSketchpad').then((m) => ({
-    default: m.BlueprintSketchpad,
-  })),
-);
+
+const LazyPomodoroSprintPanel = lazy(() => import('./PomodoroSprintPanel'));
 
 export type FriendRequestState =
   | 'idle'
@@ -119,6 +132,9 @@ interface ChatRoomScreenProps {
   onCooldownComplete: () => void;
   soundEnabled: boolean;
   onToggleSound: () => void;
+  hapticsEnabled: boolean;
+  onToggleHaptics: () => void;
+  smartQuickReplies: string[];
   theme: ThemeMode;
   onToggleTheme: () => void;
   onSendMessage: (text: string, replyToId?: string) => boolean;
@@ -160,22 +176,50 @@ interface ChatRoomScreenProps {
   onTypingProgress: (typedText: string) => void;
   onTruthOrDareSpin: (choice?: TruthOrDareSpinChoice) => void;
   onVibeCheckAnswer: (questionIndex: number, pick: VibeCheckPick) => void;
+  onRpsMove: (move: RpsMove) => void;
+  onRpsNext: () => void;
+  onReflexTap: () => void;
+  onWyrPick: (pick: WyrPick) => void;
+  onWyrNext: () => void;
+  onPictionaryGuess: (guess: string) => void;
+  onPictionaryNext: () => void;
+  onHangmanSetWord: (payload: {
+    mode: 'preset' | 'custom';
+    presetId?: string;
+    word?: string;
+    hint?: string;
+  }) => void;
+  onHangmanGuess: (letter: string) => void;
+  onVivaPickDept: (dept: VivaDepartmentId) => void;
+  onVivaAnswer: (optionIndex: number) => void;
   onGameRematch: () => void;
   onCloseGameForRoom: () => void;
-  // V2 Features: Language, Adda Chemistry, Vibe Stamps, Blueprint Sketchpad
+  // V2 Features: Language, Adda Chemistry, Vibe Stamps, Blueprint Sketchpad, WebRTC P2P
   lang: UiLanguage;
   onToggleLang: () => void;
   chemistry: ChemistryState;
+  sessionStartedAt: number;
   onSendStamp: (stampId: VibeStampId) => void;
   sketchStrokes: SketchStroke[];
   sketchpadOpen: boolean;
+  isP2pActive: boolean;
+  remoteCursor: { x: number; y: number } | null;
   onToggleSketchpad: () => void;
   onCollapseSketchpad: () => void;
   onEmitStroke: (stroke: SketchStroke) => void;
+  onEmitCursor: (cursor: { x: number; y: number } | null) => void;
   onClearSketchpad: () => void;
   isNightOwl: boolean;
   rainPlaying: boolean;
   onToggleRain: () => void;
+  // V4 Prompt 7: Synced 25/5 Pomodoro Study Sprint & 60fps GPU Reaction Bursts
+  pomodoroState: PomodoroClientState | null;
+  wakeLockActive: boolean;
+  onStartPomodoro: () => void;
+  onRepeatPomodoro: () => void;
+  onEndPomodoro: () => void;
+  burstParticles: readonly ReactionBurstParticle[];
+  onSendReactionBurst: (emoji: ReactionBurstEmoji) => void;
 }
 
 export function ChatRoomScreen({
@@ -196,6 +240,9 @@ export function ChatRoomScreen({
   onCooldownComplete,
   soundEnabled,
   onToggleSound,
+  hapticsEnabled,
+  onToggleHaptics,
+  smartQuickReplies,
   theme,
   onToggleTheme,
   onSendMessage,
@@ -236,21 +283,43 @@ export function ChatRoomScreen({
   onTypingProgress,
   onTruthOrDareSpin,
   onVibeCheckAnswer,
+  onRpsMove,
+  onRpsNext,
+  onReflexTap,
+  onWyrPick,
+  onWyrNext,
+  onPictionaryGuess,
+  onPictionaryNext,
+  onHangmanSetWord,
+  onHangmanGuess,
+  onVivaPickDept,
+  onVivaAnswer,
   onGameRematch,
   onCloseGameForRoom,
   lang,
   onToggleLang,
   chemistry,
+  sessionStartedAt,
   onSendStamp,
   sketchStrokes,
   sketchpadOpen,
+  isP2pActive,
+  remoteCursor,
   onToggleSketchpad,
   onCollapseSketchpad,
   onEmitStroke,
+  onEmitCursor,
   onClearSketchpad,
   isNightOwl,
   rainPlaying,
   onToggleRain,
+  pomodoroState,
+  wakeLockActive,
+  onStartPomodoro,
+  onRepeatPomodoro,
+  onEndPomodoro,
+  burstParticles,
+  onSendReactionBurst,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
   const [draft, setDraft] = useState('');
@@ -456,6 +525,54 @@ export function ChatRoomScreen({
     }, 500);
     return () => window.clearInterval(interval);
   }, [cooldownUntil, onCooldownComplete]);
+
+  // Live Adda Streak Rank progression (2m -> 5m -> 10m -> 20m) with strict timer cleanup
+  const [addaStreakRank, setAddaStreakRank] = useState<AddaStreakRank | null>(
+    () => getAddaStreakRank(Date.now() - sessionStartedAt),
+  );
+  const [streakToast, setStreakToast] = useState<AddaStreakRank | null>(null);
+  const highestStreakIdRef = useRef<string | null>(
+    getAddaStreakRank(Date.now() - sessionStartedAt)?.id ?? null,
+  );
+  const streakToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const initial = getAddaStreakRank(Date.now() - sessionStartedAt);
+    setAddaStreakRank(initial);
+    highestStreakIdRef.current = initial?.id ?? null;
+    setStreakToast(null);
+    return () => {
+      if (streakToastTimerRef.current) {
+        window.clearTimeout(streakToastTimerRef.current);
+        streakToastTimerRef.current = null;
+      }
+    };
+  }, [matchInfo.roomId, sessionStartedAt]);
+
+  useEffect(() => {
+    if (strangerDisconnected) return;
+    const checkRank = () => {
+      const next = getAddaStreakRank(Date.now() - sessionStartedAt);
+      if (next && next.id !== highestStreakIdRef.current) {
+        highestStreakIdRef.current = next.id;
+        setAddaStreakRank(next);
+        setStreakToast(next);
+        triggerHaptic('reveal', hapticsEnabled);
+        if (streakToastTimerRef.current) {
+          window.clearTimeout(streakToastTimerRef.current);
+        }
+        streakToastTimerRef.current = window.setTimeout(() => {
+          setStreakToast(null);
+          streakToastTimerRef.current = null;
+        }, 4500);
+      }
+    };
+    checkRank();
+    const interval = window.setInterval(checkRank, 2000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [sessionStartedAt, strangerDisconnected, hapticsEnabled]);
 
   const cooldownRemainingMs = cooldownUntil
     ? Math.max(0, cooldownUntil - nowMs)
@@ -752,6 +869,32 @@ export function ChatRoomScreen({
                   </div>
                 )}
 
+                {!strangerDisconnected && isP2pActive && (
+                  <span
+                    data-testid="chat-p2p-badge"
+                    title="Direct WebRTC Peer-to-Peer DataChannel active for live Sketch & Pictionary"
+                    className="shrink-0 inline-flex items-center gap-0.5 min-h-[24px] px-1.5 py-0.5 rounded-full border border-cyan-500/40 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 font-mono text-[10px] font-bold whitespace-nowrap"
+                  >
+                    <Zap className="w-2.5 h-2.5 fill-current shrink-0" aria-hidden="true" />
+                    <span>P2P</span>
+                  </span>
+                )}
+
+                {addaStreakRank && (
+                  <span
+                    data-testid="adda-streak-rank-pill"
+                    title={`${addaStreakRank.labelEn} (${addaStreakRank.minMinutes}m+ Adda Streak)`}
+                    className={`shrink-0 inline-flex items-center gap-1 min-h-[24px] px-2 py-0.5 rounded-full border text-[10px] sm:text-[11px] font-semibold whitespace-nowrap transition-all ${addaStreakRank.badgeClass}`}
+                  >
+                    <span aria-hidden="true">{addaStreakRank.emoji}</span>
+                    <span className="hidden min-[380px]:inline">
+                      {lang === 'bn'
+                        ? addaStreakRank.labelBn
+                        : addaStreakRank.labelEn}
+                    </span>
+                  </span>
+                )}
+
                 {sessionDepartment !== 'Any Department' && (
                   <span
                     className={`hidden md:inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${sessionAccent.accentText}`}
@@ -979,6 +1122,34 @@ export function ChatRoomScreen({
                     </button>
                   )}
 
+                  {!strangerDisconnected && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="study-sprint-menu-btn"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        if (pomodoroState) {
+                          onEndPomodoro();
+                        } else {
+                          onStartPomodoro();
+                        }
+                      }}
+                      className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Timer className="w-4 h-4 shrink-0" />
+                      <span>
+                        {pomodoroState
+                          ? lang === 'bn'
+                            ? 'স্টাডি স্প্রিন্ট শেষ করো'
+                            : 'End Study Sprint'
+                          : lang === 'bn'
+                            ? 'স্টাডি স্প্রিন্ট (২৫ মিঃ / ৫ মিঃ)'
+                            : 'Study Sprint (25m / 5m)'}
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     role="menuitem"
@@ -1059,6 +1230,33 @@ export function ChatRoomScreen({
                     <Languages className="w-4 h-4 text-zinc-500 dark:text-zinc-400" />
                     <span>
                       {lang === 'en' ? 'বাংলা ভাষা (Bangla)' : 'English UI'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-testid="chat-haptics-toggle"
+                    aria-checked={hapticsEnabled}
+                    onClick={() => {
+                      onToggleHaptics();
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2 text-left text-sm text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800 flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Vibrate className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" />
+                      <span className="truncate">
+                        {lang === 'bn' ? 'হ্যাপটিক ভাইব্রেশন' : 'Haptic Feedback'}
+                      </span>
+                    </span>
+                    <span
+                      className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-md shrink-0 ${
+                        hapticsEnabled
+                          ? 'bg-teal-500/15 text-teal-700 dark:text-teal-300'
+                          : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400'
+                      }`}
+                    >
+                      {hapticsEnabled ? 'ON' : 'OFF'}
                     </span>
                   </button>
 
@@ -1211,6 +1409,24 @@ export function ChatRoomScreen({
           </div>
         )}
 
+        {/* Gentle Live Adda Streak Milestone Toast */}
+        {streakToast && !strangerDisconnected && (
+          <div
+            role="status"
+            data-testid="adda-streak-toast"
+            className="animate-bubble-in border-t border-amber-500/30 bg-amber-50/95 dark:bg-amber-950/55 px-3 sm:px-5 py-1.5 text-center"
+          >
+            <p className="max-w-3xl mx-auto text-xs font-semibold text-amber-900 dark:text-amber-200 inline-flex items-center justify-center gap-1.5">
+              <span aria-hidden="true">{streakToast.emoji}</span>
+              <span>
+                {lang === 'bn'
+                  ? `আড্ডা র‍্যাঙ্ক আপগ্রেড: ${streakToast.labelBn} (${streakToast.minMinutes} মি.+)`
+                  : `Adda Streak Rank Unlocked: ${streakToast.labelEn} (${streakToast.minMinutes}m+)`}
+              </span>
+            </p>
+          </div>
+        )}
+
         {/* Small Fallback Note in Chat Header */}
         {matchInfo.isFallbackMatch &&
           matchInfo.fallbackNote &&
@@ -1226,50 +1442,52 @@ export function ChatRoomScreen({
           )}
       </header>
 
-      {/* Collapsible Live In-Chat Mini-Game Drawer (lazy-loaded on demand) */}
+      {/* Unified Polytechnic Arcade Bottom-Sheet Drawer (lazy-loaded on demand — hosts all 9 experiences incl. Blueprint Sketchpad) */}
       {gameDrawerOpen && (
         <Suspense
           fallback={
             <BlueprintLazyFallback
               variant="inline"
-              label="Loading Mini-Games…"
+              label="Loading Polytechnic Arcade…"
             />
           }
         >
           <LazyMiniGameDrawer
             open={gameDrawerOpen}
             game={roomGame}
+            sketchpadActive={sketchpadOpen && !strangerDisconnected}
+            sketchStrokes={sketchStrokes}
+            isP2pActive={isP2pActive}
+            remoteCursor={remoteCursor}
             disabled={strangerDisconnected}
+            isSocketConnected={isSocketConnected}
+            lang={lang}
+            hapticsEnabled={hapticsEnabled}
             onStartGame={onStartGame}
+            onOpenSketchpad={onToggleSketchpad}
+            onCloseSketchpad={onCollapseSketchpad}
+            onEmitStroke={onEmitStroke}
+            onEmitCursor={onEmitCursor}
+            onClearSketchpad={onClearSketchpad}
             onTicTacToeMove={onTicTacToeMove}
             onTriviaAnswer={onTriviaAnswer}
             onTypingProgress={onTypingProgress}
             onTruthOrDareSpin={onTruthOrDareSpin}
             onVibeCheckAnswer={onVibeCheckAnswer}
+            onRpsMove={onRpsMove}
+            onRpsNext={onRpsNext}
+            onReflexTap={onReflexTap}
+            onWyrPick={onWyrPick}
+            onWyrNext={onWyrNext}
+            onPictionaryGuess={onPictionaryGuess}
+            onPictionaryNext={onPictionaryNext}
+            onHangmanSetWord={onHangmanSetWord}
+            onHangmanGuess={onHangmanGuess}
+            onVivaPickDept={onVivaPickDept}
+            onVivaAnswer={onVivaAnswer}
             onRematch={onGameRematch}
             onCloseGameForRoom={onCloseGameForRoom}
             onCollapse={onCollapseGameDrawer}
-          />
-        </Suspense>
-      )}
-
-      {/* Collapsible Live Shared Blueprint Sketchpad (lazy-loaded on demand) */}
-      {sketchpadOpen && !strangerDisconnected && (
-        <Suspense
-          fallback={
-            <BlueprintLazyFallback
-              variant="inline"
-              label="Loading Blueprint Sketchpad…"
-            />
-          }
-        >
-          <LazyBlueprintSketchpad
-            strokes={sketchStrokes}
-            disabled={strangerDisconnected || !isSocketConnected}
-            lang={lang}
-            onEmitStroke={onEmitStroke}
-            onClearBoard={onClearSketchpad}
-            onClose={onCollapseSketchpad}
           />
         </Suspense>
       )}
@@ -1313,6 +1531,34 @@ export function ChatRoomScreen({
 
           {/* Double-Blind Mutual Campus Reveal 3D Flip-Card */}
           {campusReveal && <CampusRevealCard reveal={campusReveal} />}
+
+          {/* Synchronized 25/5 Pomodoro Study Sprint Panel (lazy-loaded) */}
+          {pomodoroState && !strangerDisconnected && (
+            <Suspense
+              fallback={
+                <BlueprintLazyFallback
+                  variant="inline"
+                  label={
+                    lang === 'bn'
+                      ? 'স্টাডি স্প্রিন্ট লোড হচ্ছে…'
+                      : 'Loading Study Sprint…'
+                  }
+                />
+              }
+            >
+              <LazyPomodoroSprintPanel
+                lang={lang}
+                state={pomodoroState}
+                wakeLockActive={wakeLockActive}
+                loFiRainOn={rainPlaying}
+                hapticsEnabled={hapticsEnabled}
+                disabled={strangerDisconnected || !isSocketConnected}
+                onToggleLoFiRain={onToggleRain}
+                onRepeatSprint={onRepeatPomodoro}
+                onEndSprint={onEndPomodoro}
+              />
+            </Suspense>
+          )}
 
           {/* Messages (Telegram-grade consecutive grouping & tight spacing) */}
           <div
@@ -1628,134 +1874,153 @@ export function ChatRoomScreen({
             </div>
           )}
 
-          {/* Polytechnic Interactive Toolbar (Icebreaker, Mini-Games, Sketchpad, Vibe Stamps) */}
+          {/* 60fps GPU-Only Quick Vibe Burst Bar */}
           {!strangerDisconnected && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <div className="flex items-center justify-center sm:justify-between gap-2 pb-0.5">
+              <span className="hidden sm:inline text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                {lang === 'bn' ? 'লাইভ ভাইব বার্স্ট' : 'Live Vibe Burst'}
+              </span>
+              <ReactionBurstBar
+                compact
+                disabled={inputLocked}
+                onBurst={onSendReactionBurst}
+                ariaLabel={
+                  lang === 'bn'
+                    ? 'লাইভ ভাইব বার্স্ট রিঅ্যাকশন'
+                    : 'Live vibe burst reactions'
+                }
+              />
+            </div>
+          )}
+
+          {/* Streamlined 320px-Friendly Interactive Toolbar (Icebreaker, Games Arcade, Study Sprint, Vibe Stamps) */}
+          {!strangerDisconnected && (
+            <div
+              data-testid="chat-toolbar"
+              className={`grid ${
+                matchInfo.chatMode === 'study' || pomodoroState
+                  ? 'grid-cols-2 sm:flex'
+                  : 'grid-cols-3 sm:flex'
+              } sm:items-center gap-1.5 pb-0.5`}
+            >
               <button
                 type="button"
                 data-testid="icebreaker-btn"
                 disabled={inputLocked}
                 onClick={onTriggerIcebreaker}
-                className="min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                className="min-h-[44px] sm:min-h-[36px] px-2 sm:px-3 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-[11px] sm:text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
                 <Sparkles
                   className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0"
                   aria-hidden="true"
                 />
-                <span>{s.icebreaker}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="tod-toolbar-btn"
-                disabled={inputLocked}
-                aria-expanded={gameDrawerOpen && roomGame?.type === 'truth_or_dare'}
-                onClick={() => {
-                  if (roomGame?.type === 'truth_or_dare') {
-                    onToggleGameDrawer();
-                  } else {
-                    onStartGame('truth_or_dare');
-                  }
-                }}
-                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                  roomGame?.type === 'truth_or_dare'
-                    ? 'border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
-                }`}
-              >
-                <Dices
-                  className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{s.truthOrDare}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="vibe-check-toolbar-btn"
-                disabled={inputLocked}
-                aria-expanded={gameDrawerOpen && roomGame?.type === 'vibe_check'}
-                onClick={() => {
-                  if (roomGame?.type === 'vibe_check') {
-                    onToggleGameDrawer();
-                  } else {
-                    onStartGame('vibe_check');
-                  }
-                }}
-                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-transform active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
-                  roomGame?.type === 'vibe_check'
-                    ? 'border-violet-500/50 bg-violet-500/10 text-violet-700 dark:text-violet-300'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
-                }`}
-              >
-                <Zap
-                  className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{s.vibeCheckShort}</span>
+                <span className="truncate">{s.icebreaker}</span>
               </button>
 
               <button
                 type="button"
                 data-testid="games-toggle-btn"
                 aria-expanded={gameDrawerOpen}
-                onClick={onToggleGameDrawer}
-                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
-                  (gameDrawerOpen &&
-                    roomGame?.type !== 'truth_or_dare' &&
-                    roomGame?.type !== 'vibe_check') ||
-                  (roomGame &&
-                    roomGame.type !== 'truth_or_dare' &&
-                    roomGame.type !== 'vibe_check')
+                onClick={() => {
+                  triggerHaptic('tap', hapticsEnabled);
+                  onToggleGameDrawer();
+                }}
+                className={`min-h-[44px] sm:min-h-[36px] px-2 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer ${
+                  gameDrawerOpen || roomGame || sketchpadOpen
                     ? `${sessionAccent.softBg} ${sessionAccent.softBorder} ${sessionAccent.accentText}`
-                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
+                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-100'
                 }`}
               >
-                <Gamepad2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  {roomGame &&
-                  roomGame.type !== 'truth_or_dare' &&
-                  roomGame.type !== 'vibe_check'
-                    ? roomGame.type === 'tictactoe'
-                      ? 'Tic-Tac-Toe'
-                      : roomGame.type === 'trivia'
-                        ? 'Quiz Duel'
-                        : s.speedSprint
-                    : s.miniGames}
+                <span className="text-sm leading-none shrink-0" aria-hidden="true">
+                  🎮
+                </span>
+                <span className="truncate">
+                  {sketchpadOpen
+                    ? s.sketchpad
+                    : roomGame
+                      ? roomGame.type === 'viva'
+                        ? lang === 'bn'
+                          ? 'ভাইভা'
+                          : 'Viva'
+                        : roomGame.type === 'pictionary'
+                          ? lang === 'bn'
+                            ? 'পিকশনারি'
+                            : 'Sketch'
+                          : roomGame.type === 'hangman'
+                            ? lang === 'bn'
+                              ? 'ওয়ার্ড গেস'
+                              : 'Hangman'
+                            : roomGame.type === 'rps'
+                              ? 'RPS'
+                              : roomGame.type === 'reflex'
+                                ? 'Reflex'
+                                : roomGame.type === 'wyr'
+                                  ? 'WYR'
+                                  : roomGame.type === 'tictactoe'
+                                    ? 'Tic-Tac-Toe'
+                                    : roomGame.type === 'trivia'
+                                      ? 'Quiz Duel'
+                                      : roomGame.type === 'typing'
+                                        ? s.speedSprint
+                                        : roomGame.type === 'truth_or_dare'
+                                          ? s.truthOrDare
+                                          : s.vibeCheckShort
+                      : s.arcadeGames}
                 </span>
                 {roomGame &&
+                  !sketchpadOpen &&
                   roomGame.type !== 'truth_or_dare' &&
-                  roomGame.type !== 'vibe_check' && (
+                  roomGame.type !== 'vibe_check' &&
+                  roomGame.type !== 'wyr' && (
                     <span
                       data-testid="games-toolbar-score"
-                      className="font-mono text-[11px] font-semibold tabular-nums ml-0.5"
+                      className="font-mono text-[10px] sm:text-[11px] font-semibold tabular-nums shrink-0"
                     >
-                      {roomGame.score.you}–{roomGame.score.stranger}
+                      {roomGame.type === 'pictionary' || roomGame.type === 'hangman'
+                        ? `${roomGame.myScore}–${roomGame.partnerScore}`
+                        : `${roomGame.score.you}–${roomGame.score.stranger}`}
                     </span>
                   )}
               </button>
 
-              <button
-                type="button"
-                data-testid="sketchpad-toggle-btn"
-                aria-expanded={sketchpadOpen}
-                onClick={onToggleSketchpad}
-                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
-                  sketchpadOpen || sketchStrokes.length > 0
-                    ? 'border-cyan-500/45 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-700 dark:text-zinc-200'
-                }`}
-              >
-                <Pencil className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{s.sketchpad}</span>
-              </button>
+              {(matchInfo.chatMode === 'study' || pomodoroState) && (
+                <button
+                  type="button"
+                  data-testid="study-sprint-btn"
+                  disabled={inputLocked}
+                  onClick={() => {
+                    triggerHaptic('tap', hapticsEnabled);
+                    if (pomodoroState) {
+                      onEndPomodoro();
+                    } else {
+                      onStartPomodoro();
+                    }
+                  }}
+                  className={`min-h-[44px] sm:min-h-[36px] px-2 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                    pomodoroState
+                      ? 'border-teal-500/50 bg-teal-500/12 text-teal-800 dark:border-teal-400/50 dark:text-teal-200'
+                      : 'border-teal-500/35 bg-teal-50/70 hover:bg-teal-100/80 dark:border-teal-500/30 dark:bg-teal-950/35 dark:hover:bg-teal-900/50 text-teal-800 dark:text-teal-200'
+                  }`}
+                >
+                  <Timer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {pomodoroState
+                      ? lang === 'bn'
+                        ? 'স্প্রিন্ট চালু'
+                        : 'Sprint Live'
+                      : lang === 'bn'
+                        ? 'স্টাডি স্প্রিন্ট'
+                        : 'Study Sprint'}
+                  </span>
+                </button>
+              )}
 
               <button
                 type="button"
                 data-testid="stamps-toggle-btn"
                 aria-expanded={stampsTrayOpen}
                 onClick={() => setStampsTrayOpen((prev) => !prev)}
-                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium inline-flex items-center gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[36px] px-2 sm:px-3 rounded-xl border text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1 sm:gap-1.5 transition-all active:scale-[0.98] whitespace-nowrap cursor-pointer ${
                   stampsTrayOpen || chemistry.stampsUnlocked
                     ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
                     : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 hover:bg-stone-100 dark:bg-zinc-950 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300'
@@ -1766,8 +2031,35 @@ export function ChatRoomScreen({
                 ) : (
                   <Lock className="w-3 h-3 shrink-0 opacity-75" aria-hidden="true" />
                 )}
-                <span>{s.stamps}</span>
+                <span className="truncate">{s.stamps}</span>
               </button>
+            </div>
+          )}
+
+          {/* Worker-Powered Context-Aware 1-Tap Bangla/Banglish Quick-Reply Chips */}
+          {!strangerDisconnected && !inputLocked && smartQuickReplies.length > 0 && (
+            <div
+              data-testid="smart-quick-replies"
+              aria-label={lang === 'bn' ? 'দ্রুত রিপ্লাই সাজেশন' : 'Smart quick replies'}
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            >
+              {smartQuickReplies.map((chip, idx) => (
+                <button
+                  key={`${idx}-${chip}`}
+                  type="button"
+                  data-testid="smart-reply-chip"
+                  onClick={() => {
+                    const sent = onSendMessage(chip);
+                    if (sent) {
+                      triggerHaptic('tap', hapticsEnabled);
+                      stopTypingSignal();
+                    }
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-full border border-teal-500/30 dark:border-teal-400/25 bg-teal-50/75 hover:bg-teal-100/90 dark:bg-teal-950/35 dark:hover:bg-teal-900/50 text-xs font-medium text-teal-900 dark:text-teal-200 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {chip}
+                </button>
+              ))}
             </div>
           )}
 
@@ -1852,6 +2144,8 @@ export function ChatRoomScreen({
           </form>
         </div>
       </footer>
+
+      <ReactionBurstOverlay particles={burstParticles} />
     </div>
   );
 }
