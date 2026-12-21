@@ -118,6 +118,9 @@ export interface ChatMessage {
   icebreakerCategory?: string;
   stampId?: string;
   text: string;
+  encrypted?: boolean;
+  ciphertext?: string;
+  iv?: string;
   timestamp: number;
   replyTo?: ReplySnippet;
   reactions: MessageReactions;

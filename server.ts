@@ -60,6 +60,12 @@ import {
   filterMessageWithServerRules,
 } from './server/safetyFilter.ts';
 import {
+  isValidEncryptedEnvelope,
+  sanitizeEcdhPublicJwk,
+  sanitizeReportSnippets,
+  type E2eePublicJwk,
+} from './src/shared/e2ee.ts';
+import {
   ADMIN_24H_BAN_MS,
   AbuseReportTracker,
   AdminAuthManager,
@@ -159,6 +165,7 @@ interface StoredMessage {
   id: string;
   senderSocketId: string;
   text: string;
+  encrypted?: boolean;
   timestamp: number;
   reactionsBySocket: Record<string, QuickReaction>;
 }
@@ -183,6 +190,7 @@ interface EphemeralRoom {
   lastSpeakerSocketId: string | null;
   lastSketchChemistryAt: number;
   lastSeenBySocket: Record<string, string | null>;
+  e2eePublicKeys: Record<string, E2eePublicJwk | 'unsupported'>;
   messages: Map<string, StoredMessage>;
   createdAt: number;
 }
@@ -1153,6 +1161,7 @@ async function startServer() {
         [socketA]: null,
         [socketB]: null,
       },
+      e2eePublicKeys: {},
       messages: new Map(),
       createdAt: Date.now(),
     };
@@ -2129,6 +2138,51 @@ async function startServer() {
       matchmaker.remove(socket.id);
     });
 
+    socket.on('chat:e2ee_pubkey', (payload: unknown) => {
+      if (!isPlainObject(payload)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+      if (typeof payload.roomId === 'string' && payload.roomId !== room.id) {
+        return;
+      }
+
+      const peerId = getPeerSocketId(room, socket.id);
+
+      if (payload.unsupported === true) {
+        room.e2eePublicKeys[socket.id] = 'unsupported';
+        io.to(peerId).emit('chat:e2ee_pubkey', {
+          roomId: room.id,
+          unsupported: true,
+        });
+        return;
+      }
+
+      const publicKey = sanitizeEcdhPublicJwk(payload.publicKey);
+      if (!publicKey) return;
+
+      room.e2eePublicKeys[socket.id] = publicKey;
+      io.to(peerId).emit('chat:e2ee_pubkey', {
+        roomId: room.id,
+        publicKey,
+      });
+
+      // Race-free handshake: if peer already published their key or fallback status, echo it now
+      const peerEntry = room.e2eePublicKeys[peerId];
+      if (peerEntry === 'unsupported') {
+        socket.emit('chat:e2ee_pubkey', {
+          roomId: room.id,
+          unsupported: true,
+        });
+      } else if (peerEntry) {
+        socket.emit('chat:e2ee_pubkey', {
+          roomId: room.id,
+          publicKey: peerEntry,
+        });
+      }
+    });
+
     socket.on('chat:message', (payload: unknown) => {
       if (!isPlainObject(payload)) return;
         const roomId = roomBySocketId.get(socket.id);
@@ -2166,6 +2220,117 @@ async function startServer() {
           socket.emit('chat:error', {
             message: 'You are sending messages too fast. Please wait a moment.',
           });
+          return;
+        }
+
+        // Zero-knowledge E2EE relay path (AES-256-GCM { ciphertext, iv })
+        if (payload.encrypted === true) {
+          const envelope = {
+            ciphertext: payload.ciphertext,
+            iv: payload.iv,
+          };
+          if (!isValidEncryptedEnvelope(envelope)) {
+            socket.emit('chat:error', {
+              message: 'Invalid encrypted message frame.',
+            });
+            return;
+          }
+
+          // Optional non-PII safety counter increment from client pre-send screening
+          if (isPlainObject(payload.safetyMeta)) {
+            if (payload.safetyMeta.flaggedBlur === true) {
+              safetyTransparency.recordMessageAutoBlurred(now);
+            }
+            if (payload.safetyMeta.triggered === true) {
+              safetyTransparency.recordMessageAutoBlocked(now);
+              broadcastCampusPulse(false);
+            }
+          }
+
+          const peerId = getPeerSocketId(room, socket.id);
+          const messageId = isValidEntityId(payload.clientMessageId)
+            ? payload.clientMessageId
+            : `msg_${now}_${Math.random().toString(36).slice(2, 8)}`;
+
+          if (room.messages.has(messageId)) return;
+
+          let replyTarget: StoredMessage | undefined;
+          if (isValidEntityId(payload.replyToId)) {
+            replyTarget = room.messages.get(payload.replyToId);
+          }
+
+          const stored: StoredMessage = {
+            id: messageId,
+            senderSocketId: socket.id,
+            text: '[End-to-End Encrypted]',
+            encrypted: true,
+            timestamp: now,
+            reactionsBySocket: {},
+          };
+
+          room.messages.set(messageId, stored);
+          if (room.messages.size > MAX_ROOM_MESSAGES_TRACKED) {
+            const oldestKey = room.messages.keys().next().value;
+            if (oldestKey) room.messages.delete(oldestKey);
+          }
+
+          room.sentCountsBySocket[socket.id] =
+            (room.sentCountsBySocket[socket.id] ?? 0) + 1;
+
+          const replyForPeer = replyTarget
+            ? {
+                id: replyTarget.id,
+                sender: (replyTarget.senderSocketId === 'system'
+                  ? 'system'
+                  : replyTarget.senderSocketId === peerId
+                    ? 'you'
+                    : 'stranger') as 'you' | 'stranger' | 'system',
+                text: '',
+              }
+            : undefined;
+
+          const peerSocket = io.sockets.sockets.get(peerId);
+          const peerDelivered = Boolean(peerSocket && peerSocket.connected);
+
+          if (peerDelivered) {
+            io.to(peerId).emit('chat:message', {
+              id: stored.id,
+              sender: 'stranger',
+              text: '',
+              encrypted: true,
+              ciphertext: envelope.ciphertext,
+              iv: envelope.iv,
+              timestamp: stored.timestamp,
+              replyTo: replyForPeer,
+              reactions: {},
+            });
+          }
+
+          socket.emit('chat:message', {
+            id: stored.id,
+            sender: 'you',
+            text: '',
+            encrypted: true,
+            timestamp: stored.timestamp,
+            reactions: {},
+            deliveryStatus: peerDelivered ? 'delivered' : 'sent',
+          });
+
+          socket.emit('chat:counts', {
+            you: room.sentCountsBySocket[socket.id] ?? 0,
+            stranger: room.sentCountsBySocket[peerId] ?? 0,
+          });
+          io.to(peerId).emit('chat:counts', {
+            you: room.sentCountsBySocket[peerId] ?? 0,
+            stranger: room.sentCountsBySocket[socket.id] ?? 0,
+          });
+
+          const alternatingBonus =
+            room.lastSpeakerSocketId && room.lastSpeakerSocketId !== socket.id
+              ? 3
+              : 0;
+          room.lastSpeakerSocketId = socket.id;
+          bumpRoomChemistry(room, 6 + alternatingBonus);
           return;
         }
 
@@ -3161,18 +3326,28 @@ async function startServer() {
           // Block pair from re-matching in this session
           blockPair(reporterToken, reportedToken);
 
-          // Log ONLY the last 20 non-system messages of that chat to the server-side reports store
+          // Log ONLY the last 20 non-system messages of that chat to the server-side reports store.
+          // For E2EE rooms where server memory holds ciphertext placeholders only, accept voluntary
+          // decrypted report snippets explicitly submitted by the reporting student.
           if (reportLimiter.allow(socket.id, now)) {
-            const lastMessages = Array.from(room.messages.values())
+            const roomMsgs = Array.from(room.messages.values())
               .filter((m) => m.senderSocketId !== 'system')
-              .slice(-MAX_REPORT_MESSAGES)
-              .map((m) => ({
-                senderRole: (m.senderSocketId === socket.id
-                  ? 'reporter'
-                  : 'reported') as 'reporter' | 'reported',
-                text: m.text,
-                timestamp: m.timestamp,
-              }));
+              .slice(-MAX_REPORT_MESSAGES);
+            const hasEncryptedMessages = roomMsgs.some((m) => m.encrypted === true);
+            const submittedSnippets = isPlainObject(payload)
+              ? sanitizeReportSnippets(payload.reportSnippets)
+              : [];
+
+            const lastMessages =
+              hasEncryptedMessages && submittedSnippets.length > 0
+                ? submittedSnippets
+                : roomMsgs.map((m) => ({
+                    senderRole: (m.senderSocketId === socket.id
+                      ? 'reporter'
+                      : 'reported') as 'reporter' | 'reported',
+                    text: m.text,
+                    timestamp: m.timestamp,
+                  }));
 
             reportsStore.push({
               id: `rep_${now}_${Math.random().toString(36).slice(2, 7)}`,

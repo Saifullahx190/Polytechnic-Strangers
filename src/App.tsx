@@ -67,6 +67,20 @@ import {
   playStampSound,
 } from './utils/sound';
 import {
+  E2EE_MAX_REPORT_SNIPPETS,
+  computeSessionFingerprint,
+  decryptMessageEnvelope,
+  deriveSharedAesKey,
+  encryptMessageEnvelope,
+  generateEphemeralKeyPair,
+  isValidEcdhPublicJwk,
+  isValidEncryptedEnvelope,
+  isWebCryptoE2eeSupported,
+  type E2eePublicJwk,
+  type E2eeSessionView,
+  type ReportSnippetInput,
+} from './shared/e2ee';
+import {
   deleteSavedChat,
   getRemainingDailySaves,
   loadFriends,
@@ -89,6 +103,7 @@ import { BlueprintLazyFallback } from './components/BlueprintLazyFallback';
 import { OfflineIndicator } from './components/PWAInstallButton';
 
 const loadChatRoomScreen = () => import('./components/ChatRoomScreen');
+const loadClientSafetyFilter = () => import('../server/safetyFilter');
 const LazyChatRoomScreen = lazy(() =>
   loadChatRoomScreen().then((m) => ({ default: m.ChatRoomScreen })),
 );
@@ -438,6 +453,10 @@ export default function App() {
   // Active Chat Room state
   const [matchInfo, setMatchInfo] = useState<MatchInfo | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [e2eeSession, setE2eeSession] = useState<E2eeSessionView>({
+    status: 'idle',
+    fingerprint: null,
+  });
   const [messageCounts, setMessageCounts] = useState<MessageCounts>({
     you: 0,
     stranger: 0,
@@ -479,6 +498,42 @@ export default function App() {
   const roomGameRef = useRef<RoomGameClientView | null>(roomGame);
   const sessionStartedAtRef = useRef<number>(Date.now());
   const sessionGameWinsRef = useRef<number>(0);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const safetyFilterModRef = useRef<typeof import('../server/safetyFilter') | null>(
+    null,
+  );
+  const clientSafetyStrikesRef = useRef<number>(0);
+  const e2eeRef = useRef<{
+    roomId: string | null;
+    status: E2eeSessionView['status'];
+    keyPair: CryptoKeyPair | null;
+    ownPublicJwk: E2eePublicJwk | null;
+    peerPublicJwk: E2eePublicJwk | null;
+    aesKey: CryptoKey | null;
+    pendingIncoming: ChatMessage[];
+    pendingOutgoing: Array<{
+      clientMessageId: string;
+      text: string;
+      replyToId?: string;
+      replyText?: string;
+      flaggedBlur?: boolean;
+      blurReason?: string | null;
+      triggered?: boolean;
+    }>;
+  }>({
+    roomId: null,
+    status: 'idle',
+    keyPair: null,
+    ownPublicJwk: null,
+    peerPublicJwk: null,
+    aesKey: null,
+    pendingIncoming: [],
+    pendingOutgoing: [],
+  });
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     soundEnabledRef.current = soundEnabled;
@@ -540,28 +595,304 @@ export default function App() {
     setRulesModalOpen(true);
   }, []);
 
-  const resetActiveRoomState = useCallback((nextMatchInfo: MatchInfo | null) => {
-    sessionStartedAtRef.current = Date.now();
-    sessionGameWinsRef.current = 0;
-    setMatchInfo(nextMatchInfo);
-    setMessages([]);
-    setMessageCounts({ you: 0, stranger: 0 });
-    setFriendRequestState('idle');
-    setRevealState('idle');
-    setCampusReveal(null);
-    setRoomGame(null);
-    setGameDrawerOpen(false);
-    setSketchStrokes([]);
-    setSketchpadOpen(false);
-    setChemistry(computeChemistryState(0));
-    setActionFeedback(null);
-    setStrangerTyping(false);
-    setStrangerDisconnected(false);
-    setDisconnectNotice(null);
-    setChatError(null);
-    setSafetyWarning(null);
-    setReportModalOpen(false);
+  const wipeE2eeSession = useCallback(() => {
+    e2eeRef.current = {
+      roomId: null,
+      status: 'idle',
+      keyPair: null,
+      ownPublicJwk: null,
+      peerPublicJwk: null,
+      aesKey: null,
+      pendingIncoming: [],
+      pendingOutgoing: [],
+    };
+    setE2eeSession({ status: 'idle', fingerprint: null });
   }, []);
+
+  const deliverIncomingChatMessage = useCallback(async (incoming: ChatMessage) => {
+    // Pass non-encrypted or outgoing server acks straight through reconciliation
+    if (!incoming.encrypted || incoming.sender !== 'stranger') {
+      setMessages((prev) => reconcileIncomingMessage(prev, incoming));
+      if (incoming.kind === 'stamp') {
+        if (incoming.sender === 'stranger') setStrangerTyping(false);
+        playStampSound(soundEnabledRef.current);
+      } else if (
+        incoming.sender === 'stranger' ||
+        incoming.kind === 'icebreaker'
+      ) {
+        if (incoming.sender === 'stranger') setStrangerTyping(false);
+        playMessageSound(soundEnabledRef.current);
+      }
+      return;
+    }
+
+    const session = e2eeRef.current;
+    const roomId = session.roomId;
+    if (!roomId) return;
+
+    // Buffer briefly if encrypted frame arrives milliseconds before key derivation completes
+    if (!session.aesKey) {
+      if (session.status === 'negotiating' && session.pendingIncoming.length < 30) {
+        session.pendingIncoming.push(incoming);
+      }
+      return;
+    }
+
+    if (
+      !isValidEncryptedEnvelope({
+        ciphertext: incoming.ciphertext,
+        iv: incoming.iv,
+      })
+    ) {
+      return;
+    }
+
+    const decrypted = await decryptMessageEnvelope(
+      session.aesKey,
+      {
+        ciphertext: incoming.ciphertext as string,
+        iv: incoming.iv as string,
+      },
+      roomId,
+    );
+
+    // Ensure session has not been wiped or switched during async decryption
+    if (e2eeRef.current.roomId !== roomId) return;
+
+    const resolvedMessage: ChatMessage = decrypted.ok
+      ? {
+          ...incoming,
+          text: decrypted.payload.text,
+          ciphertext: undefined,
+          iv: undefined,
+          replyTo: incoming.replyTo
+            ? {
+                ...incoming.replyTo,
+                text: decrypted.payload.replyText ?? incoming.replyTo.text,
+              }
+            : undefined,
+          flaggedBlur: decrypted.payload.flaggedBlur ?? incoming.flaggedBlur,
+          blurReason: decrypted.payload.blurReason ?? incoming.blurReason,
+        }
+      : {
+          ...incoming,
+          text: '🔒 Unable to decrypt message (session key mismatch).',
+          ciphertext: undefined,
+          iv: undefined,
+        };
+
+    setMessages((prev) => reconcileIncomingMessage(prev, resolvedMessage));
+    setStrangerTyping(false);
+    playMessageSound(soundEnabledRef.current);
+  }, []);
+
+  const flushPendingOutgoingE2ee = useCallback(
+    async (roomId: string, mode: 'active' | 'fallback') => {
+      const session = e2eeRef.current;
+      if (session.roomId !== roomId || session.pendingOutgoing.length === 0) {
+        return;
+      }
+      const queued = session.pendingOutgoing.splice(0);
+      for (const item of queued) {
+        if (e2eeRef.current.roomId !== roomId) return;
+        if (mode === 'active' && session.aesKey) {
+          try {
+            const envelope = await encryptMessageEnvelope(
+              session.aesKey,
+              {
+                text: item.text,
+                replyText: item.replyText,
+                flaggedBlur: item.flaggedBlur,
+                blurReason: item.blurReason,
+              },
+              roomId,
+            );
+            if (e2eeRef.current.roomId !== roomId) return;
+            socketRef.current?.emit('chat:message', {
+              clientMessageId: item.clientMessageId,
+              encrypted: true,
+              ciphertext: envelope.ciphertext,
+              iv: envelope.iv,
+              replyToId: item.replyToId,
+              safetyMeta:
+                item.triggered || item.flaggedBlur
+                  ? {
+                      triggered: Boolean(item.triggered),
+                      flaggedBlur: Boolean(item.flaggedBlur),
+                    }
+                  : undefined,
+            });
+          } catch {
+            // Fall back to plaintext only if encryption unexpectedly throws
+            socketRef.current?.emit('chat:message', {
+              clientMessageId: item.clientMessageId,
+              text: item.text,
+              replyToId: item.replyToId,
+            });
+          }
+        } else {
+          socketRef.current?.emit('chat:message', {
+            clientMessageId: item.clientMessageId,
+            text: item.text,
+            replyToId: item.replyToId,
+          });
+        }
+      }
+    },
+    [],
+  );
+
+  const finalizeE2eeKeyAgreement = useCallback(
+    async (roomId: string) => {
+      const session = e2eeRef.current;
+      if (
+        session.roomId !== roomId ||
+        !session.keyPair ||
+        !session.ownPublicJwk ||
+        !session.peerPublicJwk ||
+        session.aesKey
+      ) {
+        return;
+      }
+
+      try {
+        const [aesKey, fingerprint] = await Promise.all([
+          deriveSharedAesKey(
+            session.keyPair.privateKey,
+            session.peerPublicJwk,
+            roomId,
+          ),
+          computeSessionFingerprint(
+            session.ownPublicJwk,
+            session.peerPublicJwk,
+            roomId,
+          ),
+        ]);
+
+        // Discard derived key immediately if user left or matched a new room
+        if (e2eeRef.current.roomId !== roomId) return;
+
+        session.aesKey = aesKey;
+        session.status = 'active';
+        setE2eeSession({
+          status: 'active',
+          fingerprint,
+          fallbackReason: null,
+        });
+
+        await flushPendingOutgoingE2ee(roomId, 'active');
+
+        const bufferedIncoming = session.pendingIncoming.splice(0);
+        for (const msg of bufferedIncoming) {
+          await deliverIncomingChatMessage(msg);
+        }
+      } catch {
+        if (e2eeRef.current.roomId !== roomId) return;
+        session.status = 'fallback';
+        session.aesKey = null;
+        setE2eeSession({
+          status: 'fallback',
+          fingerprint: null,
+          fallbackReason: 'Key agreement failed — using standard encrypted transport.',
+        });
+        await flushPendingOutgoingE2ee(roomId, 'fallback');
+      }
+    },
+    [deliverIncomingChatMessage, flushPendingOutgoingE2ee],
+  );
+
+  const startE2eeHandshake = useCallback(
+    async (roomId: string) => {
+      wipeE2eeSession();
+      e2eeRef.current.roomId = roomId;
+
+      // Warm up client-side pre-send safety filter alongside keypair generation
+      if (!safetyFilterModRef.current) {
+        void loadClientSafetyFilter()
+          .then((mod) => {
+            safetyFilterModRef.current = mod;
+          })
+          .catch(() => {});
+      }
+
+      if (!isWebCryptoE2eeSupported()) {
+        e2eeRef.current.status = 'fallback';
+        setE2eeSession({
+          status: 'fallback',
+          fingerprint: null,
+          fallbackReason:
+            'Your browser does not support Web Crypto subtle API — using standard TLS.',
+        });
+        socketRef.current?.emit('chat:e2ee_pubkey', {
+          roomId,
+          unsupported: true,
+        });
+        return;
+      }
+
+      e2eeRef.current.status = 'negotiating';
+      setE2eeSession({ status: 'negotiating', fingerprint: null });
+
+      try {
+        const { keyPair, publicJwk } = await generateEphemeralKeyPair();
+        if (e2eeRef.current.roomId !== roomId) return;
+
+        e2eeRef.current.keyPair = keyPair;
+        e2eeRef.current.ownPublicJwk = publicJwk;
+        socketRef.current?.emit('chat:e2ee_pubkey', {
+          roomId,
+          publicKey: publicJwk,
+        });
+
+        if (e2eeRef.current.peerPublicJwk) {
+          await finalizeE2eeKeyAgreement(roomId);
+        }
+      } catch {
+        if (e2eeRef.current.roomId !== roomId) return;
+        e2eeRef.current.status = 'fallback';
+        setE2eeSession({
+          status: 'fallback',
+          fingerprint: null,
+          fallbackReason:
+            'Could not initialize Web Crypto keypair — using standard TLS.',
+        });
+        socketRef.current?.emit('chat:e2ee_pubkey', {
+          roomId,
+          unsupported: true,
+        });
+        await flushPendingOutgoingE2ee(roomId, 'fallback');
+      }
+    },
+    [finalizeE2eeKeyAgreement, flushPendingOutgoingE2ee, wipeE2eeSession],
+  );
+
+  const resetActiveRoomState = useCallback(
+    (nextMatchInfo: MatchInfo | null) => {
+      wipeE2eeSession();
+      clientSafetyStrikesRef.current = 0;
+      sessionStartedAtRef.current = Date.now();
+      sessionGameWinsRef.current = 0;
+      setMatchInfo(nextMatchInfo);
+      setMessages([]);
+      setMessageCounts({ you: 0, stranger: 0 });
+      setFriendRequestState('idle');
+      setRevealState('idle');
+      setCampusReveal(null);
+      setRoomGame(null);
+      setGameDrawerOpen(false);
+      setSketchStrokes([]);
+      setSketchpadOpen(false);
+      setChemistry(computeChemistryState(0));
+      setActionFeedback(null);
+      setStrangerTyping(false);
+      setStrangerDisconnected(false);
+      setDisconnectNotice(null);
+      setChatError(null);
+      setSafetyWarning(null);
+      setReportModalOpen(false);
+    },
+    [wipeE2eeSession],
+  );
 
   useEffect(() => {
     if (isAdminRoute) return;
@@ -854,20 +1185,47 @@ export default function App() {
       setInviteFeedback(null);
       setScreen('chat');
       playMatchSound(soundEnabledRef.current);
+      void startE2eeHandshake(info.roomId);
     });
 
+    socket.on(
+      'chat:e2ee_pubkey',
+      (payload: {
+        roomId?: string;
+        publicKey?: unknown;
+        unsupported?: boolean;
+      }) => {
+        const session = e2eeRef.current;
+        if (!session.roomId || payload?.roomId !== session.roomId) return;
+
+        if (payload.unsupported === true) {
+          session.status = 'fallback';
+          session.aesKey = null;
+          setE2eeSession({
+            status: 'fallback',
+            fingerprint: null,
+            fallbackReason:
+              "Peer's browser lacks Web Crypto API — using standard TLS.",
+          });
+          void flushPendingOutgoingE2ee(session.roomId, 'fallback');
+          return;
+        }
+
+        if (!isValidEcdhPublicJwk(payload.publicKey)) return;
+        session.peerPublicJwk = {
+          kty: 'EC',
+          crv: 'P-256',
+          x: payload.publicKey.x,
+          y: payload.publicKey.y,
+        };
+        if (session.keyPair) {
+          void finalizeE2eeKeyAgreement(session.roomId);
+        }
+      },
+    );
+
     socket.on('chat:message', (incoming: ChatMessage) => {
-      setMessages((prev) => reconcileIncomingMessage(prev, incoming));
-      if (incoming.kind === 'stamp') {
-        if (incoming.sender === 'stranger') setStrangerTyping(false);
-        playStampSound(soundEnabledRef.current);
-      } else if (
-        incoming.sender === 'stranger' ||
-        incoming.kind === 'icebreaker'
-      ) {
-        if (incoming.sender === 'stranger') setStrangerTyping(false);
-        playMessageSound(soundEnabledRef.current);
-      }
+      void deliverIncomingChatMessage(incoming);
     });
 
     socket.on('message_seen', (payload: { upToMessageId?: string }) => {
@@ -1077,6 +1435,7 @@ export default function App() {
         setStrangerDisconnected(true);
         setFriendRequestState('idle');
         setRevealState((prev) => (prev === 'revealed' ? 'revealed' : 'idle'));
+        wipeE2eeSession();
         setDisconnectNotice(
           payload?.reason === 'reported'
             ? 'This chat has been closed.'
@@ -1136,6 +1495,7 @@ export default function App() {
     );
 
     return () => {
+      wipeE2eeSession();
       for (const timerId of tongTypingTimersRef.current.values()) {
         window.clearTimeout(timerId);
       }
@@ -1144,7 +1504,15 @@ export default function App() {
       socket.disconnect();
       socketRef.current = null;
     };
-  }, [isAdminRoute, resetActiveRoomState]);
+  }, [
+    isAdminRoute,
+    resetActiveRoomState,
+    startE2eeHandshake,
+    finalizeE2eeKeyAgreement,
+    flushPendingOutgoingE2ee,
+    deliverIncomingChatMessage,
+    wipeE2eeSession,
+  ]);
 
   // Keep page <title> and canonical link aligned with SPA route
   useEffect(() => {
@@ -1207,21 +1575,62 @@ export default function App() {
         .toString(36)
         .slice(2, 8)}`;
 
+      const session = e2eeRef.current;
+      const useE2ee =
+        Boolean(session.roomId) &&
+        (session.status === 'active' || session.status === 'negotiating');
+
+      let outgoingText = check.text;
+      let flaggedBlur = false;
+      let blurReason: string | null = null;
+      let triggered = false;
+
+      // Pre-send client-side safety screening for E2EE rooms (keeps phone/link/slur masking + Auto-Blur Shield intact)
+      if (useE2ee && safetyFilterModRef.current) {
+        const screened = safetyFilterModRef.current.filterMessageWithServerRules(
+          check.text,
+        );
+        outgoingText = screened.sanitizedText;
+        flaggedBlur = screened.flaggedBlur;
+        blurReason = screened.blurReason;
+        triggered = screened.triggered;
+
+        if (screened.triggered) {
+          clientSafetyStrikesRef.current = Math.min(
+            safetyFilterModRef.current.STRIKE_LIMIT,
+            clientSafetyStrikesRef.current + 1,
+          );
+          setSafetyWarning({
+            message: safetyFilterModRef.current.SAFETY_WARNING_MESSAGE,
+            strikes: clientSafetyStrikesRef.current,
+            maxStrikes: safetyFilterModRef.current.STRIKE_LIMIT,
+            cooldownUntil: null,
+            action: 'warning',
+          });
+        }
+      }
+
+      const replyTarget = replyToId
+        ? messagesRef.current.find((m) => m.id === replyToId)
+        : undefined;
+      const replyText = replyTarget ? replyTarget.text.slice(0, 120) : undefined;
+
       // Optimistically render outgoing message with 'sent' (✓) until server confirms 'delivered' (✓✓)
       setMessages((prev) => {
-        const replyTarget = replyToId
+        const localReplyTarget = replyToId
           ? prev.find((m) => m.id === replyToId)
           : undefined;
         const optimistic: ChatMessage = {
           id: clientMessageId,
           sender: 'you',
-          text: check.text,
+          text: outgoingText,
+          encrypted: useE2ee || undefined,
           timestamp: now,
-          replyTo: replyTarget
+          replyTo: localReplyTarget
             ? {
-                id: replyTarget.id,
-                sender: replyTarget.sender,
-                text: replyTarget.text.slice(0, 120),
+                id: localReplyTarget.id,
+                sender: localReplyTarget.sender,
+                text: localReplyTarget.text.slice(0, 120),
               }
             : undefined,
           reactions: {},
@@ -1230,9 +1639,59 @@ export default function App() {
         return reconcileIncomingMessage(prev, optimistic);
       });
 
+      if (useE2ee && session.roomId) {
+        const activeRoomId = session.roomId;
+        if (session.status === 'active' && session.aesKey) {
+          void encryptMessageEnvelope(
+            session.aesKey,
+            {
+              text: outgoingText,
+              replyText,
+              flaggedBlur,
+              blurReason,
+            },
+            activeRoomId,
+          )
+            .then((envelope) => {
+              if (e2eeRef.current.roomId !== activeRoomId) return;
+              socketRef.current?.emit('chat:message', {
+                clientMessageId,
+                encrypted: true,
+                ciphertext: envelope.ciphertext,
+                iv: envelope.iv,
+                replyToId,
+                safetyMeta:
+                  triggered || flaggedBlur
+                    ? { triggered, flaggedBlur }
+                    : undefined,
+              });
+            })
+            .catch(() => {
+              if (e2eeRef.current.roomId !== activeRoomId) return;
+              socketRef.current?.emit('chat:message', {
+                clientMessageId,
+                text: outgoingText,
+                replyToId,
+              });
+            });
+        } else {
+          // Handshake still finishing (~10ms): queue briefly so first message is also E2EE
+          session.pendingOutgoing.push({
+            clientMessageId,
+            text: outgoingText,
+            replyToId,
+            replyText,
+            flaggedBlur,
+            blurReason,
+            triggered,
+          });
+        }
+        return true;
+      }
+
       socketRef.current?.emit('chat:message', {
         clientMessageId,
-        text: check.text,
+        text: outgoingText,
         replyToId,
       });
       return true;
@@ -1469,26 +1928,41 @@ export default function App() {
   }, []);
 
   const handleNextStranger = useCallback(() => {
+    wipeE2eeSession();
     socketRef.current?.emit('chat:leave');
     enterMatchmaking();
-  }, [enterMatchmaking]);
+  }, [enterMatchmaking, wipeE2eeSession]);
 
   const handleBlockStranger = useCallback(() => {
+    wipeE2eeSession();
     socketRef.current?.emit('chat:block');
     setStrangerTyping(false);
     setStrangerDisconnected(true);
     setDisconnectNotice(
       'Stranger blocked for this session. You will not be re-matched.',
     );
-  }, []);
+  }, [wipeE2eeSession]);
 
   const handleSubmitReport = useCallback(
     (reason: ReportReason) => {
-      socketRef.current?.emit('chat:report', { reason });
+      // Voluntarily attach decrypted report snippets when reporting abuse in an E2EE room
+      const reportSnippets: ReportSnippetInput[] = messagesRef.current
+        .filter((m) => m.sender !== 'system' && m.text.trim().length > 0)
+        .slice(-E2EE_MAX_REPORT_SNIPPETS)
+        .map((m) => ({
+          senderRole: m.sender === 'you' ? 'reporter' : 'reported',
+          text: m.text.slice(0, 500),
+          timestamp: m.timestamp,
+        }));
+      wipeE2eeSession();
+      socketRef.current?.emit('chat:report', {
+        reason,
+        reportSnippets: reportSnippets.length > 0 ? reportSnippets : undefined,
+      });
       setReportModalOpen(false);
       enterMatchmaking();
     },
-    [enterMatchmaking],
+    [enterMatchmaking, wipeE2eeSession],
   );
 
   const handleOpenToolkit = useCallback((tab: ToolkitTab = 'cgpa') => {
@@ -1789,6 +2263,7 @@ export default function App() {
             messages={messages}
             strangerTyping={strangerTyping}
             strangerDisconnected={strangerDisconnected}
+            e2eeSession={e2eeSession}
             disconnectNotice={disconnectNotice}
             chatError={chatError}
             onDismissError={() => setChatError(null)}

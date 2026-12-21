@@ -32,9 +32,20 @@ export function reconcileIncomingMessage(
     existing.deliveryStatus,
     incoming.deliveryStatus,
   );
+  const preserveEncryptedLocalText =
+    incoming.encrypted === true &&
+    incoming.sender === 'you' &&
+    incoming.text === '' &&
+    existing.text.length > 0;
+
   const updated: ChatMessage = {
     ...existing,
     ...incoming,
+    text: preserveEncryptedLocalText ? existing.text : incoming.text,
+    replyTo:
+      preserveEncryptedLocalText && !incoming.replyTo
+        ? existing.replyTo
+        : incoming.replyTo ?? existing.replyTo,
     deliveryStatus: mergedStatus,
   };
   const next = messages.slice();

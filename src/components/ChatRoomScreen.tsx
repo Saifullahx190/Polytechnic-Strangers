@@ -62,6 +62,7 @@ import {
   type VibeStampId,
 } from '../shared/chemistry';
 import type { SketchStroke } from '../shared/sketchpad';
+import type { E2eeSessionView } from '../shared/e2ee';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import {
   getLatestSeenMessageId,
@@ -108,6 +109,7 @@ interface ChatRoomScreenProps {
   messages: ChatMessage[];
   strangerTyping: boolean;
   strangerDisconnected: boolean;
+  e2eeSession: E2eeSessionView;
   disconnectNotice: string | null;
   chatError: string | null;
   onDismissError: () => void;
@@ -184,6 +186,7 @@ export function ChatRoomScreen({
   messages,
   strangerTyping,
   strangerDisconnected,
+  e2eeSession,
   disconnectNotice,
   chatError,
   onDismissError,
@@ -255,6 +258,7 @@ export function ChatRoomScreen({
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
   const [confirmNext, setConfirmNext] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [e2eePopoverOpen, setE2eePopoverOpen] = useState(false);
   const [stampsTrayOpen, setStampsTrayOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -265,6 +269,7 @@ export function ChatRoomScreen({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const e2eePopoverRef = useRef<HTMLDivElement | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const isTypingRef = useRef(false);
   const lastMarkedSeenIdRef = useRef<string | null>(null);
@@ -299,7 +304,31 @@ export function ChatRoomScreen({
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
+    setE2eePopoverOpen(false);
   }, [matchInfo.roomId]);
+
+  useEffect(() => {
+    if (!e2eePopoverOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (
+        e2eePopoverRef.current &&
+        !e2eePopoverRef.current.contains(e.target as Node)
+      ) {
+        setE2eePopoverOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setE2eePopoverOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', handleMouseDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', handleMouseDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [e2eePopoverOpen]);
 
   const latestSeenMessageId = getLatestSeenMessageId(messages);
   const latestStrangerMessageId = getLatestStrangerMessageId(messages);
@@ -590,9 +619,142 @@ export function ChatRoomScreen({
                 <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-50 leading-tight truncate">
                   {matchInfo.isDirectChat ? s.friend : s.stranger}
                 </p>
+
+                {/* Browser-Native E2EE Verified Badge & Zero-Knowledge Popover */}
+                {!strangerDisconnected && e2eeSession.status !== 'idle' && (
+                  <div className="relative shrink-0" ref={e2eePopoverRef}>
+                    <button
+                      type="button"
+                      data-testid="e2ee-badge"
+                      data-e2ee-status={e2eeSession.status}
+                      aria-expanded={e2eePopoverOpen}
+                      aria-haspopup="dialog"
+                      aria-label={
+                        e2eeSession.status === 'active'
+                          ? 'End-to-End Encrypted session verified'
+                          : e2eeSession.status === 'negotiating'
+                            ? 'Negotiating End-to-End Encryption'
+                            : 'Standard TLS transport details'
+                      }
+                      onClick={() => setE2eePopoverOpen((prev) => !prev)}
+                      className={`min-h-[28px] px-2 py-0.5 rounded-full border text-[10px] sm:text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                        e2eeSession.status === 'active'
+                          ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18'
+                          : e2eeSession.status === 'negotiating'
+                            ? 'border-teal-500/35 bg-teal-500/10 text-teal-700 dark:text-teal-300'
+                            : 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                      }`}
+                    >
+                      <Lock className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
+                      <span className="sm:hidden">
+                        {e2eeSession.status === 'active'
+                          ? 'E2E'
+                          : e2eeSession.status === 'negotiating'
+                            ? '…'
+                            : 'TLS'}
+                      </span>
+                      <span className="hidden sm:inline">
+                        {e2eeSession.status === 'active'
+                          ? 'E2E Encrypted'
+                          : e2eeSession.status === 'negotiating'
+                            ? 'Securing…'
+                            : 'Standard TLS'}
+                      </span>
+                    </button>
+
+                    {e2eePopoverOpen && (
+                      <div
+                        role="dialog"
+                        data-testid="e2ee-popover"
+                        aria-label="End-to-End Encryption details"
+                        className="fixed sm:absolute left-3 sm:left-0 top-[62px] sm:top-full sm:mt-2 z-50 w-[min(20.5rem,calc(100vw-1.5rem))] rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl p-3.5 space-y-2.5 text-left"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 ${
+                                e2eeSession.status === 'active'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-zinc-900 dark:text-zinc-50 leading-tight">
+                                {e2eeSession.status === 'active'
+                                  ? lang === 'bn'
+                                    ? '🔒 এন্ড-টু-এন্ড এনক্রিপ্টেড (যাচাইকৃত)'
+                                    : '🔒 E2E Encrypted (Verified)'
+                                  : e2eeSession.status === 'negotiating'
+                                    ? lang === 'bn'
+                                      ? 'সেশন কী তৈরি হচ্ছে…'
+                                      : 'Deriving Ephemeral Keys…'
+                                    : lang === 'bn'
+                                      ? 'স্ট্যান্ডার্ড TLS মোড'
+                                      : 'Standard TLS Mode'}
+                              </p>
+                              <p className="text-[10px] font-mono text-zinc-500 dark:text-zinc-400">
+                                {e2eeSession.status === 'fallback'
+                                  ? 'Web Crypto subtle unavailable'
+                                  : 'ECDH P-256 · HKDF · AES-256-GCM'}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setE2eePopoverOpen(false)}
+                            aria-label="Close encryption details"
+                            className="min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 cursor-pointer shrink-0"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        {e2eeSession.status === 'active' &&
+                          e2eeSession.fingerprint && (
+                            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/8 dark:bg-emerald-500/10 px-3 py-2 space-y-0.5">
+                              <p className="text-[10px] uppercase tracking-wider font-semibold text-emerald-800 dark:text-emerald-300">
+                                {lang === 'bn'
+                                  ? 'সেশন ফিঙ্গারপ্রিন্ট (দুই পাশে একই)'
+                                  : 'Session Fingerprint (Identical on both devices)'}
+                              </p>
+                              <p
+                                data-testid="e2ee-fingerprint"
+                                className="text-xs font-mono font-bold tracking-wider text-zinc-900 dark:text-zinc-50 select-all"
+                              >
+                                {e2eeSession.fingerprint}
+                              </p>
+                            </div>
+                          )}
+
+                        {e2eeSession.status === 'fallback' ? (
+                          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                            {e2eeSession.fallbackReason ??
+                              'Using standard encrypted WebSocket transport.'}
+                          </p>
+                        ) : (
+                          <div className="space-y-1.5 text-[11px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+                            <p>
+                              {lang === 'bn'
+                                ? 'আপনার ব্রাউজারেই অস্থায়ী গোপন সেশন কী (ECDH P-256 + AES-256-GCM) তৈরি হয়। প্রতিটি মেসেজ নতুন ৯৬-বিট IV দিয়ে এনক্রিপ্ট হয় — সার্ভার শুধু এনক্রিপ্টেড সাইফারটেক্সট রিলে করে এবং Next বা ডিসকানেক্ট করলেই কী সাথে সাথে মুছে যায়।'
+                                : 'Ephemeral zero-knowledge session keys are derived exclusively in browser memory using Web Crypto (ECDH P-256 + AES-256-GCM). Every message uses a fresh 96-bit IV, the server only relays ciphertext, and keys are wiped instantly on Next or disconnect.'}
+                            </p>
+                            <p className="text-[10.5px] text-zinc-500 dark:text-zinc-400 border-t border-zinc-100 dark:border-zinc-800 pt-1.5">
+                              {lang === 'bn'
+                                ? 'Zero-knowledge browser keys · Wiped on Next/disconnect · Safety filter & report snippets remain active.'
+                                : 'জিরো-নলেজ ব্রাউজার এনক্রিপশন · Next করলেই কী মুছে যাবে · সেফটি ফিল্টার ও রিপোর্ট সক্রিয়।'}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {sessionDepartment !== 'Any Department' && (
                   <span
-                    className={`hidden sm:inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${sessionAccent.accentText}`}
+                    className={`hidden md:inline-flex items-center gap-1 text-[11px] font-semibold shrink-0 ${sessionAccent.accentText}`}
                   >
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${sessionAccent.swatchClass}`}
@@ -604,7 +766,7 @@ export function ChatRoomScreen({
                 {isNightOwl && (
                   <span
                     data-testid="chat-night-owl-badge"
-                    className="hidden md:inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 shrink-0"
+                    className="hidden lg:inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300 shrink-0"
                   >
                     <span aria-hidden="true">🌙</span>
                     <span>{s.nightOwlStatus}</span>
