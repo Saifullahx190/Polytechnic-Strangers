@@ -206,13 +206,13 @@ test('prioritizes candidate with more shared interests', () => {
   }
 });
 
-test('contains all 8 Bangladesh divisions and 50+ institutes including Private/Other', () => {
+test('contains all 8 Bangladesh divisions and 110+ Govt & Private institutes including Private/Other', () => {
   assert.equal(INSTITUTE_DIVISIONS.length, 8);
   const totalInstitutes = INSTITUTE_DIVISIONS.reduce(
     (sum, g) => sum + g.institutes.length,
     0,
   );
-  assert.equal(totalInstitutes, 50);
+  assert.ok(totalInstitutes >= 110);
   assert.equal(OTHER_INSTITUTE, 'Private / Other Polytechnic Institute');
 });
 

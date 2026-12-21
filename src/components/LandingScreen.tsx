@@ -820,6 +820,7 @@ export function LandingScreen({
                 onChange={(institute) =>
                   onChangePreferences({ ...preferences, institute })
                 }
+                lang={lang}
                 helperText={
                   needsInstituteHint
                     ? 'Pick your institute to prioritize same-campus peers (falls back to anyone after 5s).'

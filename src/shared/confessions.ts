@@ -1,4 +1,4 @@
-import { ANY_INSTITUTE, isValidInstitute } from './institutes.ts';
+import { ANY_INSTITUTE, sanitizeInstituteName } from './institutes.ts';
 import { DEPARTMENTS, type Department } from './constants.ts';
 import { stripControlAndBidi } from './validation.ts';
 
@@ -142,10 +142,7 @@ export function isValidConfessionReaction(
 }
 
 export function sanitizeConfessionInstitute(raw: unknown): string {
-  if (typeof raw !== 'string') return ANY_INSTITUTE;
-  const trimmed = stripControlAndBidi(raw, false).trim();
-  if (!trimmed || trimmed === ANY_INSTITUTE) return ANY_INSTITUTE;
-  return isValidInstitute(trimmed) ? trimmed : ANY_INSTITUTE;
+  return sanitizeInstituteName(raw);
 }
 
 export function sanitizeConfessionDepartment(raw: unknown): Department | null {

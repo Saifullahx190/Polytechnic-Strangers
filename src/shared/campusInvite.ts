@@ -2,7 +2,9 @@ import type { ChatMode } from './constants.ts';
 import {
   ALL_INSTITUTES,
   ANY_INSTITUTE,
+  isListedInstitute,
   isValidInstitute,
+  validateCustomInstituteName,
 } from './institutes.ts';
 
 /**
@@ -43,7 +45,7 @@ export interface ParsedCampusInvite {
 }
 
 /**
- * Safely parses ?inst=<slug>&mode=<adda|study> from a URL query string.
+ * Safely parses ?inst=<slug>&mode=<adda|study> (or validated ?customInst=<name>) from a URL query string.
  * Unknown or malformed values are ignored cleanly without throwing.
  */
 export function parseCampusInviteParams(search: string): ParsedCampusInvite {
@@ -53,8 +55,17 @@ export function parseCampusInviteParams(search: string): ParsedCampusInvite {
   try {
     const params = new URLSearchParams(search);
     const rawInst = params.get('inst');
+    const rawCustomInst = params.get('customInst');
     const rawMode = params.get('mode')?.trim().toLowerCase() ?? '';
-    const institute = resolveInstituteBySlug(rawInst);
+
+    let institute = resolveInstituteBySlug(rawInst);
+    if (!institute && rawCustomInst) {
+      const validated = validateCustomInstituteName(rawCustomInst);
+      if (validated.ok) {
+        institute = validated.cleaned;
+      }
+    }
+
     const chatMode: ChatMode | null =
       rawMode === 'study' ? 'study' : rawMode === 'adda' ? 'adda' : null;
     return { institute, chatMode };
@@ -65,6 +76,7 @@ export function parseCampusInviteParams(search: string): ParsedCampusInvite {
 
 /**
  * Builds a clean shareable campus invite URL (e.g., https://polytechnicstrangers.bd/?inst=dhaka-polytechnic-institute&mode=study).
+ * Supports all 120+ listed Govt & Private Polytechnics via ?inst=<slug> and validated custom Private Polytechnics via ?customInst=.
  * Returns null if institute is Any Polytechnic or invalid.
  */
 export function buildCampusInviteUrl(
@@ -75,12 +87,20 @@ export function buildCampusInviteUrl(
   if (!isValidInstitute(institute) || institute === ANY_INSTITUTE) {
     return null;
   }
-  const slug = slugifyInstitute(institute);
-  if (!slug) return null;
 
   const cleanOrigin = origin.replace(/\/+$/, '');
   const params = new URLSearchParams();
-  params.set('inst', slug);
+
+  if (isListedInstitute(institute)) {
+    const slug = slugifyInstitute(institute);
+    if (!slug) return null;
+    params.set('inst', slug);
+  } else {
+    const validated = validateCustomInstituteName(institute);
+    if (!validated.ok) return null;
+    params.set('customInst', validated.cleaned);
+  }
+
   if (chatMode === 'study' || chatMode === 'adda') {
     params.set('mode', chatMode);
   }

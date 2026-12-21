@@ -748,6 +748,8 @@ export function BtebToolkitScreen({
                 <InstituteSelector
                   value={cardInstitute}
                   onChange={setCardInstitute}
+                  lang={lang}
+                  triggerTestId="cgpa-institute-selector"
                 />
 
                 <label className="block space-y-1">
@@ -869,12 +871,14 @@ export function BtebToolkitScreen({
                 )}
               </div>
 
-              {/* Institute Selector (50+ Polytechnics) */}
+              {/* Institute Selector (120+ Govt & Private Polytechnics + Custom) */}
               <InstituteSelector
                 value={flexConfig.institute}
                 onChange={(institute) =>
                   setFlexConfig((prev) => ({ ...prev, institute }))
                 }
+                lang={lang}
+                triggerTestId="flex-institute-selector"
               />
 
               {/* Department + Shift */}

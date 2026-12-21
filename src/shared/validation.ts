@@ -16,7 +16,7 @@ import {
   type QuickReaction,
   type Shift,
 } from './constants.ts';
-import { ANY_INSTITUTE, isValidInstitute } from './institutes.ts';
+import { ANY_INSTITUTE, sanitizeInstituteName } from './institutes.ts';
 
 export function sanitizePreferences(input: unknown): MatchPreferences {
   if (!input || typeof input !== 'object') {
@@ -37,9 +37,7 @@ export function sanitizePreferences(input: unknown): MatchPreferences {
       ? (raw.matchMode as MatchMode)
       : 'any';
 
-  const institute: string = isValidInstitute(raw.institute)
-    ? raw.institute
-    : ANY_INSTITUTE;
+  const institute: string = sanitizeInstituteName(raw.institute);
 
   const department: Department =
     typeof raw.department === 'string' &&

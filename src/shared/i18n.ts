@@ -221,7 +221,7 @@ const EN_STRINGS: UiStrings = {
   connecting: 'Connecting…',
   heroTagline: 'Talk to a random Polytechnic student — No signup, zero history.',
   heroSubtitle:
-    'Instant 1-on-1 text adda with Diploma Engineering peers across 50+ institutes in Bangladesh. Chat freely in English, Banglish, or বাংলা — everything vanishes the moment you leave.',
+    'Instant 1-on-1 text adda with Diploma Engineering peers across 120+ Govt & Private institutes in Bangladesh. Chat freely in English, Banglish, or বাংলা — everything vanishes the moment you leave.',
   campusPulseTitle: 'Live Campus Pulse',
   activeNowLabel: 'Active Now:',
   allCampuses: 'All Polytechnic Campuses',
@@ -433,7 +433,7 @@ const BN_STRINGS: UiStrings = {
   connecting: 'যুক্ত হচ্ছে…',
   heroTagline: 'যেকোনো পলিটেকনিক শিক্ষার্থীর সাথে আড্ডা — কোনো সাইনআপ নেই, কোনো হিস্ট্রি নেই।',
   heroSubtitle:
-    'বাংলাদেশের ৫০+ পলিটেকনিক ইনস্টিটিউটের ডিপ্লোমা ইঞ্জিনিয়ারিং শিক্ষার্থীদের সাথে তাৎক্ষণিক ১-অন-১ টেক্সট আড্ডা। লিভ করলেই চ্যাট মুছে যাবে।',
+    'বাংলাদেশের ১২০+ সরকারি ও বেসরকারি পলিটেকনিক ইনস্টিটিউটের ডিপ্লোমা ইঞ্জিনিয়ারিং শিক্ষার্থীদের সাথে তাৎক্ষণিক ১-অন-১ টেক্সট আড্ডা। লিভ করলেই চ্যাট মুছে যাবে।',
   campusPulseTitle: 'লাইভ ক্যাম্পাস পালস',
   activeNowLabel: 'এখন সক্রিয়:',
   allCampuses: 'সব পলিটেকনিক ক্যাম্পাস',

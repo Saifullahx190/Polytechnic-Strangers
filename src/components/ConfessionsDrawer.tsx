@@ -30,6 +30,7 @@ import { getShortDepartmentName } from '../shared/departmentTheme';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 import { TurnstileWidget } from './TurnstileWidget';
+import { InstituteSelector } from './InstituteSelector';
 
 const REACTIONS_STORAGE_KEY = 'ps_confession_reactions_v1';
 const REPORTED_STORAGE_KEY = 'ps_confession_reported_v1';
@@ -405,27 +406,14 @@ export function ConfessionsDrawer({
 
               {/* Institute + Optional Department Selectors */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <label className="space-y-1 block min-w-0">
-                  <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                    Institute
-                  </span>
-                  <select
-                    aria-label="Confession Institute"
-                    data-testid="confession-institute-select"
-                    value={institute}
-                    onChange={(e) => setInstitute(e.target.value)}
-                    className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 px-3 text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-teal-600"
-                  >
-                    <option value={ANY_INSTITUTE}>{s.anyPolytechnic}</option>
-                    {ALL_INSTITUTES.filter((inst) => inst !== ANY_INSTITUTE).map(
-                      (inst) => (
-                        <option key={inst} value={inst}>
-                          {inst}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
+                <InstituteSelector
+                  value={institute}
+                  onChange={setInstitute}
+                  lang={lang}
+                  compact
+                  label={lang === 'bn' ? 'ইনস্টিটিউট' : 'Institute'}
+                  triggerTestId="confession-institute-select"
+                />
 
                 <label className="space-y-1 block min-w-0">
                   <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
@@ -525,6 +513,21 @@ export function ConfessionsDrawer({
                 className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 text-xs sm:text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-teal-600"
               >
                 <option value={ANY_INSTITUTE}>{s.allCampuses}</option>
+                {Array.from(
+                  new Set(
+                    confessions
+                      .map((item) => item.institute)
+                      .filter(
+                        (inst) =>
+                          inst !== ANY_INSTITUTE &&
+                          !ALL_INSTITUTES.includes(inst),
+                      ),
+                  ),
+                ).map((customInst) => (
+                  <option key={`custom-${customInst}`} value={customInst}>
+                    {customInst} (Private)
+                  </option>
+                ))}
                 {ALL_INSTITUTES.filter((inst) => inst !== ANY_INSTITUTE).map(
                   (inst) => (
                     <option key={inst} value={inst}>

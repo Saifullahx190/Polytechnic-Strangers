@@ -11,6 +11,14 @@ export function resolveChatMode(prefs: MatchPreferences): ChatMode {
   return prefs.chatMode === 'study' ? 'study' : 'adda';
 }
 
+function sameInstituteName(a: string, b: string): boolean {
+  return (
+    a !== ANY_INSTITUTE &&
+    b !== ANY_INSTITUTE &&
+    a.trim().toLowerCase() === b.trim().toLowerCase()
+  );
+}
+
 export interface QueueEntry {
   socketId: string;
   userToken: string;
@@ -59,10 +67,10 @@ function isExactPairCompatible(
   }
 
   if (a.matchMode === 'same_institute' && a.institute !== ANY_INSTITUTE) {
-    if (b.institute !== a.institute) return false;
+    if (!sameInstituteName(a.institute, b.institute)) return false;
   }
   if (b.matchMode === 'same_institute' && b.institute !== ANY_INSTITUTE) {
-    if (a.institute !== b.institute) return false;
+    if (!sameInstituteName(a.institute, b.institute)) return false;
   }
 
   if (a.matchMode === 'same_department' && a.department !== 'Any Department') {
@@ -95,10 +103,7 @@ export function scorePair(a: QueueEntry, b: QueueEntry): number {
     score += 25;
   }
 
-  if (
-    a.prefs.institute !== ANY_INSTITUTE &&
-    a.prefs.institute === b.prefs.institute
-  ) {
+  if (sameInstituteName(a.prefs.institute, b.prefs.institute)) {
     score += 20;
   }
 
@@ -161,10 +166,12 @@ export function buildMatchInfo(
     self.department !== 'Any Department' && self.department === peer.department
       ? self.department
       : null;
-  const matchedInstitute: string | null =
-    self.institute !== ANY_INSTITUTE && self.institute === peer.institute
-      ? self.institute
-      : null;
+  const matchedInstitute: string | null = sameInstituteName(
+    self.institute,
+    peer.institute,
+  )
+    ? self.institute
+    : null;
 
   const userNeededFallback =
     !isDirectChat &&
