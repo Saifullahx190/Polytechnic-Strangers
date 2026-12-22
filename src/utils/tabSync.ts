@@ -18,6 +18,10 @@ import type { FriendRecord } from '../shared/constants';
 import type { UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 import { sanitizeFriendsList } from './localVault';
+import {
+  sanitizeAddaPassport,
+  type AddaPassportData,
+} from '../shared/addaPassport';
 
 export const TAB_SYNC_CHANNEL_NAME = 'ps_tab_sync_v1';
 
@@ -55,6 +59,12 @@ export type TabSyncMessage =
     }
   | {
       type: 'queue_ping';
+      senderId: string;
+      sentAt: number;
+    }
+  | {
+      type: 'passport_updated';
+      passport: AddaPassportData;
       senderId: string;
       sentAt: number;
     };
@@ -120,6 +130,17 @@ export function parseTabSyncMessage(raw: unknown): TabSyncMessage | null {
 
     case 'queue_ping':
       return { type: 'queue_ping', senderId: obj.senderId, sentAt };
+
+    case 'passport_updated':
+      if (!obj.passport || typeof obj.passport !== 'object' || Array.isArray(obj.passport)) {
+        return null;
+      }
+      return {
+        type: 'passport_updated',
+        passport: sanitizeAddaPassport(obj.passport),
+        senderId: obj.senderId,
+        sentAt,
+      };
 
     default:
       return null;
@@ -238,6 +259,15 @@ export class TabSyncClient {
   broadcastQueuePing(): boolean {
     return this.post({
       type: 'queue_ping',
+      senderId: this.tabId,
+      sentAt: Date.now(),
+    });
+  }
+
+  broadcastPassportUpdated(passport: AddaPassportData): boolean {
+    return this.post({
+      type: 'passport_updated',
+      passport: sanitizeAddaPassport(passport),
       senderId: this.tabId,
       sentAt: Date.now(),
     });

@@ -20,6 +20,15 @@ import {
 import { sanitizeNickname, stripControlAndBidi } from '../shared/validation';
 import type { ProbidhanYear } from '../shared/btebToolkit';
 import type { BtebExam, BtebRegulation, BtebSemester } from '../shared/btebResults';
+import {
+  recordArcadeWin,
+  recordDailyVisit,
+  recordPeacefulChat,
+  sanitizeAddaPassport,
+  selectStoryCardAccent,
+  type AddaPassportData,
+  type StoryCardBorderAccentId,
+} from '../shared/addaPassport';
 
 export const LOCAL_VAULT_DB_NAME = 'ps_local_vault_v1';
 export const LOCAL_VAULT_STORE_NAME = 'kv';
@@ -29,11 +38,13 @@ export const LEGACY_FRIENDS_KEY = 'ps_friends_list';
 export const LEGACY_SAVED_CHATS_KEY = 'ps_saved_chats';
 export const LEGACY_SAVE_QUOTA_KEY = 'ps_save_quota';
 export const TOOLKIT_HISTORY_FALLBACK_KEY = 'ps_toolkit_history_v1';
+export const PASSPORT_FALLBACK_KEY = 'ps_adda_passport_v1';
 
 const VAULT_KEY_FRIENDS = 'friends';
 const VAULT_KEY_SAVED_CHATS = 'saved_chats';
 const VAULT_KEY_SAVE_QUOTA = 'save_quota';
 const VAULT_KEY_TOOLKIT_HISTORY = 'toolkit_history';
+const VAULT_KEY_PASSPORT = 'adda_passport';
 const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
 
 export const MAX_TOOLKIT_RESULT_HISTORY = 10;
@@ -633,6 +644,58 @@ export class LocalVaultClient {
       false,
     );
     return next;
+  }
+
+  async loadPassport(): Promise<AddaPassportData> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_PASSPORT,
+      PASSPORT_FALLBACK_KEY,
+    );
+    return sanitizeAddaPassport(raw);
+  }
+
+  async savePassport(passport: AddaPassportData): Promise<AddaPassportData> {
+    const clean = sanitizeAddaPassport(passport);
+    await this.writeValue(VAULT_KEY_PASSPORT, PASSPORT_FALLBACK_KEY, clean, false);
+    return clean;
+  }
+
+  async recordPassportVisit(now = Date.now()): Promise<{
+    passport: AddaPassportData;
+    changed: boolean;
+  }> {
+    const existing = await this.loadPassport();
+    const { next, changed } = recordDailyVisit(existing, now);
+    if (changed) {
+      await this.writeValue(VAULT_KEY_PASSPORT, PASSPORT_FALLBACK_KEY, next, false);
+    }
+    return { passport: next, changed };
+  }
+
+  async recordPassportPeacefulChat(now = Date.now()): Promise<AddaPassportData> {
+    const existing = await this.loadPassport();
+    const next = recordPeacefulChat(existing, now);
+    await this.writeValue(VAULT_KEY_PASSPORT, PASSPORT_FALLBACK_KEY, next, false);
+    return next;
+  }
+
+  async recordPassportArcadeWin(now = Date.now()): Promise<AddaPassportData> {
+    const existing = await this.loadPassport();
+    const next = recordArcadeWin(existing, now);
+    await this.writeValue(VAULT_KEY_PASSPORT, PASSPORT_FALLBACK_KEY, next, false);
+    return next;
+  }
+
+  async selectPassportAccent(
+    accentId: StoryCardBorderAccentId,
+    now = Date.now(),
+  ): Promise<{ passport: AddaPassportData; applied: boolean }> {
+    const existing = await this.loadPassport();
+    const { next, applied } = selectStoryCardAccent(existing, accentId, now);
+    if (applied) {
+      await this.writeValue(VAULT_KEY_PASSPORT, PASSPORT_FALLBACK_KEY, next, false);
+    }
+    return { passport: next, applied };
   }
 }
 

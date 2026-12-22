@@ -1,6 +1,10 @@
 import { computeChemistryState } from '../shared/chemistry.ts';
 import type { ChatMode } from '../shared/constants.ts';
 import { stripControlAndBidi } from '../shared/validation.ts';
+import {
+  getStoryCardBorderAccentMeta,
+  type StoryCardBorderAccentId,
+} from '../shared/addaPassport.ts';
 
 export interface StoryCardMetrics {
   durationMs: number;
@@ -10,6 +14,7 @@ export interface StoryCardMetrics {
   chatMode: ChatMode;
   departmentLabel: string | null;
   accentHex?: string;
+  borderAccent?: StoryCardBorderAccentId;
   highestStreakRank?: {
     emoji: string;
     labelEn: string;
@@ -41,6 +46,7 @@ export interface NormalizedStoryCardSummary {
   modeLabel: string;
   departmentBadge: string | null;
   accentHex: string;
+  borderAccent: StoryCardBorderAccentId;
   streakRankLabel: string | null;
 }
 
@@ -94,6 +100,7 @@ export function buildStoryCardSummary(
       metrics.chatMode === 'study' ? 'STUDY / DUET MODE' : 'ADDA MODE',
     departmentBadge: cleanDept || null,
     accentHex: metrics.accentHex || '#14b8a6',
+    borderAccent: metrics.borderAccent ?? 'emerald_classic',
     streakRankLabel,
   };
 }
@@ -149,10 +156,12 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle ambient teal/cyan blueprint radial glows
+  const borderMeta = getStoryCardBorderAccentMeta(summary.borderAccent);
+
+  // Subtle ambient blueprint radial glow tinted by selected Passport border accent
   const topGlow = ctx.createRadialGradient(W * 0.5, 480, 40, W * 0.5, 480, 560);
-  topGlow.addColorStop(0, 'rgba(20, 184, 166, 0.22)');
-  topGlow.addColorStop(0.6, 'rgba(6, 182, 212, 0.06)');
+  topGlow.addColorStop(0, borderMeta.glowTopRgba);
+  topGlow.addColorStop(0.6, borderMeta.glowMidRgba);
   topGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = topGlow;
   ctx.fillRect(0, 0, W, H);
@@ -165,15 +174,28 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
     }
   }
 
-  // Outer blueprint technical frame with corner crosshairs
+  // Outer blueprint technical frame with Passport border accent
   const framePad = 56;
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = borderMeta.frameStroke;
+  ctx.lineWidth = 3;
   drawRoundedRect(ctx, framePad, framePad, W - framePad * 2, H - framePad * 2, 36);
   ctx.stroke();
 
+  // Inner subtle precision hairline border
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.lineWidth = 1;
+  drawRoundedRect(
+    ctx,
+    framePad + 12,
+    framePad + 12,
+    W - (framePad + 12) * 2,
+    H - (framePad + 12) * 2,
+    28,
+  );
+  ctx.stroke();
+
   // Corner CAD ticks
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
+  ctx.strokeStyle = borderMeta.cornerStroke;
   ctx.lineWidth = 3;
   const tick = 22;
   const corners = [
@@ -193,9 +215,13 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
 
   // 2. Top Blueprint Header
   ctx.textAlign = 'center';
-  ctx.fillStyle = '#2dd4bf';
+  ctx.fillStyle = borderMeta.headerTextHex;
   ctx.font = `700 24px ${monoFont}`;
-  ctx.fillText('POLYTECHNIC STRANGERS · SESSION BLUEPRINT', W / 2, 170);
+  ctx.fillText(
+    `POLYTECHNIC STRANGERS · ${borderMeta.footerLabel}`,
+    W / 2,
+    170,
+  );
 
   ctx.fillStyle = '#f4f4f5';
   ctx.font = `800 58px ${displayFont}`;
@@ -208,13 +234,13 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
   ctx.font = `600 24px ${monoFont}`;
   const badgeW = Math.min(760, Math.ceil(ctx.measureText(badgeText).width + 64));
   drawRoundedRect(ctx, (W - badgeW) / 2, 290, badgeW, 56, 28);
-  ctx.fillStyle = 'rgba(20, 184, 166, 0.14)';
+  ctx.fillStyle = borderMeta.badgeFill;
   ctx.fill();
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.45)';
+  ctx.strokeStyle = borderMeta.badgeStroke;
   ctx.lineWidth = 2;
   ctx.stroke();
 
-  ctx.fillStyle = '#99f6e4';
+  ctx.fillStyle = borderMeta.badgeTextHex;
   ctx.fillText(badgeText, W / 2, 327);
 
   // 3. Center Adda Chemistry Arc Gauge
@@ -238,9 +264,9 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
     ringX + ringR,
     ringY + ringR,
   );
-  arcGrad.addColorStop(0, '#14b8a6');
-  arcGrad.addColorStop(0.55, '#22d3ee');
-  arcGrad.addColorStop(1, '#f59e0b');
+  arcGrad.addColorStop(0, borderMeta.arcStartHex);
+  arcGrad.addColorStop(0.55, borderMeta.arcMidHex);
+  arcGrad.addColorStop(1, borderMeta.arcEndHex);
 
   ctx.beginPath();
   ctx.arc(ringX, ringY, ringR, startAngle, startAngle + sweep);
@@ -259,7 +285,7 @@ export function exportStoryCardPng(metrics: StoryCardMetrics): boolean {
   ctx.font = `800 108px ${monoFont}`;
   ctx.fillText(`${summary.chemistryPct}%`, ringX, ringY + 46);
 
-  ctx.fillStyle = '#5eead4';
+  ctx.fillStyle = borderMeta.headerTextHex;
   ctx.font = `700 30px ${displayFont}`;
   ctx.fillText(summary.chemistryTitle, ringX, ringY + 106);
 

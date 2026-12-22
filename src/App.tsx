@@ -140,6 +140,11 @@ import {
 import { localVault } from './utils/localVault';
 import { TabSyncClient } from './utils/tabSync';
 import {
+  DEFAULT_ADDA_PASSPORT,
+  type AddaPassportData,
+  type StoryCardBorderAccentId,
+} from './shared/addaPassport';
+import {
   fireBackgroundMatchNotification,
   getMatchNotificationPermission,
   loadMatchNotifyPreference,
@@ -678,6 +683,14 @@ export default function App() {
   const sessionStartedAtRef = useRef<number>(Date.now());
   const [sessionStartedAt, setSessionStartedAt] = useState<number>(() => Date.now());
   const sessionGameWinsRef = useRef<number>(0);
+  const peacefulChatAwardedRef = useRef<boolean>(false);
+  const [addaPassport, setAddaPassport] = useState<AddaPassportData>(
+    DEFAULT_ADDA_PASSPORT,
+  );
+  const addaPassportRef = useRef<AddaPassportData>(addaPassport);
+  useEffect(() => {
+    addaPassportRef.current = addaPassport;
+  }, [addaPassport]);
   const messagesRef = useRef<ChatMessage[]>([]);
   const clientSafetyStrikesRef = useRef<number>(0);
   const handleRtcSignalRef = useRef<(raw: unknown) => void>(() => {});
@@ -836,14 +849,15 @@ export default function App() {
     matchNotifyEnabledRef.current = matchNotifyEnabled;
   }, [matchNotifyEnabled]);
 
-  // Hydrate Friends & 24h Saved Chats asynchronously from IndexedDB vault (auto-migrates legacy localStorage)
+  // Hydrate Friends, 24h Saved Chats & Local Adda Passport asynchronously from IndexedDB vault
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [vaultFriends, vaultChats, vaultRemaining] = await Promise.all([
+      const [vaultFriends, vaultChats, vaultRemaining, passportRes] = await Promise.all([
         localVault.loadFriends(),
         localVault.loadSavedChats(),
         localVault.getRemainingDailySaves(),
+        localVault.recordPassportVisit(),
       ]);
       if (!active) return;
       if (vaultFriends.length > 0) {
@@ -852,6 +866,10 @@ export default function App() {
       }
       setSavedChats(vaultChats);
       setRemainingDailySaves(vaultRemaining);
+      setAddaPassport(passportRes.passport);
+      if (passportRes.changed) {
+        tabSyncRef.current?.broadcastPassportUpdated(passportRes.passport);
+      }
     })();
     return () => {
       active = false;
@@ -880,6 +898,8 @@ export default function App() {
           setSavedChats(chats);
           setRemainingDailySaves(remaining);
         });
+      } else if (msg.type === 'passport_updated') {
+        setAddaPassport(msg.passport);
       } else if (msg.type === 'queue_ping') {
         if (screenRef.current === 'matching' || screenRef.current === 'chat') {
           sync.broadcastQueueClaim(screenRef.current);
@@ -1260,6 +1280,7 @@ export default function App() {
       sessionStartedAtRef.current = now;
       setSessionStartedAt(now);
       sessionGameWinsRef.current = 0;
+      peacefulChatAwardedRef.current = false;
       setMatchInfo(nextMatchInfo);
       setMessages([]);
       setMessageCounts({ you: 0, stranger: 0 });
@@ -1889,6 +1910,10 @@ export default function App() {
       ) {
         sessionGameWinsRef.current += 1;
         triggerHaptic('win', hapticsEnabledRef.current);
+        void localVault.recordPassportArcadeWin().then((nextPassport) => {
+          setAddaPassport(nextPassport);
+          tabSyncRef.current?.broadcastPassportUpdated(nextPassport);
+        });
       }
 
       const newlySpunTod =
@@ -2027,6 +2052,18 @@ export default function App() {
               ? 'This chat has been ended.'
               : 'Stranger has disconnected. This conversation has been cleared.',
         );
+        if (
+          payload?.reason !== 'reported' &&
+          payload?.reason !== 'blocked' &&
+          !peacefulChatAwardedRef.current &&
+          messagesRef.current.some((m) => m.sender !== 'system')
+        ) {
+          peacefulChatAwardedRef.current = true;
+          void localVault.recordPassportPeacefulChat().then((nextPassport) => {
+            setAddaPassport(nextPassport);
+            tabSyncRef.current?.broadcastPassportUpdated(nextPassport);
+          });
+        }
         playLeaveSound(soundEnabledRef.current);
       },
     );
@@ -3003,12 +3040,26 @@ export default function App() {
     [],
   );
 
+  const maybeCreditLocalPeacefulChat = useCallback(() => {
+    if (
+      !peacefulChatAwardedRef.current &&
+      messagesRef.current.some((m) => m.sender !== 'system')
+    ) {
+      peacefulChatAwardedRef.current = true;
+      void localVault.recordPassportPeacefulChat().then((nextPassport) => {
+        setAddaPassport(nextPassport);
+        tabSyncRef.current?.broadcastPassportUpdated(nextPassport);
+      });
+    }
+  }, []);
+
   const handleNextStranger = useCallback(() => {
+    maybeCreditLocalPeacefulChat();
     wipeE2eeSession();
     teardownP2p();
     socketRef.current?.emit('chat:leave');
     enterMatchmaking();
-  }, [enterMatchmaking, teardownP2p, wipeE2eeSession]);
+  }, [enterMatchmaking, maybeCreditLocalPeacefulChat, teardownP2p, wipeE2eeSession]);
 
   const handleBlockStranger = useCallback(() => {
     wipeE2eeSession();
@@ -3104,12 +3155,55 @@ export default function App() {
     }
   }, []);
 
+  const handleSelectPassportAccent = useCallback(
+    (accentId: StoryCardBorderAccentId) => {
+      void localVault.selectPassportAccent(accentId).then(({ passport, applied }) => {
+        if (!applied) return;
+        setAddaPassport(passport);
+        tabSyncRef.current?.broadcastPassportUpdated(passport);
+      });
+    },
+    [],
+  );
+
   const handleLeaveToHome = useCallback(() => {
+    maybeCreditLocalPeacefulChat();
     socketRef.current?.emit('chat:leave');
     socketRef.current?.emit('queue:leave');
     resetActiveRoomState(null);
     runViewTransition(() => setScreen('landing'));
-  }, [resetActiveRoomState]);
+  }, [maybeCreditLocalPeacefulChat, resetActiveRoomState]);
+
+  const handlePostChatOpenTong = useCallback(() => {
+    maybeCreditLocalPeacefulChat();
+    socketRef.current?.emit('chat:leave');
+    socketRef.current?.emit('queue:leave');
+    resetActiveRoomState(null);
+    setTongError(null);
+    runViewTransition(() => setScreen('landing'));
+    setTongTopicModalOpen(true);
+  }, [maybeCreditLocalPeacefulChat, resetActiveRoomState]);
+
+  const handlePostChatOpenPoll = useCallback(() => {
+    maybeCreditLocalPeacefulChat();
+    socketRef.current?.emit('chat:leave');
+    socketRef.current?.emit('queue:leave');
+    resetActiveRoomState(null);
+    runViewTransition(() => setScreen('landing'));
+    window.setTimeout(() => {
+      document
+        .getElementById('daily-poll-card')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 120);
+  }, [maybeCreditLocalPeacefulChat, resetActiveRoomState]);
+
+  const handlePostChatOpenToolkit = useCallback(() => {
+    maybeCreditLocalPeacefulChat();
+    socketRef.current?.emit('chat:leave');
+    socketRef.current?.emit('queue:leave');
+    resetActiveRoomState(null);
+    handleOpenToolkit('cgpa');
+  }, [handleOpenToolkit, maybeCreditLocalPeacefulChat, resetActiveRoomState]);
 
   const currentContextLine = useMemo(() => {
     if (!matchInfo) return null;
@@ -3196,6 +3290,7 @@ export default function App() {
           chatMode,
           departmentLabel,
           accentHex: accent.swatchHex,
+          borderAccent: addaPassportRef.current.selectedAccent,
           highestStreakRank: highestStreakRank
             ? {
                 emoji: highestStreakRank.emoji,
@@ -3366,6 +3461,8 @@ export default function App() {
           onToggleHaptics={handleToggleHaptics}
           sponsor={SPONSOR_CONFIG}
           onOpenLegal={handleOpenLegal}
+          passport={addaPassport}
+          onSelectPassportAccent={handleSelectPassportAccent}
         />
       )}
 
@@ -3516,6 +3613,11 @@ export default function App() {
             onOpenLogicLab={handleOpenLogicLab}
             onCollapseLogicLab={() => setLogicLabOpen(false)}
             onChangeLogicLab={handleChangeLogicLab}
+            passport={addaPassport}
+            onSelectPassportAccent={handleSelectPassportAccent}
+            onOpenTongFromPostChat={handlePostChatOpenTong}
+            onOpenPollFromPostChat={handlePostChatOpenPoll}
+            onOpenToolkitFromPostChat={handlePostChatOpenToolkit}
             sponsor={SPONSOR_CONFIG}
           />
         </Suspense>

@@ -4,14 +4,17 @@ import {
   ArrowDown,
   Award,
   Ban,
+  BarChart2,
   Bookmark,
   Building2,
   Check,
   CloudRain,
   Code2,
+  Coffee,
   Cpu,
   Flag,
   Flame,
+  GraduationCap,
   ImageDown,
   Languages,
   LifeBuoy,
@@ -63,6 +66,14 @@ import {
   getAddaStreakRank,
   type AddaStreakRank,
 } from '../shared/championship';
+import {
+  DEFAULT_ADDA_PASSPORT,
+  STORY_CARD_BORDER_ACCENTS,
+  getPassportStreakRank,
+  isStoryCardAccentUnlocked,
+  type AddaPassportData,
+  type StoryCardBorderAccentId,
+} from '../shared/addaPassport';
 import {
   CHEMISTRY_STAMP_UNLOCK_POINTS,
   VIBE_STAMPS,
@@ -260,6 +271,11 @@ interface ChatRoomScreenProps {
   onOpenLogicLab?: () => void;
   onCollapseLogicLab?: () => void;
   onChangeLogicLab?: (next: LogicLabState) => void;
+  passport?: AddaPassportData;
+  onSelectPassportAccent?: (accentId: StoryCardBorderAccentId) => void;
+  onOpenTongFromPostChat?: () => void;
+  onOpenPollFromPostChat?: () => void;
+  onOpenToolkitFromPostChat?: () => void;
   sponsor?: SponsorConfig | null;
 }
 
@@ -375,6 +391,11 @@ export function ChatRoomScreen({
   onOpenLogicLab,
   onCollapseLogicLab,
   onChangeLogicLab,
+  passport = DEFAULT_ADDA_PASSPORT,
+  onSelectPassportAccent,
+  onOpenTongFromPostChat,
+  onOpenPollFromPostChat,
+  onOpenToolkitFromPostChat,
   sponsor = null,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
@@ -1707,7 +1728,7 @@ export function ChatRoomScreen({
               </div>
             )}
 
-            {/* Stranger Disconnected Notice */}
+            {/* High-Converting Post-Chat "One-More-Adda" Studio Action Card */}
             {strangerDisconnected && (() => {
               const inviteTargetInstitute =
                 userInstitute !== ANY_INSTITUTE
@@ -1715,51 +1736,195 @@ export function ChatRoomScreen({
                   : (matchInfo.matchedInstitute ??
                       matchInfo.strangerInstitute ??
                       null);
+              const passportRank = getPassportStreakRank(passport.currentStreak);
               return (
-                <div
+                <section
                   data-testid="stranger-disconnected-notice"
-                  className="animate-bubble-in my-2 mx-auto w-full max-w-md rounded-2xl bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 text-center space-y-3"
+                  aria-label={lang === 'bn' ? 'পরবর্তী পদক্ষেপ' : 'What next'}
+                  className="animate-bubble-in my-3 mx-auto w-full max-w-lg rounded-2xl bg-white/95 dark:bg-[#12161f] border border-zinc-200/90 dark:border-white/[0.1] p-4 sm:p-5 space-y-4 text-left"
                 >
-                  <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                    {disconnectNotice ?? 'Stranger has disconnected.'}
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={onNextStranger}
-                      className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-500 text-white text-sm font-semibold transition-colors cursor-pointer"
-                    >
-                      {s.findNextStranger}
-                    </button>
+                  {/* Calm Header + Local Passport Progress */}
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-50">
+                        {disconnectNotice ??
+                          (lang === 'bn'
+                            ? 'স্ট্রেঞ্জার সংযোগ বিচ্ছিন্ন করেছেন।'
+                            : 'Stranger has disconnected.')}
+                      </p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                        {lang === 'bn'
+                          ? 'এক ট্যাপেই আরেকটি আড্ডা শুরু করো অথবা কার্ড এক্সপোর্ট করো।'
+                          : 'Keep the momentum going with one tap — zero chat logs saved.'}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
+                      <Flame className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {lang === 'bn'
+                          ? `দিন ${passport.currentStreak} · ${passportRank.shortBn}`
+                          : `Day ${passport.currentStreak} · ${passportRank.shortEn}`}
+                      </span>
+                    </span>
+                  </div>
+
+                  {/* Primary Action 1: Next Stranger (Instant Match) */}
+                  <button
+                    type="button"
+                    data-testid="postchat-next-stranger-btn"
+                    onClick={onNextStranger}
+                    className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.99] cursor-pointer"
+                  >
+                    <SkipForward className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>
+                      {lang === 'bn'
+                        ? 'নতুন স্ট্রেঞ্জার (ইনস্ট্যান্ট ম্যাচ)'
+                        : 'Next Stranger (Instant Match)'}
+                    </span>
+                  </button>
+
+                  {/* Story Card Border Accent Picker (uses Passport unlocks) */}
+                  {onSelectPassportAccent && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        {lang === 'bn'
+                          ? '৯:১৬ কার্ড বর্ডার অ্যাক্সেন্ট'
+                          : '9:16 Card border accent'}
+                      </p>
+                      <div
+                        className="grid grid-cols-3 gap-1.5"
+                        role="group"
+                        aria-label={
+                          lang === 'bn'
+                            ? 'কার্ড বর্ডার অ্যাক্সেন্ট বাছাই'
+                            : 'Select Story Card border accent'
+                        }
+                      >
+                        {STORY_CARD_BORDER_ACCENTS.map((accent) => {
+                          const unlocked = isStoryCardAccentUnlocked(passport, accent.id);
+                          const selected = passport.selectedAccent === accent.id;
+                          return (
+                            <button
+                              key={accent.id}
+                              type="button"
+                              disabled={!unlocked}
+                              aria-pressed={selected}
+                              onClick={() => onSelectPassportAccent(accent.id)}
+                              title={
+                                unlocked
+                                  ? lang === 'bn'
+                                    ? accent.nameBn
+                                    : accent.nameEn
+                                  : lang === 'bn'
+                                    ? accent.unlockHintBn
+                                    : accent.unlockHintEn
+                              }
+                              className={`min-h-[44px] sm:min-h-[36px] px-2 py-1.5 rounded-xl border text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors ${
+                                selected
+                                  ? 'border-emerald-500/70 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 font-semibold cursor-pointer'
+                                  : unlocked
+                                    ? 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-white/[0.16] cursor-pointer'
+                                    : 'border-zinc-200/60 dark:border-white/[0.05] bg-zinc-100/60 dark:bg-[#0b0e14]/50 text-zinc-400 dark:text-zinc-600 cursor-not-allowed'
+                              }`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: accent.swatchHex }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">
+                                {lang === 'bn'
+                                  ? accent.nameBn.split(' ')[0]
+                                  : accent.nameEn.split(' ')[0]}
+                              </span>
+                              {!unlocked && (
+                                <Lock className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Actions 2, 3 & 4: Export 9:16 Card, Join Tong Adda, Today's Poll / BTEB Toolkit */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
                       data-testid="export-story-card-postchat-btn"
                       onClick={onExportStoryCard}
-                      className="min-h-[44px] px-3.5 py-2 rounded-xl border border-teal-500/40 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 dark:text-teal-300 text-sm font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                     >
                       <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>{s.storyCardAction}</span>
+                      <span className="truncate">
+                        {lang === 'bn' ? '৯:১৬ আড্ডা কার্ড সেভ' : 'Export 9:16 Adda Card'}
+                      </span>
                     </button>
-                    {inviteTargetInstitute && (
+
+                    <button
+                      type="button"
+                      data-testid="postchat-tong-btn"
+                      onClick={onOpenTongFromPostChat ?? onLeaveToHome}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-stone-50/90 dark:bg-[#191e2a] hover:border-amber-500/50 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <Coffee className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {lang === 'bn' ? 'টং আড্ডা টেবিলে জয়েন' : 'Join a টং আড্ডা Table'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="postchat-poll-btn"
+                      onClick={onOpenPollFromPostChat ?? onLeaveToHome}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-stone-50/90 dark:bg-[#191e2a] hover:border-emerald-500/40 text-zinc-800 dark:text-zinc-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <BarChart2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {lang === 'bn' ? 'আজকের ক্যাম্পাস পোল' : "Today's Campus Poll"}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="postchat-toolkit-btn"
+                      onClick={onOpenToolkitFromPostChat ?? onLeaveToHome}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-stone-50/90 dark:bg-[#191e2a] hover:border-emerald-500/40 text-zinc-800 dark:text-zinc-200 text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <GraduationCap className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                      <span className="truncate">
+                        {lang === 'bn' ? 'BTEB স্টুডেন্ট টুলকিট' : 'BTEB Student Toolkit'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Quiet Footer Row: Optional Campus Invite + Home */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200/75 dark:border-white/[0.07] text-xs">
+                    {inviteTargetInstitute ? (
                       <button
                         type="button"
                         data-testid="invite-campus-postchat-btn"
                         onClick={() => onShareCampusInvite(inviteTargetInstitute)}
-                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:border-teal-500/50 bg-stone-50 dark:bg-zinc-950 text-zinc-800 dark:text-zinc-200 text-sm font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[36px] inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400 hover:underline underline-offset-2 cursor-pointer"
                       >
-                        <Link2 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" aria-hidden="true" />
+                        <Link2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>{s.inviteCampus}</span>
                       </button>
+                    ) : (
+                      <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                        {lang === 'bn' ? 'E2E সেশন নিরাপদে মুছে ফেলা হয়েছে' : 'E2E session cleared safely'}
+                      </span>
                     )}
+
                     <button
                       type="button"
                       onClick={onLeaveToHome}
-                      className="min-h-[44px] px-4 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-700 dark:text-zinc-200 transition-colors cursor-pointer"
+                      className="min-h-[44px] sm:min-h-[36px] px-2 font-medium text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 underline-offset-2 hover:underline cursor-pointer"
                     >
                       {s.home}
                     </button>
                   </div>
-                </div>
+                </section>
               );
             })()}
 

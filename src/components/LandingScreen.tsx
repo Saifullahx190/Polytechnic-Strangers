@@ -45,11 +45,16 @@ import { InstituteSelector } from './InstituteSelector';
 import { TurnstileWidget } from './TurnstileWidget';
 import { CampusVibeTicker } from './CampusVibeTicker';
 import { AmbientActivityTicker } from './AmbientActivityTicker';
+import { AddaPassportPill } from './AddaPassportPill';
 import { CampusChampionshipCard } from './CampusChampionshipCard';
 import { DailyPollCard } from './DailyPollCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BlueprintLazyFallback } from './BlueprintLazyFallback';
 import { getDivisionMeta, type BangladeshDivisionId } from '../shared/divisions';
+import type {
+  AddaPassportData,
+  StoryCardBorderAccentId,
+} from '../shared/addaPassport';
 import {
   LEGAL_PAGE_META,
   LEGAL_PAGE_SLUGS,
@@ -152,6 +157,8 @@ interface LandingScreenProps {
   onToggleHaptics: () => void;
   sponsor?: SponsorConfig | null;
   onOpenLegal: (slug: LegalPageSlug) => void;
+  passport: AddaPassportData;
+  onSelectPassportAccent: (accentId: StoryCardBorderAccentId) => void;
 }
 
 export function LandingScreen({
@@ -210,6 +217,8 @@ export function LandingScreen({
   onToggleHaptics,
   sponsor = null,
   onOpenLegal,
+  passport,
+  onSelectPassportAccent,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
@@ -498,38 +507,46 @@ export function LandingScreen({
           className="rounded-3xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/95 dark:bg-[#12161f] p-4 sm:p-6 lg:p-7"
         >
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-8 items-center">
-            {/* Hero Headline + Live Anonymized Online Pulse */}
+            {/* Hero Headline + Live Anonymized Online Pulse + Local Adda Passport */}
             <div className="lg:col-span-7 space-y-2.5 sm:space-y-3">
-              <div
-                aria-live="polite"
-                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-400"
-              >
-                <span className="inline-flex items-center gap-1.5 font-mono font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  <span
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      isSocketConnected ? 'bg-emerald-500' : 'bg-amber-400'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    {isSocketConnected
-                      ? `${onlineCount} ${s.onlineShort}`
-                      : s.connecting}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  aria-live="polite"
+                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-400 min-w-0"
+                >
+                  <span className="inline-flex items-center gap-1.5 font-mono font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        isSocketConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {isSocketConnected
+                        ? `${onlineCount} ${s.onlineShort}`
+                        : s.connecting}
+                    </span>
                   </span>
-                </span>
-                <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">
-                  ·
-                </span>
-                <span className="truncate">
-                  {campusPulse.topDepartments.length > 0
-                    ? campusPulse.topDepartments
-                        .slice(0, 3)
-                        .map((item) => getShortDepartmentName(item.department))
-                        .join(' · ')
-                    : lang === 'bn'
-                      ? '১২৭+ পলিটেকনিক · E2E সুরক্ষিত'
-                      : '127+ Polytechnics · E2E Encrypted'}
-                </span>
+                  <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">
+                    ·
+                  </span>
+                  <span className="truncate">
+                    {campusPulse.topDepartments.length > 0
+                      ? campusPulse.topDepartments
+                          .slice(0, 3)
+                          .map((item) => getShortDepartmentName(item.department))
+                          .join(' · ')
+                      : lang === 'bn'
+                        ? '১২৭+ পলিটেকনিক · E2E সুরক্ষিত'
+                        : '127+ Polytechnics · E2E Encrypted'}
+                  </span>
+                </div>
+
+                <AddaPassportPill
+                  passport={passport}
+                  lang={lang}
+                  onSelectAccent={onSelectPassportAccent}
+                />
               </div>
 
               <h1
@@ -850,13 +867,15 @@ export function LandingScreen({
             </Suspense>
 
             {/* Daily National Polytechnic Poll (Rotates daily at 00:00 BD Time UTC+6) */}
-            <DailyPollCard
-              poll={dailyPoll}
-              connected={isSocketConnected}
-              lang={lang}
-              pollError={dailyPollError}
-              onVote={onVoteDailyPoll}
-            />
+            <div id="daily-poll-card" className="scroll-mt-20">
+              <DailyPollCard
+                poll={dailyPoll}
+                connected={isSocketConnected}
+                lang={lang}
+                pollError={dailyPollError}
+                onVote={onVoteDailyPoll}
+              />
+            </div>
 
             {/* Quick Access: Your Friends & Saved Chats */}
             <div className="flex flex-wrap items-center gap-2.5">
