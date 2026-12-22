@@ -1,4 +1,4 @@
-import { memo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useRef, useState } from 'react';
 import {
   Award,
   Check,
@@ -19,6 +19,10 @@ import { getVibeStamp, isValidVibeStampId } from '../shared/chemistry';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import { formatMessageTime } from '../shared/validation';
 import type { MessageGroupPosition } from '../shared/messageGrouping';
+
+const LazyVoiceClipBubble = lazy(() =>
+  import('./VoiceClipBubble').then((m) => ({ default: m.VoiceClipBubble })),
+);
 
 interface MessageBubbleProps {
   message: ChatMessage;
@@ -469,6 +473,18 @@ export const MessageBubble = memo(function MessageBubble({
                 )}
               </div>
             </div>
+          ) : message.kind === 'voice' && message.voiceClip ? (
+            <Suspense
+              fallback={
+                <div className="w-[215px] h-11 rounded-lg bg-black/10 dark:bg-white/[0.06] animate-pulse" />
+              }
+            >
+              <LazyVoiceClipBubble
+                clip={message.voiceClip}
+                isYou={isYou}
+                lang={lang}
+              />
+            </Suspense>
           ) : (
             <p>{message.text}</p>
           )}

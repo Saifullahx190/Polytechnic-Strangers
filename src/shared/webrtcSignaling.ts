@@ -9,6 +9,10 @@
 // ---------------------------------------------------------------------------
 
 import { validateSketchStroke, type SketchStroke } from './sketchpad.ts';
+import {
+  validateVoiceClipChunk,
+  type VoiceClipChunkPacket,
+} from './walkieTalkie.ts';
 
 export const RTC_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -16,7 +20,7 @@ export const RTC_STUN_SERVERS: RTCIceServer[] = [
 
 export const MAX_RTC_SDP_BYTES = 16_384;
 export const MAX_RTC_ICE_BYTES = 2_048;
-export const MAX_P2P_PACKET_BYTES = 8_192;
+export const MAX_P2P_PACKET_BYTES = 14_336;
 export const RTC_DATA_CHANNEL_LABEL = 'ps-live-sketch';
 
 export type RtcSignalPayload =
@@ -52,6 +56,10 @@ export type P2pDataPacket =
   | {
       kind: 'ping';
       t: number;
+    }
+  | {
+      kind: 'voice_chunk';
+      chunk: VoiceClipChunkPacket;
     };
 
 /**
@@ -159,6 +167,12 @@ export function parseP2pDataPacket(raw: unknown): P2pDataPacket | null {
   if (obj.kind === 'ping') {
     if (typeof obj.t !== 'number' || !Number.isFinite(obj.t)) return null;
     return { kind: 'ping', t: obj.t };
+  }
+
+  if (obj.kind === 'voice_chunk') {
+    const chunk = validateVoiceClipChunk(obj.chunk);
+    if (!chunk) return null;
+    return { kind: 'voice_chunk', chunk };
   }
 
   return null;

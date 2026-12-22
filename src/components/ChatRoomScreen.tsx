@@ -16,6 +16,7 @@ import {
   Link2,
   Lock,
   LogOut,
+  Mic,
   Moon,
   MoreVertical,
   Send,
@@ -91,6 +92,11 @@ import type {
   ReactionBurstParticle,
 } from '../shared/reactionBursts';
 import type { SponsorConfig } from '../shared/sponsor';
+import {
+  INITIAL_WALKIE_STATE,
+  type VoiceMaskMode,
+  type WalkieTalkieRoomState,
+} from '../shared/walkieTalkie';
 import { CooldownPauseCard } from './CooldownPauseCard';
 
 const LazyMiniGameDrawer = lazy(() =>
@@ -100,6 +106,12 @@ const LazyMiniGameDrawer = lazy(() =>
 );
 
 const LazyPomodoroSprintPanel = lazy(() => import('./PomodoroSprintPanel'));
+
+const LazyWalkieTalkieComposer = lazy(() =>
+  import('./WalkieTalkieComposer').then((m) => ({
+    default: m.WalkieTalkieComposer,
+  })),
+);
 
 export type FriendRequestState =
   | 'idle'
@@ -221,6 +233,14 @@ interface ChatRoomScreenProps {
   onEndPomodoro: () => void;
   burstParticles: readonly ReactionBurstParticle[];
   onSendReactionBurst: (emoji: ReactionBurstEmoji) => void;
+  walkieState?: WalkieTalkieRoomState;
+  onToggleWalkieTalkie?: (enabled: boolean) => void;
+  onSendVoiceClip?: (params: {
+    blob: Blob;
+    durationMs: number;
+    voiceMask: VoiceMaskMode;
+    waveform: number[];
+  }) => Promise<{ ok: true } | { ok: false; error: string }>;
   sponsor?: SponsorConfig | null;
 }
 
@@ -322,6 +342,9 @@ export function ChatRoomScreen({
   onEndPomodoro,
   burstParticles,
   onSendReactionBurst,
+  walkieState = INITIAL_WALKIE_STATE,
+  onToggleWalkieTalkie,
+  onSendVoiceClip,
   sponsor = null,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
@@ -915,6 +938,41 @@ export function ChatRoomScreen({
                             ? 'স্টাডি স্প্রিন্ট (২৫ মিঃ / ৫ মিঃ)'
                             : 'Study Sprint (25m / 5m)'}
                       </span>
+                    </button>
+                  )}
+
+                  {!strangerDisconnected && onToggleWalkieTalkie && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="walkie-menu-toggle-btn"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onToggleWalkieTalkie(!walkieState.youEnabled);
+                      }}
+                      className={`w-full min-h-[44px] px-4 py-2 text-left text-sm flex items-center justify-between gap-2 cursor-pointer ${
+                        walkieState.active
+                          ? 'text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40'
+                          : 'text-zinc-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Mic className="w-4 h-4 text-emerald-500 shrink-0" />
+                        <span className="truncate">
+                          {walkieState.youEnabled
+                            ? lang === 'bn'
+                              ? 'ওয়াকি-টকি বন্ধ করো'
+                              : 'Disable Walkie-Talkie'
+                            : lang === 'bn'
+                              ? 'ওয়াকি-টকি চালু করো (৮ সেঃ)'
+                              : 'Enable Walkie-Talkie'}
+                        </span>
+                      </span>
+                      {walkieState.active && (
+                        <span className="text-[10px] font-mono text-emerald-500 shrink-0">
+                          ON
+                        </span>
+                      )}
                     </button>
                   )}
 
@@ -2050,7 +2108,93 @@ export function ChatRoomScreen({
                 <Flame className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
                 <span>{lang === 'bn' ? 'ভাইব' : 'Vibe'}</span>
               </button>
+
+              {onToggleWalkieTalkie && (
+                <button
+                  type="button"
+                  data-testid="walkie-toolbar-btn"
+                  aria-pressed={walkieState.youEnabled}
+                  onClick={() => onToggleWalkieTalkie(!walkieState.youEnabled)}
+                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    walkieState.active
+                      ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : walkieState.peerEnabled || walkieState.youEnabled
+                        ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                        : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300'
+                  }`}
+                >
+                  <Mic className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                  <span>
+                    {lang === 'bn' ? 'ওয়াকি-টকি' : 'Walkie'}
+                  </span>
+                </button>
+              )}
             </div>
+          )}
+
+          {/* Mutual Opt-In Walkie-Talkie Consent Strip or Active Lazy Hold-to-Talk Composer */}
+          {!strangerDisconnected && onToggleWalkieTalkie && (
+            <>
+              {walkieState.peerEnabled && !walkieState.youEnabled && (
+                <div
+                  data-testid="walkie-invite-banner"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.07] dark:bg-[#121a1a] px-3 py-1.5 text-xs"
+                >
+                  <span className="inline-flex items-center gap-2 text-zinc-800 dark:text-zinc-200 min-w-0">
+                    <Mic className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {lang === 'bn'
+                        ? 'বন্ধু ওয়াকি-টকি চালু করতে চায় (৮ সেঃ অডিও)'
+                        : 'Partner invited Walkie-Talkie (8s ephemeral voice)'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="walkie-accept-btn"
+                    onClick={() => onToggleWalkieTalkie(true)}
+                    className="min-h-[44px] sm:min-h-[34px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    {lang === 'bn' ? 'চালু করো' : 'Enable Walkie-Talkie'}
+                  </button>
+                </div>
+              )}
+
+              {walkieState.youEnabled && !walkieState.peerEnabled && (
+                <div
+                  data-testid="walkie-waiting-banner"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#12161f] px-3 py-1.5 text-xs text-zinc-600 dark:text-zinc-400"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0 truncate">
+                    <Mic className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {lang === 'bn'
+                        ? 'ওয়াকি-টকি অনুরোধ পাঠানো হয়েছে — বন্ধুর সম্মতির অপেক্ষায়…'
+                        : 'Walkie-Talkie requested — waiting for partner to opt in…'}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleWalkieTalkie(false)}
+                    className="min-h-[44px] sm:min-h-[34px] px-2.5 rounded-lg text-xs font-medium text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white cursor-pointer shrink-0 whitespace-nowrap"
+                  >
+                    {lang === 'bn' ? 'বাতিল' : 'Cancel'}
+                  </button>
+                </div>
+              )}
+
+              {walkieState.active && onSendVoiceClip && (
+                <Suspense fallback={null}>
+                  <LazyWalkieTalkieComposer
+                    disabled={inputLocked}
+                    isP2pActive={isP2pActive}
+                    lang={lang}
+                    hapticsEnabled={hapticsEnabled}
+                    onDisableWalkie={() => onToggleWalkieTalkie(false)}
+                    onSendVoiceClip={onSendVoiceClip}
+                  />
+                </Suspense>
+              )}
+            </>
           )}
 
           {/* Slim Worker-Powered 1-Tap Bangla/Banglish Quick-Reply Chips (no-scrollbar) */}

@@ -1,5 +1,6 @@
 import { ANY_INSTITUTE } from './institutes.ts';
 import type { BangladeshDivisionId, DivisionPreference } from './divisions.ts';
+import type { VoiceClipClientData } from './walkieTalkie.ts';
 
 export const DEPARTMENTS = [
   'Any Department',
@@ -122,9 +123,10 @@ export type DeliveryStatus = 'sent' | 'delivered' | 'seen';
 export interface ChatMessage {
   id: string;
   sender: 'you' | 'stranger' | 'system';
-  kind?: 'text' | 'icebreaker' | 'stamp';
+  kind?: 'text' | 'icebreaker' | 'stamp' | 'voice';
   icebreakerCategory?: string;
   stampId?: string;
+  voiceClip?: VoiceClipClientData;
   text: string;
   encrypted?: boolean;
   ciphertext?: string;

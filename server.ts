@@ -104,6 +104,12 @@ import {
   type ChampionshipAwardReason,
 } from './src/shared/championship.ts';
 import { validateRtcSignalPayload } from './src/shared/webrtcSignaling.ts';
+import {
+  VOICE_CLIPS_PER_MINUTE,
+  applyWalkieOptIn,
+  isWalkieMutuallyActive,
+  validateVoiceClipChunk,
+} from './src/shared/walkieTalkie.ts';
 import { DailyPollStore } from './src/shared/dailyPoll.ts';
 import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
@@ -297,6 +303,11 @@ interface EphemeralRoom {
   lastSeenBySocket: Record<string, string | null>;
   e2eePublicKeys: Record<string, E2eePublicJwk | 'unsupported'>;
   p2pActive: boolean;
+  voiceOptIn: Set<string>;
+  activeVoiceTransferBySocket: Record<
+    string,
+    { clipId: string; totalChunks: number; seenChunks: Set<number> } | null
+  >;
   messages: Map<string, StoredMessage>;
   createdAt: number;
 }
@@ -445,6 +456,8 @@ const pollVoteLimiter = new SlidingWindowLimiter(10_000, 4);
 const todSpinLimiter = new SlidingWindowLimiter(3_000, 4);
 const rtcSignalLimiter = new SlidingWindowLimiter(15_000, 45);
 const flexShareLimiter = new SlidingWindowLimiter(60_000, 3);
+const voiceToggleLimiter = new SlidingWindowLimiter(15_000, 8);
+const voiceClipLimiter = new SlidingWindowLimiter(60_000, VOICE_CLIPS_PER_MINUTE);
 
 // Zero-tolerance anti-harassment IP bans, 2-report tracker & private /admin auth
 const ipBanStore = new IpBanStore();
@@ -473,6 +486,8 @@ const allSocketLimiters = [
   todSpinLimiter,
   rtcSignalLimiter,
   flexShareLimiter,
+  voiceToggleLimiter,
+  voiceClipLimiter,
   tongJoinLimiter,
   tongVoteLimiter,
 ];
@@ -1749,6 +1764,8 @@ async function startServer() {
       },
       e2eePublicKeys: {},
       p2pActive: false,
+      voiceOptIn: new Set(),
+      activeVoiceTransferBySocket: {},
       messages: new Map(),
       createdAt: Date.now(),
     };
@@ -1805,6 +1822,8 @@ async function startServer() {
     room.lastSpeakerSocketId = null;
     room.revealRequests.clear();
     room.usedIcebreakers.clear();
+    room.voiceOptIn.clear();
+    room.activeVoiceTransferBySocket = {};
     room.messages.clear();
 
     const peerSocket = io.sockets.sockets.get(peerId);
@@ -4256,6 +4275,114 @@ async function startServer() {
 
       const peerId = getPeerSocketId(room, socket.id);
       io.to(peerId).emit('rtc:signal', validated);
+    });
+
+    // Opt-In Ephemeral Walkie-Talkie Mutual Consent (Strictly OFF by default)
+    socket.on('voice:opt_in', (payload: unknown) => {
+      if (!voiceToggleLimiter.allow(socket.id)) return;
+      if (!isPlainObject(payload) || typeof payload.enabled !== 'boolean') {
+        highShield.recordSignal('malformed_payload');
+        return;
+      }
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const updated = applyWalkieOptIn(
+        room.participants,
+        room.voiceOptIn,
+        socket.id,
+        payload.enabled,
+      );
+      if (!updated) return;
+
+      if (!isWalkieMutuallyActive(room.participants, room.voiceOptIn)) {
+        room.activeVoiceTransferBySocket = {};
+      }
+
+      for (const participantId of room.participants) {
+        io.to(participantId).emit('voice:state', updated[participantId]);
+      }
+    });
+
+    // Strictly size-bounded, rate-limited, zero-storage WebSocket fallback relay for encrypted voice clips
+    socket.on('voice:clip_chunk', (payload: unknown) => {
+      const wsStartedAt = performance.now();
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      // Mutual opt-in MUST be active before relaying any voice clip frames
+      if (!isWalkieMutuallyActive(room.participants, room.voiceOptIn)) {
+        socket.emit('voice:error', {
+          message: 'Both peers must enable Walkie-Talkie before sending voice clips.',
+        });
+        return;
+      }
+
+      const now = Date.now();
+      const clientIp = ipBySocketId.get(socket.id) ?? 'unknown';
+      const activeBan = ipBanStore.getActiveBan(clientIp, now);
+      if (activeBan) {
+        disconnectBannedIp(clientIp, activeBan.reason, activeBan.expiresAt);
+        return;
+      }
+
+      const safetyState = getSafetyState(socket.id, now);
+      if (safetyState.cooldownUntil !== null && now < safetyState.cooldownUntil) {
+        socket.emit('voice:error', {
+          message: 'Voice clips are paused during safety cooldown.',
+        });
+        return;
+      }
+
+      const chunk = validateVoiceClipChunk(payload);
+      if (!chunk) {
+        highShield.recordSignal('malformed_payload', 1, now);
+        socket.emit('voice:error', {
+          message: 'Voice clip exceeds size limit or is invalid.',
+        });
+        return;
+      }
+
+      if (chunk.chunkIndex === 0) {
+        if (!allowWithShield(voiceClipLimiter, socket.id, now)) {
+          socket.emit('voice:error', {
+            message: 'Too many voice clips. Please wait a moment before sending another.',
+          });
+          return;
+        }
+        room.activeVoiceTransferBySocket[socket.id] = {
+          clipId: chunk.clipId,
+          totalChunks: chunk.totalChunks,
+          seenChunks: new Set([0]),
+        };
+      } else {
+        const activeTransfer = room.activeVoiceTransferBySocket[socket.id];
+        if (
+          !activeTransfer ||
+          activeTransfer.clipId !== chunk.clipId ||
+          activeTransfer.totalChunks !== chunk.totalChunks ||
+          activeTransfer.seenChunks.has(chunk.chunkIndex)
+        ) {
+          highShield.recordSignal('malformed_payload', 1, now);
+          return;
+        }
+        activeTransfer.seenChunks.add(chunk.chunkIndex);
+      }
+
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('voice:clip_chunk', chunk);
+
+      const transfer = room.activeVoiceTransferBySocket[socket.id];
+      if (transfer && transfer.seenChunks.size >= transfer.totalChunks) {
+        room.activeVoiceTransferBySocket[socket.id] = null;
+        bumpRoomChemistry(room, 4);
+      }
+
+      wsLatencyBuffer.record(performance.now() - wsStartedAt);
     });
 
     // Live Shared Blueprint Sketchpad (normalized vector strokes only, zero images)

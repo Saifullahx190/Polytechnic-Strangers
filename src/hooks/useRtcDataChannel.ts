@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SketchStroke } from '../shared/sketchpad';
 import {
+  MAX_P2P_PACKET_BYTES,
   parseP2pDataPacket,
   RTC_DATA_CHANNEL_LABEL,
   RTC_STUN_SERVERS,
@@ -8,6 +9,7 @@ import {
   type P2pDataPacket,
   type RtcSignalPayload,
 } from '../shared/webrtcSignaling';
+import type { VoiceClipChunkPacket } from '../shared/walkieTalkie';
 
 interface UseRtcDataChannelOptions {
   /** Active 1-on-1 room ID (null when not in an active matched chat). */
@@ -24,6 +26,8 @@ interface UseRtcDataChannelOptions {
   onRemoteClear: () => void;
   /** Called when a remote live cursor coordinate arrives over the P2P DataChannel. */
   onRemoteCursor: (cursor: { x: number; y: number } | null) => void;
+  /** Called when a validated ephemeral voice clip chunk arrives directly over P2P. */
+  onRemoteVoiceChunk?: (chunk: VoiceClipChunkPacket) => void;
 }
 
 export interface UseRtcDataChannelResult {
@@ -37,6 +41,8 @@ export interface UseRtcDataChannelResult {
   sendClearP2p: () => boolean;
   /** Sends ephemeral live cursor coordinates over P2P (best-effort, zero VPS bandwidth). */
   sendCursorP2p: (cursor: { x: number; y: number } | null) => boolean;
+  /** Attempts to send an encrypted voice clip chunk over P2P DataChannel. */
+  sendVoiceChunkP2p: (chunk: VoiceClipChunkPacket) => boolean;
   /** Immediately closes RTCPeerConnection & RTCDataChannel with zero leaks. */
   teardownP2p: () => void;
 }
@@ -58,6 +64,7 @@ export function useRtcDataChannel({
   onRemoteStroke,
   onRemoteClear,
   onRemoteCursor,
+  onRemoteVoiceChunk,
 }: UseRtcDataChannelOptions): UseRtcDataChannelResult {
   const [isP2pActive, setIsP2pActive] = useState(false);
 
@@ -73,6 +80,7 @@ export function useRtcDataChannel({
   const onRemoteStrokeRef = useRef(onRemoteStroke);
   const onRemoteClearRef = useRef(onRemoteClear);
   const onRemoteCursorRef = useRef(onRemoteCursor);
+  const onRemoteVoiceChunkRef = useRef(onRemoteVoiceChunk);
 
   useEffect(() => {
     emitSignalRef.current = emitSignal;
@@ -86,6 +94,9 @@ export function useRtcDataChannel({
   useEffect(() => {
     onRemoteCursorRef.current = onRemoteCursor;
   }, [onRemoteCursor]);
+  useEffect(() => {
+    onRemoteVoiceChunkRef.current = onRemoteVoiceChunk;
+  }, [onRemoteVoiceChunk]);
 
   const closeConnectionOnly = useCallback(() => {
     if (offerTimeoutRef.current !== null) {
@@ -174,6 +185,8 @@ export function useRtcDataChannel({
         onRemoteClearRef.current();
       } else if (packet.kind === 'cursor') {
         onRemoteCursorRef.current(packet.active ? { x: packet.x, y: packet.y } : null);
+      } else if (packet.kind === 'voice_chunk') {
+        onRemoteVoiceChunkRef.current?.(packet.chunk);
       }
     };
 
@@ -364,8 +377,9 @@ export function useRtcDataChannel({
     const dc = dcRef.current;
     if (!dc || dc.readyState !== 'open') return false;
     try {
+      if (dc.bufferedAmount > 262_144) return false;
       const encoded = JSON.stringify(packet);
-      if (encoded.length > 8_192) return false;
+      if (encoded.length > MAX_P2P_PACKET_BYTES) return false;
       dc.send(encoded);
       return true;
     } catch {
@@ -394,12 +408,19 @@ export function useRtcDataChannel({
     [sendPacket],
   );
 
+  const sendVoiceChunkP2p = useCallback(
+    (chunk: VoiceClipChunkPacket): boolean =>
+      sendPacket({ kind: 'voice_chunk', chunk }),
+    [sendPacket],
+  );
+
   return {
     isP2pActive,
     handleIncomingSignal,
     sendStrokeP2p,
     sendClearP2p,
     sendCursorP2p,
+    sendVoiceChunkP2p,
     teardownP2p,
   };
 }

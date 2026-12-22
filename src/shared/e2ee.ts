@@ -396,6 +396,101 @@ export async function decryptMessageEnvelope(
 }
 
 /**
+ * Encrypts a bounded binary payload (e.g. <= 140 KB compressed Opus voice clip)
+ * using the room's ephemeral AES-256-GCM key, a fresh random 96-bit IV, and `roomId` AAD.
+ */
+export async function encryptBinaryEnvelope(
+  aesKey: CryptoKey,
+  bytes: Uint8Array,
+  roomId: string,
+  cryptoOverride?: Crypto | null,
+): Promise<EncryptedEnvelope> {
+  const c = getRuntimeCrypto(cryptoOverride);
+  if (!c || !isWebCryptoE2eeSupported(c)) {
+    throw new Error('Web Crypto API is unavailable.');
+  }
+
+  const iv = new Uint8Array(E2EE_IV_BYTES);
+  c.getRandomValues(iv);
+  const additionalData = new TextEncoder().encode(`voice:${roomId}`);
+
+  const cipherBuf = await c.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+      additionalData,
+      tagLength: 128,
+    },
+    aesKey,
+    bytes as BufferSource,
+  );
+
+  return {
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
+    iv: bytesToBase64(iv),
+  };
+}
+
+/**
+ * Decrypts an AES-256-GCM binary voice clip envelope back into raw compressed audio bytes.
+ * Enforces strict maximum byte size and authenticates `voice:${roomId}` AAD.
+ */
+export async function decryptBinaryEnvelope(
+  aesKey: CryptoKey,
+  envelope: EncryptedEnvelope,
+  roomId: string,
+  maxBytes = 140 * 1024,
+  cryptoOverride?: Crypto | null,
+): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; error: 'invalid_envelope' | 'decryption_failed' }> {
+  const c = getRuntimeCrypto(cryptoOverride);
+  if (!c || !isWebCryptoE2eeSupported(c)) {
+    return { ok: false, error: 'decryption_failed' };
+  }
+
+  if (
+    !envelope ||
+    typeof envelope.ciphertext !== 'string' ||
+    typeof envelope.iv !== 'string' ||
+    envelope.iv.length !== 16
+  ) {
+    return { ok: false, error: 'invalid_envelope' };
+  }
+
+  const ivBytes = base64ToBytes(envelope.iv);
+  const ctBytes = base64ToBytes(envelope.ciphertext);
+  if (
+    !ivBytes ||
+    ivBytes.byteLength !== E2EE_IV_BYTES ||
+    !ctBytes ||
+    ctBytes.byteLength < 17 ||
+    ctBytes.byteLength > maxBytes + 64
+  ) {
+    return { ok: false, error: 'invalid_envelope' };
+  }
+
+  try {
+    const additionalData = new TextEncoder().encode(`voice:${roomId}`);
+    const plainBuf = await c.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: ivBytes as BufferSource,
+        additionalData,
+        tagLength: 128,
+      },
+      aesKey,
+      ctBytes as BufferSource,
+    );
+    const bytes = new Uint8Array(plainBuf);
+    if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
+      return { ok: false, error: 'invalid_envelope' };
+    }
+    return { ok: true, bytes };
+  } catch {
+    return { ok: false, error: 'decryption_failed' };
+  }
+}
+
+/**
  * Sanitizes optional user-submitted decrypted report snippets when a student
  * explicitly submits an abuse report from an E2EE room.
  */

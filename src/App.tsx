@@ -94,9 +94,13 @@ import {
 import { runViewTransition } from './utils/viewTransitions';
 import {
   E2EE_MAX_REPORT_SNIPPETS,
+  base64ToBytes,
+  bytesToBase64,
   computeSessionFingerprint,
+  decryptBinaryEnvelope,
   decryptMessageEnvelope,
   deriveSharedAesKey,
+  encryptBinaryEnvelope,
   encryptMessageEnvelope,
   generateEphemeralKeyPair,
   isValidEcdhPublicJwk,
@@ -106,6 +110,18 @@ import {
   type E2eeSessionView,
   type ReportSnippetInput,
 } from './shared/e2ee';
+import {
+  INITIAL_WALKIE_STATE,
+  MAX_VOICE_CLIP_BYTES,
+  VoiceChunkAssembler,
+  VoiceClipRateTracker,
+  splitVoiceBase64IntoChunks,
+  validateVoiceClipChunk,
+  validateVoiceClipMetadata,
+  type VoiceClipChunkPacket,
+  type VoiceMaskMode,
+  type WalkieTalkieRoomState,
+} from './shared/walkieTalkie';
 import {
   deleteSavedChat,
   getRemainingDailySaves,
@@ -601,6 +617,8 @@ export default function App() {
     loadHapticsPreference,
   );
   const [smartQuickReplies, setSmartQuickReplies] = useState<string[]>([]);
+  const [walkieState, setWalkieState] =
+    useState<WalkieTalkieRoomState>(INITIAL_WALKIE_STATE);
 
   const socketRef = useRef<Socket | null>(null);
   const chatEngineRef = useRef<ChatEngineClient | null>(null);
@@ -621,6 +639,13 @@ export default function App() {
   const clientSafetyStrikesRef = useRef<number>(0);
   const handleRtcSignalRef = useRef<(raw: unknown) => void>(() => {});
   const teardownP2pRef = useRef<() => void>(() => {});
+  const walkieStateRef = useRef<WalkieTalkieRoomState>(INITIAL_WALKIE_STATE);
+  const voiceObjectUrlsRef = useRef<Set<string>>(new Set());
+  const voiceAssemblerRef = useRef<VoiceChunkAssembler>(new VoiceChunkAssembler());
+  const voiceRateTrackerRef = useRef<VoiceClipRateTracker>(new VoiceClipRateTracker());
+  const handleIncomingVoiceChunkRef = useRef<
+    (rawChunk: unknown, transport: 'p2p' | 'ws') => void
+  >(() => {});
   const e2eeRef = useRef<{
     roomId: string | null;
     status: E2eeSessionView['status'];
@@ -714,7 +739,7 @@ export default function App() {
     const sample = messages.slice(-8).map((m) => ({
       sender: m.sender,
       text: m.text,
-      kind: m.kind,
+      kind: m.kind === 'voice' ? 'text' : m.kind,
     }));
 
     void engine
@@ -791,6 +816,27 @@ export default function App() {
     setRulesModalOpen(true);
   }, []);
 
+  const revokeAllVoiceClips = useCallback(() => {
+    for (const url of voiceObjectUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {
+        // Ignore already-revoked object URLs
+      }
+    }
+    voiceObjectUrlsRef.current.clear();
+    voiceAssemblerRef.current.clear();
+    voiceRateTrackerRef.current.reset();
+    walkieStateRef.current = INITIAL_WALKIE_STATE;
+    setWalkieState(INITIAL_WALKIE_STATE);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      revokeAllVoiceClips();
+    };
+  }, [revokeAllVoiceClips]);
+
   const wipeE2eeSession = useCallback(() => {
     e2eeRef.current = {
       roomId: null,
@@ -803,7 +849,8 @@ export default function App() {
       pendingOutgoing: [],
     };
     setE2eeSession({ status: 'idle', fingerprint: null });
-  }, []);
+    revokeAllVoiceClips();
+  }, [revokeAllVoiceClips]);
 
   const deliverIncomingChatMessage = useCallback(async (incoming: ChatMessage) => {
     // Pass non-encrypted or outgoing server acks straight through reconciliation
@@ -1456,6 +1503,31 @@ export default function App() {
 
     socket.on('rtc:signal', (payload: unknown) => {
       handleRtcSignalRef.current(payload);
+    });
+
+    socket.on('voice:state', (state: WalkieTalkieRoomState) => {
+      if (
+        state &&
+        typeof state.youEnabled === 'boolean' &&
+        typeof state.peerEnabled === 'boolean' &&
+        typeof state.active === 'boolean'
+      ) {
+        walkieStateRef.current = state;
+        setWalkieState(state);
+        if (!state.active) {
+          voiceAssemblerRef.current.clear();
+        }
+      }
+    });
+
+    socket.on('voice:clip_chunk', (chunk: unknown) => {
+      handleIncomingVoiceChunkRef.current(chunk, 'ws');
+    });
+
+    socket.on('voice:error', (payload: { message?: string }) => {
+      if (payload?.message) {
+        setChatError(payload.message);
+      }
     });
 
     socket.on('sketch:stroke', (stroke: SketchStroke) => {
@@ -2307,12 +2379,96 @@ export default function App() {
     setRemoteCursor(null);
   }, []);
 
+  const handleIncomingVoiceChunk = useCallback(
+    async (rawChunk: unknown, transport: 'p2p' | 'ws') => {
+      if (!walkieStateRef.current.active) return;
+      const validated = validateVoiceClipChunk(rawChunk);
+      if (!validated) return;
+      const assembled = voiceAssemblerRef.current.push(validated);
+      if (!assembled) return;
+
+      const session = e2eeRef.current;
+      let audioBytes: Uint8Array | null = null;
+      if (assembled.encrypted) {
+        if (!session.aesKey || !session.roomId || !assembled.iv) return;
+        const decrypted = await decryptBinaryEnvelope(
+          session.aesKey,
+          { ciphertext: assembled.base64Payload, iv: assembled.iv },
+          session.roomId,
+          MAX_VOICE_CLIP_BYTES,
+        );
+        if (!decrypted.ok) return;
+        audioBytes = decrypted.bytes;
+      } else {
+        const decoded = base64ToBytes(assembled.base64Payload);
+        if (!decoded || decoded.byteLength === 0 || decoded.byteLength > MAX_VOICE_CLIP_BYTES) {
+          return;
+        }
+        audioBytes = decoded;
+      }
+
+      // Guard against race if room ended while decrypting
+      if (!walkieStateRef.current.active) return;
+
+      const safeBytes = new Uint8Array(audioBytes);
+      const blob = new Blob([safeBytes], { type: assembled.mimeType });
+      const objectUrl = URL.createObjectURL(blob);
+      voiceObjectUrlsRef.current.add(objectUrl);
+
+      const voiceMsg: ChatMessage = {
+        id: `voice_${assembled.clipId}`,
+        sender: 'stranger',
+        kind: 'voice',
+        text:
+          assembled.voiceMask === 'anonymous'
+            ? 'Voice clip (Privacy Mask)'
+            : 'Voice clip',
+        encrypted: assembled.encrypted,
+        voiceClip: {
+          clipId: assembled.clipId,
+          objectUrl,
+          mimeType: assembled.mimeType,
+          durationMs: assembled.durationMs,
+          voiceMask: assembled.voiceMask,
+          waveform: assembled.waveform,
+          transport,
+          encrypted: assembled.encrypted,
+        },
+        timestamp: Date.now(),
+        reactions: {},
+      };
+
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === voiceMsg.id)) return prev;
+        return [...prev, voiceMsg];
+      });
+      setStrangerTyping(false);
+      playMessageSound(soundEnabledRef.current);
+      triggerHaptic('tap', hapticsEnabledRef.current);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    handleIncomingVoiceChunkRef.current = (rawChunk, transport) => {
+      void handleIncomingVoiceChunk(rawChunk, transport);
+    };
+  }, [handleIncomingVoiceChunk]);
+
+  const handleRemoteP2pVoiceChunk = useCallback(
+    (chunk: VoiceClipChunkPacket) => {
+      void handleIncomingVoiceChunk(chunk, 'p2p');
+    },
+    [handleIncomingVoiceChunk],
+  );
+
   const {
     isP2pActive,
     handleIncomingSignal: handleIncomingRtcSignal,
     sendStrokeP2p,
     sendClearP2p,
     sendCursorP2p,
+    sendVoiceChunkP2p,
     teardownP2p,
   } = useRtcDataChannel({
     roomId: screen === 'chat' && matchInfo ? matchInfo.roomId : null,
@@ -2322,6 +2478,7 @@ export default function App() {
     onRemoteStroke: handleRemoteP2pStroke,
     onRemoteClear: handleRemoteP2pClear,
     onRemoteCursor: setRemoteCursor,
+    onRemoteVoiceChunk: handleRemoteP2pVoiceChunk,
   });
 
   useEffect(() => {
@@ -2331,6 +2488,145 @@ export default function App() {
   useEffect(() => {
     teardownP2pRef.current = teardownP2p;
   }, [teardownP2p]);
+
+  const handleToggleWalkieTalkie = useCallback((enabled: boolean) => {
+    socketRef.current?.emit('voice:opt_in', { enabled });
+  }, []);
+
+  const handleSendVoiceClip = useCallback(
+    async (params: {
+      blob: Blob;
+      durationMs: number;
+      voiceMask: VoiceMaskMode;
+      waveform: number[];
+    }): Promise<{ ok: true } | { ok: false; error: string }> => {
+      if (!walkieStateRef.current.active) {
+        return {
+          ok: false,
+          error: 'Both peers must enable Walkie-Talkie first.',
+        };
+      }
+      if (!voiceRateTrackerRef.current.canSend()) {
+        const waitSec = Math.max(
+          1,
+          Math.ceil(voiceRateTrackerRef.current.nextAvailableInMs() / 1000),
+        );
+        return {
+          ok: false,
+          error: `Rate limit reached. Try again in ${waitSec}s.`,
+        };
+      }
+
+      const metaCheck = validateVoiceClipMetadata({
+        byteLength: params.blob.size,
+        durationMs: params.durationMs,
+        mimeType: params.blob.type || 'audio/webm;codecs=opus',
+      });
+      if (!metaCheck.ok) {
+        return { ok: false, error: metaCheck.error };
+      }
+
+      const rawBytes = new Uint8Array(await params.blob.arrayBuffer());
+      if (rawBytes.byteLength > MAX_VOICE_CLIP_BYTES) {
+        return {
+          ok: false,
+          error: 'Voice clip exceeds 140 KB limit.',
+        };
+      }
+
+      const session = e2eeRef.current;
+      let base64Payload: string;
+      let encrypted = false;
+      let iv: string | undefined;
+
+      if (session.aesKey && session.roomId) {
+        try {
+          const enc = await encryptBinaryEnvelope(
+            session.aesKey,
+            rawBytes,
+            session.roomId,
+          );
+          base64Payload = enc.ciphertext;
+          iv = enc.iv;
+          encrypted = true;
+        } catch {
+          base64Payload = bytesToBase64(rawBytes);
+        }
+      } else {
+        base64Payload = bytesToBase64(rawBytes);
+      }
+
+      const clipId = `vc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      let chunks: VoiceClipChunkPacket[];
+      try {
+        chunks = splitVoiceBase64IntoChunks({
+          clipId,
+          base64Payload,
+          mimeType: metaCheck.mimeType,
+          durationMs: metaCheck.durationMs,
+          voiceMask: params.voiceMask,
+          waveform: params.waveform,
+          encrypted,
+          iv,
+          byteLength: rawBytes.byteLength,
+        });
+      } catch {
+        return { ok: false, error: 'Voice clip is too large to send.' };
+      }
+
+      if (!voiceRateTrackerRef.current.record()) {
+        return { ok: false, error: 'Too many voice clips. Please wait a moment.' };
+      }
+
+      // Prefer zero-VPS WebRTC P2P DataChannel; seamlessly fall back to encrypted WS relay
+      let sentViaP2p = isP2pActive;
+      if (sentViaP2p) {
+        for (const chunk of chunks) {
+          if (!sendVoiceChunkP2p(chunk)) {
+            sentViaP2p = false;
+            break;
+          }
+        }
+      }
+      if (!sentViaP2p) {
+        for (const chunk of chunks) {
+          socketRef.current?.emit('voice:clip_chunk', chunk);
+        }
+      }
+
+      const objectUrl = URL.createObjectURL(params.blob);
+      voiceObjectUrlsRef.current.add(objectUrl);
+
+      const ownVoiceMsg: ChatMessage = {
+        id: `voice_${clipId}`,
+        sender: 'you',
+        kind: 'voice',
+        text:
+          params.voiceMask === 'anonymous'
+            ? 'Voice clip (Privacy Mask)'
+            : 'Voice clip',
+        encrypted,
+        voiceClip: {
+          clipId,
+          objectUrl,
+          mimeType: metaCheck.mimeType,
+          durationMs: metaCheck.durationMs,
+          voiceMask: params.voiceMask,
+          waveform: params.waveform,
+          transport: sentViaP2p ? 'p2p' : 'ws',
+          encrypted,
+        },
+        timestamp: Date.now(),
+        reactions: {},
+        deliveryStatus: 'delivered',
+      };
+
+      setMessages((prev) => [...prev, ownVoiceMsg]);
+      triggerHaptic('tap', hapticsEnabledRef.current);
+      return { ok: true };
+    },
+    [isP2pActive, sendVoiceChunkP2p],
+  );
 
   const handleToggleSketchpad = useCallback(() => {
     setSketchpadOpen(true);
@@ -2525,7 +2821,18 @@ export default function App() {
   }, [matchInfo]);
 
   const handleSaveChatLocally = useCallback(() => {
-    const res = saveChatLocally(messages, currentContextLine);
+    // Ephemeral voice clips are NEVER saved to device storage
+    const sanitizedForLocalSave = messages.map((m) =>
+      m.kind === 'voice'
+        ? {
+            ...m,
+            kind: 'text' as const,
+            voiceClip: undefined,
+            text: '[Ephemeral voice clip — cleared]',
+          }
+        : m,
+    );
+    const res = saveChatLocally(sanitizedForLocalSave, currentContextLine);
     if (!res.ok) {
       setChatError(res.error);
       return;
@@ -2882,6 +3189,9 @@ export default function App() {
             onEndPomodoro={handleEndPomodoro}
             burstParticles={burstParticles}
             onSendReactionBurst={handleSendChatReactionBurst}
+            walkieState={walkieState}
+            onToggleWalkieTalkie={handleToggleWalkieTalkie}
+            onSendVoiceClip={handleSendVoiceClip}
             sponsor={SPONSOR_CONFIG}
           />
         </Suspense>

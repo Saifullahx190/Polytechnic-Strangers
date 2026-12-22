@@ -202,6 +202,7 @@ export function buildSecurityHeaders(options: {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
     `img-src ${imgSrc}`,
+    "media-src 'self' blob:",
     `connect-src ${connectSrc}`,
     `frame-src ${frameSrc}`,
     "manifest-src 'self'",
@@ -216,8 +217,9 @@ export function buildSecurityHeaders(options: {
   const headers: SecurityHeadersResult = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'Permissions-Policy':
-      'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    'Permissions-Policy': options.isApiRoute
+      ? 'camera=(), microphone=(), geolocation=(), payment=(), usb=()'
+      : 'camera=(), microphone=(self), geolocation=(), payment=(), usb=()',
     'Content-Security-Policy': cspDirectives.join('; '),
   };
 
