@@ -2,6 +2,7 @@ import 'dotenv/config';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { Server as SocketIOServer } from 'socket.io';
@@ -209,9 +210,12 @@ import {
   isPreviewIframeHost,
   isRateLimitExemptStaticOrPageRoute,
   parseAllowedOrigins,
+  parseAutoShieldDurationMs,
+  parseAutoShieldThreshold,
   parseMaxTotalConnections,
   shouldServeSpaFallback,
 } from './server/ddosGuard.ts';
+import { RollingLatencyBuffer } from './server/telemetry.ts';
 
 import {
   buildAdsTxtContent,
@@ -236,10 +240,20 @@ const MAX_TOTAL_CONNECTIONS = parseMaxTotalConnections(
   10_000,
 );
 const ALLOWED_ORIGINS = parseAllowedOrigins(process.env.ALLOWED_ORIGINS);
+const AUTO_SHIELD_THRESHOLD = parseAutoShieldThreshold(
+  process.env.AUTO_SHIELD_THRESHOLD,
+);
+const AUTO_SHIELD_DURATION_MS = parseAutoShieldDurationMs(
+  process.env.AUTO_SHIELD_DURATION_MIN,
+);
 const highShield = new HighShieldController({
   baseMaxConnectionsPerIp: MAX_CONNECTIONS_PER_IP,
   maxTotalConnections: MAX_TOTAL_CONNECTIONS,
+  autoThreshold: AUTO_SHIELD_THRESHOLD,
+  autoDurationMs: AUTO_SHIELD_DURATION_MS,
 });
+const httpLatencyBuffer = new RollingLatencyBuffer(512);
+const wsLatencyBuffer = new RollingLatencyBuffer(512);
 const NODE_ID = `node_${process.pid}_${Math.random().toString(36).slice(2, 7)}`;
 
 interface StoredMessage {
@@ -282,6 +296,7 @@ interface EphemeralRoom {
   lastSketchChemistryAt: number;
   lastSeenBySocket: Record<string, string | null>;
   e2eePublicKeys: Record<string, E2eePublicJwk | 'unsupported'>;
+  p2pActive: boolean;
   messages: Map<string, StoredMessage>;
   createdAt: number;
 }
@@ -462,13 +477,30 @@ const allSocketLimiters = [
   tongVoteLimiter,
 ];
 
+const httpApiFloodLimiters = new Set<SlidingWindowLimiter>([
+  apiGeneralLimiter,
+  pollApiLimiter,
+  transparencyApiLimiter,
+  confessionApiLimiter,
+  adminApiLimiter,
+  btebResultApiLimiter,
+]);
+
 function allowWithShield(
   limiter: SlidingWindowLimiter,
   key: string,
   now = Date.now(),
 ): boolean {
   const effectiveMax = highShield.scaleLimit(limiter.getBaseMaxEvents());
-  return limiter.allow(key, now, effectiveMax);
+  const allowed = limiter.allow(key, now, effectiveMax);
+  if (!allowed) {
+    if (limiter === wsHandshakeLimiter) {
+      highShield.recordSignal('ws_upgrade_burst', 1, now);
+    } else if (httpApiFloodLimiters.has(limiter)) {
+      highShield.recordSignal('http_rate_limit', 1, now);
+    }
+  }
+  return allowed;
 }
 
 function isValidToken(value: unknown): value is string {
@@ -606,6 +638,7 @@ async function startServer() {
         allowedOrigins: ALLOWED_ORIGINS,
       });
       if (!originCheck.ok) {
+        highShield.recordSignal('ws_upgrade_burst');
         return callback(originCheck.reason ?? 'Origin rejected', false);
       }
 
@@ -664,6 +697,7 @@ async function startServer() {
     const currentCount = activeConnectionsByIp.get(clientIp) ?? 0;
     const effectivePerIpCap = highShield.getEffectiveMaxConnectionsPerIp();
     if (clientIp !== 'unknown' && currentCount >= effectivePerIpCap) {
+      highShield.recordSignal('ws_upgrade_burst');
       return next(
         new Error(
           highShield.isEnabled()
@@ -705,6 +739,17 @@ async function startServer() {
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.status(200).send(ADS_TXT_BODY);
+  });
+
+  // Lightweight rolling HTTP/API latency instrumentation (zero PII, O(1) ring buffer)
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api') || req.path === '/health') {
+      const startedAt = performance.now();
+      res.on('finish', () => {
+        httpLatencyBuffer.record(performance.now() - startedAt);
+      });
+    }
+    next();
   });
 
   // Global connection circuit breaker for public /api/* under extreme flood (503 graceful shed)
@@ -754,6 +799,7 @@ async function startServer() {
         'type' in err &&
         (err as { type?: unknown }).type === 'entity.parse.failed'
       ) {
+        highShield.recordSignal('malformed_payload');
         res.status(400).json({ error: 'Invalid JSON payload' });
         return;
       }
@@ -763,6 +809,7 @@ async function startServer() {
         'status' in err &&
         (err as { status?: unknown }).status === 413
       ) {
+        highShield.recordSignal('malformed_payload');
         res.status(413).json({ error: 'Payload too large' });
         return;
       }
@@ -812,9 +859,16 @@ async function startServer() {
         const msg = JSON.parse(payloadJson) as {
           nodeId?: string;
           enabled?: boolean;
+          mode?: string;
         };
-        if (msg.nodeId === NODE_ID || typeof msg.enabled !== 'boolean') return;
-        highShield.setEnabled(msg.enabled);
+        if (msg.nodeId === NODE_ID) return;
+        if (msg.mode === 'auto') {
+          highShield.resumeAuto();
+          return;
+        }
+        if (typeof msg.enabled === 'boolean') {
+          highShield.setEnabled(msg.enabled);
+        }
       } catch {
         // Ignore malformed payloads
       }
@@ -955,19 +1009,35 @@ async function startServer() {
 
   function getHealthTelemetry() {
     const coalescerMetrics = broadcastCoalescer.getMetrics();
+    let activeE2eeRooms = 0;
+    let activeP2pRooms = 0;
+    for (const room of roomsById.values()) {
+      let validKeys = 0;
+      for (const entry of Object.values(room.e2eePublicKeys)) {
+        if (entry && entry !== 'unsupported') validKeys += 1;
+      }
+      if (validKeys >= 2) activeE2eeRooms += 1;
+      if (room.p2pActive) activeP2pRooms += 1;
+    }
+    const autoShield = highShield.getSnapshot();
     return buildServerHealthTelemetry({
       activeConnections: io.engine.clientsCount,
       activeRooms: roomsById.size,
+      activeE2eeRooms,
+      activeP2pRooms,
       activeTongTables: tongManager.activeTableCount(),
       tongUsers: tongManager.activeMemberCount(),
       waitingQueueDepth: matchmaker.size(),
       eventLoopLagMs: eventLoopLagMonitor.getLagMs(),
+      httpLatencyMs: httpLatencyBuffer.getPercentiles(),
+      wsLatencyMs: wsLatencyBuffer.getPercentiles(),
       stateAdapter: stateAdapter.mode,
       backpressureSkipped: coalescerMetrics.socketsSkippedBackpressure,
       maxConnectionsPerIp: highShield.getEffectiveMaxConnectionsPerIp(),
       maxTotalConnections: highShield.getMaxTotalConnections(),
-      highShieldMode: highShield.isEnabled(),
-      highShieldActivatedAt: highShield.getActivatedAt(),
+      highShieldMode: autoShield.enabled,
+      highShieldActivatedAt: autoShield.activatedAt,
+      autoShield,
     });
   }
 
@@ -1137,6 +1207,9 @@ async function startServer() {
     if (dailyPollStore.ensureCurrentDay(now)) {
       broadcastCoalescer.markDirty('poll');
     }
+
+    // 9. Evaluate autonomous Auto-Shield recovery / extension on idle intervals
+    highShield.evaluate(now);
   }
 
   const gcInterval = setInterval(runServerGarbageCollection, GC_INTERVAL_MS);
@@ -1675,6 +1748,7 @@ async function startServer() {
         [socketB]: null,
       },
       e2eePublicKeys: {},
+      p2pActive: false,
       messages: new Map(),
       createdAt: Date.now(),
     };
@@ -2315,7 +2389,11 @@ async function startServer() {
     });
 
     socket.on('tong:message', (payload: unknown) => {
-      if (!isPlainObject(payload)) return;
+      const wsStartedAt = performance.now();
+      if (!isPlainObject(payload)) {
+        highShield.recordSignal('malformed_payload');
+        return;
+      }
       const ctx = tongManager.getMemberContext(socket.id);
       if (!ctx) return;
 
@@ -2418,6 +2496,7 @@ async function startServer() {
           departmentShort: ctx.departmentShort,
         });
       }
+      wsLatencyBuffer.record(performance.now() - wsStartedAt);
     });
 
     socket.on('tong:vote_kick', (payload: unknown) => {
@@ -2718,7 +2797,11 @@ async function startServer() {
     });
 
     socket.on('chat:message', (payload: unknown) => {
-      if (!isPlainObject(payload)) return;
+      const wsStartedAt = performance.now();
+      if (!isPlainObject(payload)) {
+        highShield.recordSignal('malformed_payload');
+        return;
+      }
         const roomId = roomBySocketId.get(socket.id);
         if (!roomId) return;
         const room = roomsById.get(roomId);
@@ -2764,6 +2847,7 @@ async function startServer() {
             iv: payload.iv,
           };
           if (!isValidEncryptedEnvelope(envelope)) {
+            highShield.recordSignal('malformed_payload', 1, now);
             socket.emit('chat:error', {
               message: 'Invalid encrypted message frame.',
             });
@@ -2866,6 +2950,7 @@ async function startServer() {
           room.lastSpeakerSocketId = socket.id;
           bumpRoomChemistry(room, 6 + alternatingBonus);
           maybeAwardPeacefulChatChampionship(room);
+          wsLatencyBuffer.record(performance.now() - wsStartedAt);
           return;
         }
 
@@ -3062,6 +3147,7 @@ async function startServer() {
         room.lastSpeakerSocketId = socket.id;
         bumpRoomChemistry(room, 6 + alternatingBonus);
         maybeAwardPeacefulChatChampionship(room);
+        wsLatencyBuffer.record(performance.now() - wsStartedAt);
       },
     );
 
@@ -4159,7 +4245,14 @@ async function startServer() {
       if (!room) return;
 
       const validated = validateRtcSignalPayload(payload);
-      if (!validated) return;
+      if (!validated) {
+        highShield.recordSignal('malformed_payload');
+        return;
+      }
+
+      if (validated.kind === 'answer') {
+        room.p2pActive = true;
+      }
 
       const peerId = getPeerSocketId(room, socket.id);
       io.to(peerId).emit('rtc:signal', validated);
@@ -4835,7 +4928,7 @@ async function startServer() {
     res.json({ ok: true, removed });
   });
 
-  // 1-Click "Under Attack / High-Shield Mode" dynamic DDoS mitigation toggle
+  // 1-Click "Under Attack / High-Shield Mode" & Autonomous Auto-Shield override
   app.post('/api/admin/shield-mode', (req, res) => {
     setAdminNoStore(res);
     const auth = adminAuth.authenticateHeaders(req.headers);
@@ -4843,10 +4936,42 @@ async function startServer() {
       res.status(auth.status).json({ error: auth.error });
       return;
     }
-    if (!isPlainObject(req.body) || typeof req.body.enabled !== 'boolean') {
-      res.status(400).json({ error: 'Invalid request body: expected boolean "enabled".' });
+    if (!isPlainObject(req.body)) {
+      res.status(400).json({
+        error: 'Invalid request body: expected boolean "enabled" or mode "auto".',
+      });
       return;
     }
+
+    if (req.body.mode === 'auto') {
+      const nextState = highShield.resumeAuto();
+      void stateAdapter
+        .publish(
+          'shield_mode_broadcast',
+          JSON.stringify({
+            nodeId: NODE_ID,
+            mode: 'auto',
+          }),
+        )
+        .catch(() => {});
+      res.json({
+        ok: true,
+        highShieldMode: nextState.enabled,
+        highShieldActivatedAt: nextState.activatedAt,
+        maxConnectionsPerIp: nextState.effectiveMaxConnectionsPerIp,
+        maxTotalConnections: highShield.getMaxTotalConnections(),
+        autoShield: highShield.getSnapshot(),
+      });
+      return;
+    }
+
+    if (typeof req.body.enabled !== 'boolean') {
+      res.status(400).json({
+        error: 'Invalid request body: expected boolean "enabled" or mode "auto".',
+      });
+      return;
+    }
+
     const nextState = highShield.setEnabled(req.body.enabled);
     void stateAdapter
       .publish(
@@ -4863,6 +4988,7 @@ async function startServer() {
       highShieldActivatedAt: nextState.activatedAt,
       maxConnectionsPerIp: nextState.effectiveMaxConnectionsPerIp,
       maxTotalConnections: highShield.getMaxTotalConnections(),
+      autoShield: highShield.getSnapshot(),
     });
   });
 

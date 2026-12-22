@@ -1,5 +1,7 @@
 import { performance } from 'node:perf_hooks';
 import type { StateAdapterMode } from './stateAdapter.ts';
+import type { AutoShieldSnapshot } from './ddosGuard.ts';
+import type { LatencyPercentiles } from './telemetry.ts';
 
 export const DEFAULT_MAX_CONNECTIONS_PER_IP = 25;
 export const MAX_WS_PAYLOAD_BYTES = 16 * 1024; // 16 KB strict text-only frame cap
@@ -309,12 +311,21 @@ export class EventLoopLagMonitor {
   }
 }
 
+const EMPTY_PERCENTILES: LatencyPercentiles = {
+  p50: 0,
+  p95: 0,
+  p99: 0,
+  samples: 0,
+};
+
 export interface ServerHealthTelemetry {
   status: 'ok';
   uptime: number;
   onlineCount: number;
   activeConnections: number;
   activeRooms: number;
+  activeE2eeRooms: number;
+  activeP2pRooms: number;
   activeTongTables: number;
   tongUsers: number;
   waitingQueueDepth: number;
@@ -324,12 +335,17 @@ export interface ServerHealthTelemetry {
     heapTotalMb: number;
   };
   eventLoopLagMs: number;
+  latencyMs: {
+    http: LatencyPercentiles;
+    ws: LatencyPercentiles;
+  };
   stateAdapter: StateAdapterMode;
   backpressureSkipped: number;
   maxConnectionsPerIp: number;
   maxTotalConnections: number;
   highShieldMode: boolean;
   highShieldActivatedAt: number | null;
+  autoShield?: AutoShieldSnapshot;
 }
 
 function bytesToMb(bytes: number): number {
@@ -339,14 +355,19 @@ function bytesToMb(bytes: number): number {
 export function buildServerHealthTelemetry(params: {
   activeConnections: number;
   activeRooms: number;
+  activeE2eeRooms?: number;
+  activeP2pRooms?: number;
   waitingQueueDepth: number;
   eventLoopLagMs: number;
+  httpLatencyMs?: LatencyPercentiles;
+  wsLatencyMs?: LatencyPercentiles;
   stateAdapter: StateAdapterMode;
   backpressureSkipped: number;
   maxConnectionsPerIp: number;
   maxTotalConnections?: number;
   highShieldMode?: boolean;
   highShieldActivatedAt?: number | null;
+  autoShield?: AutoShieldSnapshot;
   activeTongTables?: number;
   tongUsers?: number;
   uptimeSec?: number;
@@ -362,6 +383,8 @@ export function buildServerHealthTelemetry(params: {
     onlineCount: activeConnections,
     activeConnections,
     activeRooms: Math.max(0, Math.floor(params.activeRooms)),
+    activeE2eeRooms: Math.max(0, Math.floor(params.activeE2eeRooms ?? 0)),
+    activeP2pRooms: Math.max(0, Math.floor(params.activeP2pRooms ?? 0)),
     activeTongTables: Math.max(0, Math.floor(params.activeTongTables ?? 0)),
     tongUsers: Math.max(0, Math.floor(params.tongUsers ?? 0)),
     waitingQueueDepth: Math.max(0, Math.floor(params.waitingQueueDepth)),
@@ -371,11 +394,16 @@ export function buildServerHealthTelemetry(params: {
       heapTotalMb: bytesToMb(mem.heapTotal),
     },
     eventLoopLagMs: Math.max(0, Math.round(params.eventLoopLagMs * 10) / 10),
+    latencyMs: {
+      http: params.httpLatencyMs ?? EMPTY_PERCENTILES,
+      ws: params.wsLatencyMs ?? EMPTY_PERCENTILES,
+    },
     stateAdapter: params.stateAdapter,
     backpressureSkipped: Math.max(0, Math.floor(params.backpressureSkipped)),
     maxConnectionsPerIp: params.maxConnectionsPerIp,
     maxTotalConnections: params.maxTotalConnections ?? 10_000,
     highShieldMode: Boolean(params.highShieldMode),
     highShieldActivatedAt: params.highShieldActivatedAt ?? null,
+    ...(params.autoShield ? { autoShield: params.autoShield } : {}),
   };
 }

@@ -17,6 +17,7 @@ import {
   LogOut,
   MessageSquare,
   Moon,
+  Radio,
   RefreshCw,
   Shield,
   ShieldOff,
@@ -59,12 +60,53 @@ interface AdminReportRecord {
   lastMessages: AdminReportMessage[];
 }
 
+interface AdminLatencyPercentiles {
+  p50: number;
+  p95: number;
+  p99: number;
+  samples: number;
+}
+
+interface AdminAutoShieldEvent {
+  timestamp: number;
+  action:
+    | 'auto_engaged'
+    | 'auto_extended'
+    | 'auto_recovered'
+    | 'manual_enabled'
+    | 'manual_disabled'
+    | 'manual_auto_resumed';
+  mode: 'normal' | 'auto' | 'manual_on' | 'manual_off';
+  reason: string;
+  pressure60s: number;
+}
+
+interface AdminAutoShieldSnapshot {
+  mode: 'normal' | 'auto' | 'manual_on' | 'manual_off';
+  enabled: boolean;
+  activatedAt: number | null;
+  autoExpiresAt: number | null;
+  threshold60s: number;
+  recoveryThreshold60s: number;
+  durationMs: number;
+  pressure: {
+    total: number;
+    httpRateLimits: number;
+    wsUpgradeBursts: number;
+    malformedPayloads: number;
+    windowSec: number;
+  };
+  recentEvents: AdminAutoShieldEvent[];
+}
+
 interface AdminServerHealth {
   status: 'ok';
   uptime: number;
   onlineCount: number;
   activeConnections: number;
   activeRooms: number;
+  activeE2eeRooms?: number;
+  activeP2pRooms?: number;
   activeTongTables?: number;
   tongUsers?: number;
   waitingQueueDepth: number;
@@ -74,12 +116,17 @@ interface AdminServerHealth {
     heapTotalMb: number;
   };
   eventLoopLagMs: number;
+  latencyMs?: {
+    http: AdminLatencyPercentiles;
+    ws: AdminLatencyPercentiles;
+  };
   stateAdapter: 'in-memory' | 'redis';
   backpressureSkipped: number;
   maxConnectionsPerIp: number;
   maxTotalConnections?: number;
   highShieldMode?: boolean;
   highShieldActivatedAt?: number | null;
+  autoShield?: AdminAutoShieldSnapshot;
 }
 
 interface AdminConfessionItem {
@@ -311,12 +358,42 @@ export function AdminDashboard({
       }
       setActionNotice(
         nextEnabled
-          ? 'High-Shield Mode activated: per-IP caps and rate limits tightened by 50%.'
-          : 'High-Shield Mode deactivated: standard connection caps and rate limits restored.',
+          ? 'Manual High-Shield engaged: per-IP caps and rate limits tightened by 50%.'
+          : 'Manual override active: High-Shield disabled and Auto-Shield paused until resumed.',
       );
       await fetchOverview(sessionToken);
     } catch {
       setActionError('Network error while updating High-Shield Mode.');
+    } finally {
+      setTogglingShield(false);
+    }
+  };
+
+  const handleResumeAutoShield = async () => {
+    if (!sessionToken) return;
+    setTogglingShield(true);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/admin/shield-mode', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ mode: 'auto' }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setActionError(body.error ?? 'Could not restore Auto-Shield monitoring.');
+        return;
+      }
+      setActionNotice(
+        'Autonomous Auto-Shield restored: server will auto-mitigate floods and self-heal.',
+      );
+      await fetchOverview(sessionToken);
+    } catch {
+      setActionError('Network error while restoring Auto-Shield.');
     } finally {
       setTogglingShield(false);
     }
@@ -675,95 +752,226 @@ export function AdminDashboard({
               </div>
             </section>
 
-            {/* 1-Click Under Attack / High-Shield Mode Control */}
-            {overview?.health && (
-              <section
-                aria-label="Under Attack High-Shield Mode"
-                data-testid="admin-shield-card"
-                className={`rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 transition-colors ${
-                  overview.health.highShieldMode
-                    ? 'border-rose-300 dark:border-rose-800/80 bg-rose-50/85 dark:bg-rose-950/35'
-                    : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
-                }`}
-              >
-                <div className="flex items-start gap-3 min-w-0">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      overview.health.highShieldMode
-                        ? 'bg-rose-600 text-white'
-                        : 'bg-teal-50 dark:bg-teal-950/60 text-teal-700 dark:text-teal-400 border border-teal-200 dark:border-teal-900/60'
+            {/* Autonomous Anti-DDoS Auto-Shield & Manual Override Control */}
+            {overview?.health &&
+              (() => {
+                const shield = overview.health.autoShield;
+                const shieldMode =
+                  shield?.mode ??
+                  (overview.health.highShieldMode ? 'manual_on' : 'normal');
+                const isShieldActive = Boolean(overview.health.highShieldMode);
+                const isManualOverride =
+                  shieldMode === 'manual_on' || shieldMode === 'manual_off';
+                const pressureTotal = shield?.pressure.total ?? 0;
+                const threshold60s = shield?.threshold60s ?? 45;
+                const pressurePct = Math.min(
+                  100,
+                  Math.round((pressureTotal / Math.max(1, threshold60s)) * 100),
+                );
+                const remainingAutoSec =
+                  shieldMode === 'auto' && shield?.autoExpiresAt
+                    ? Math.max(
+                        0,
+                        Math.ceil((shield.autoExpiresAt - Date.now()) / 1000),
+                      )
+                    : null;
+                const modeLabel =
+                  shieldMode === 'auto'
+                    ? 'AUTO-SHIELD ACTIVE'
+                    : shieldMode === 'manual_on'
+                      ? 'MANUAL HIGH-SHIELD'
+                      : shieldMode === 'manual_off'
+                        ? 'AUTO-SHIELD PAUSED'
+                        : 'AUTO-SHIELD ARMED';
+
+                return (
+                  <section
+                    aria-label="Under Attack High-Shield Mode"
+                    data-testid="admin-shield-card"
+                    className={`rounded-xl border overflow-hidden transition-colors ${
+                      isShieldActive
+                        ? 'border-rose-300 dark:border-rose-500/35 bg-rose-50/75 dark:bg-[#19131a]'
+                        : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f]'
                     }`}
                   >
-                    <Shield className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="font-display text-sm font-semibold">
-                        Under Attack / High-Shield Mode
-                      </h2>
-                      <span
-                        data-testid="admin-shield-status-badge"
-                        className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold ${
-                          overview.health.highShieldMode
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900'
-                        }`}
-                      >
-                        {overview.health.highShieldMode
-                          ? 'HIGH-SHIELD ACTIVE'
-                          : 'NORMAL'}
-                      </span>
+                    <div className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            isShieldActive
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20'
+                          }`}
+                        >
+                          <Shield className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="font-display text-sm font-semibold">
+                              Autonomous Anti-DDoS Auto-Shield
+                            </h2>
+                            <span
+                              data-testid="admin-shield-status-badge"
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold tracking-tight ${
+                                isShieldActive
+                                  ? 'bg-rose-600 text-white'
+                                  : shieldMode === 'manual_off'
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                                    : 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/25'
+                              }`}
+                            >
+                              {modeLabel}
+                            </span>
+                            {remainingAutoSec !== null && (
+                              <span className="font-mono text-[11px] text-rose-700 dark:text-rose-300 tabular-nums">
+                                Recovery check in {formatUptime(remainingAutoSec)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                            {isShieldActive
+                              ? `Flood defense engaged: per-IP cap halved to ${overview.health.maxConnectionsPerIp}/IP and API/WS/message rate limits tightened by 50%.`
+                              : shieldMode === 'manual_off'
+                                ? 'Manual override is holding Normal limits. Click Resume Auto to re-arm autonomous self-healing defense.'
+                                : `Auto-engages High-Shield for ${Math.round((shield?.durationMs ?? 600_000) / 60_000)}m at ${threshold60s} flood signals/60s and auto-recovers below ${shield?.recoveryThreshold60s ?? 11}.`}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {isManualOverride && (
+                          <button
+                            type="button"
+                            data-testid="admin-shield-resume-auto-btn"
+                            disabled={togglingShield}
+                            onClick={() => void handleResumeAutoShield()}
+                            className="min-h-[44px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 border border-zinc-300 dark:border-white/[0.12] bg-white dark:bg-[#191e2a] hover:bg-zinc-50 dark:hover:bg-white/[0.06] text-zinc-800 dark:text-zinc-100 whitespace-nowrap cursor-pointer disabled:opacity-60"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Resume Auto</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          data-testid="admin-shield-toggle-btn"
+                          disabled={togglingShield}
+                          onClick={() =>
+                            void handleToggleShieldMode(!isShieldActive)
+                          }
+                          className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition-transform active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
+                            isShieldActive
+                              ? 'bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900'
+                              : 'bg-rose-600 hover:bg-rose-700 text-white'
+                          }`}
+                        >
+                          {isShieldActive ? (
+                            <>
+                              <ShieldOff className="w-4 h-4" />
+                              <span>
+                                {togglingShield
+                                  ? 'Updating...'
+                                  : 'Disable High-Shield'}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <AlertTriangle className="w-4 h-4" />
+                              <span>
+                                {togglingShield
+                                  ? 'Enabling...'
+                                  : 'Enable High-Shield'}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                      {overview.health.highShieldMode
-                        ? `Emergency flood defense is live (Cap ${overview.health.maxConnectionsPerIp}/IP · 50% stricter WS, API & message limits).`
-                        : `Instantly halve per-IP connection caps and tighten all WebSocket, API, and message rate limits by 50% during traffic floods.`}
-                    </p>
-                  </div>
-                </div>
 
-                <button
-                  type="button"
-                  data-testid="admin-shield-toggle-btn"
-                  disabled={togglingShield}
-                  onClick={() =>
-                    void handleToggleShieldMode(!overview.health?.highShieldMode)
-                  }
-                  className={`min-h-[44px] px-4 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 whitespace-nowrap transition-transform active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
-                    overview.health.highShieldMode
-                      ? 'bg-zinc-900 hover:bg-zinc-800 dark:bg-zinc-100 dark:hover:bg-white text-white dark:text-zinc-900'
-                      : 'bg-rose-600 hover:bg-rose-700 text-white'
-                  }`}
-                >
-                  {overview.health.highShieldMode ? (
-                    <>
-                      <ShieldOff className="w-4 h-4" />
-                      <span>
-                        {togglingShield ? 'Updating...' : 'Disable High-Shield'}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-4 h-4" />
-                      <span>
-                        {togglingShield ? 'Enabling...' : 'Enable High-Shield'}
-                      </span>
-                    </>
-                  )}
-                </button>
-              </section>
-            )}
+                    {/* Rolling 60s Flood Pressure Telemetry Strip */}
+                    {shield && (
+                      <div className="px-4 py-3 border-t border-zinc-200 dark:border-white/[0.08] bg-stone-50/70 dark:bg-[#0f131b] space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                          <span className="text-zinc-600 dark:text-zinc-400">
+                            60s Flood Pressure:{' '}
+                            <strong
+                              data-testid="admin-shield-pressure"
+                              className={
+                                pressureTotal >= threshold60s
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : pressureTotal > shield.recoveryThreshold60s
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-emerald-600 dark:text-emerald-400'
+                              }
+                            >
+                              {pressureTotal} / {threshold60s}
+                            </strong>
+                          </span>
+                          <span className="text-zinc-500 dark:text-zinc-400">
+                            API 429: {shield.pressure.httpRateLimits} · WS
+                            burst: {shield.pressure.wsUpgradeBursts} · Malformed:{' '}
+                            {shield.pressure.malformedPayloads}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-zinc-200 dark:bg-white/[0.06] overflow-hidden">
+                          <div
+                            className={`h-full transition-all duration-300 ${
+                              pressureTotal >= threshold60s
+                                ? 'bg-rose-500'
+                                : pressureTotal > shield.recoveryThreshold60s
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-500'
+                            }`}
+                            style={{ width: `${pressurePct}%` }}
+                          />
+                        </div>
 
-            {/* Live Server Health & Scaling Telemetry Card */}
+                        {/* Bounded 10-Event Auto-Shield Audit Ring Buffer (Zero PII) */}
+                        {shield.recentEvents.length > 0 && (
+                          <div className="pt-1.5 border-t border-zinc-200/80 dark:border-white/[0.06]">
+                            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-500 mb-1.5">
+                              Recent Auto-Shield Transitions (Last{' '}
+                              {shield.recentEvents.length} · Zero PII)
+                            </p>
+                            <div
+                              data-testid="admin-shield-events"
+                              className="max-h-32 overflow-y-auto space-y-1 pr-1"
+                            >
+                              {shield.recentEvents.map((ev, idx) => (
+                                <div
+                                  key={`${ev.timestamp}_${ev.action}_${idx}`}
+                                  className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono px-2 py-1 rounded-md bg-white/80 dark:bg-[#191e2a]/80 border border-zinc-200/70 dark:border-white/[0.05]"
+                                >
+                                  <span className="text-zinc-700 dark:text-zinc-300 truncate">
+                                    <span className="text-zinc-400 dark:text-zinc-500 tabular-nums mr-2">
+                                      {formatTime(ev.timestamp)}
+                                    </span>
+                                    {ev.reason}
+                                  </span>
+                                  <span className="text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
+                                    {ev.pressure60s}/60s
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                );
+              })()}
+
+            {/* Live Server Health & Scaling Telemetry Card (NOC Studio Graphite) */}
             {overview?.health && (
               <section
                 aria-label="Server health telemetry"
                 data-testid="admin-server-health-card"
-                className="rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden"
+                className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] overflow-hidden"
               >
-                <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="px-4 py-3 border-b border-zinc-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <Activity className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                    <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                     <h2 className="font-display text-sm font-semibold">
                       Server Health &amp; Scaling Telemetry
                     </h2>
@@ -774,8 +982,8 @@ export function AdminDashboard({
                       data-testid="admin-health-adapter"
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-semibold ${
                         overview.health.stateAdapter === 'redis'
-                          ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                          : 'border-zinc-200 dark:border-zinc-700 bg-stone-50 dark:bg-zinc-800/70 text-zinc-700 dark:text-zinc-300'
+                          ? 'border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                          : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#191e2a] text-zinc-700 dark:text-zinc-300'
                       }`}
                     >
                       <Database className="w-3.5 h-3.5" />
@@ -788,7 +996,8 @@ export function AdminDashboard({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200 dark:divide-zinc-800">
+                {/* Row 1: Core Capacity & Runtime Metrics */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-zinc-200 dark:divide-white/[0.08]">
                   <div className="p-3.5 space-y-1">
                     <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                       Active WS
@@ -891,6 +1100,114 @@ export function AdminDashboard({
                     <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
                       Slow frames skipped
                     </p>
+                  </div>
+                </div>
+
+                {/* Row 2: Live p50 / p95 / p99 Latency & Deep-Tech Room Telemetry */}
+                <div className="grid grid-cols-1 md:grid-cols-3 border-t border-zinc-200 dark:border-white/[0.08] divide-y md:divide-y-0 md:divide-x divide-zinc-200 dark:divide-white/[0.08] bg-stone-50/60 dark:bg-[#0f131b]">
+                  <div
+                    data-testid="admin-health-http-latency"
+                    className="p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        HTTP / API Latency
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 tabular-nums">
+                        n={overview.health.latencyMs?.http.samples ?? 0}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5">
+                        <p className="text-[10px] text-zinc-400">p50</p>
+                        <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                          {(overview.health.latencyMs?.http.p50 ?? 0).toFixed(1)}
+                          ms
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5">
+                        <p className="text-[10px] text-zinc-400">p95</p>
+                        <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">
+                          {(overview.health.latencyMs?.http.p95 ?? 0).toFixed(1)}
+                          ms
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5">
+                        <p className="text-[10px] text-zinc-400">p99</p>
+                        <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">
+                          {(overview.health.latencyMs?.http.p99 ?? 0).toFixed(1)}
+                          ms
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    data-testid="admin-health-ws-latency"
+                    className="p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        WebSocket Relay Latency
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500 tabular-nums">
+                        n={overview.health.latencyMs?.ws.samples ?? 0}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 font-mono tabular-nums">
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5">
+                        <p className="text-[10px] text-zinc-400">p50</p>
+                        <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                          {(overview.health.latencyMs?.ws.p50 ?? 0).toFixed(1)}ms
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5">
+                        <p className="text-[10px] text-zinc-400">p95</p>
+                        <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">
+                          {(overview.health.latencyMs?.ws.p95 ?? 0).toFixed(1)}ms
+                        </p>
+                      </div>
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5">
+                        <p className="text-[10px] text-zinc-400">p99</p>
+                        <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">
+                          {(overview.health.latencyMs?.ws.p99 ?? 0).toFixed(1)}ms
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    data-testid="admin-health-deeptech-rooms"
+                    className="p-3.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Deep-Tech Active Rooms
+                      </span>
+                      <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500">
+                        Anonymized
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 font-mono tabular-nums">
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <Lock className="w-3 h-3 text-emerald-500" />
+                          <span>E2E</span>
+                        </span>
+                        <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                          {overview.health.activeE2eeRooms ?? 0}
+                        </span>
+                      </div>
+                      <div className="rounded-lg bg-white dark:bg-[#191e2a] border border-zinc-200/80 dark:border-white/[0.06] px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <Radio className="w-3 h-3 text-emerald-500" />
+                          <span>P2P</span>
+                        </span>
+                        <span className="text-sm font-bold text-zinc-800 dark:text-zinc-100">
+                          {overview.health.activeP2pRooms ?? 0}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </section>
