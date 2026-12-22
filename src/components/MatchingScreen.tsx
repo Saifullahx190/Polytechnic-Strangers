@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, Moon, Sun, MessageSquare } from 'lucide-react';
+import { Bell, BellRing, ExternalLink, Moon, Sun, MessageSquare } from 'lucide-react';
 import type { MatchPreferences } from '../shared/constants';
 import { getDepartmentAccent } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
 import type { SponsorConfig } from '../shared/sponsor';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
+import type { MatchNotificationPermission } from '../utils/matchNotifications';
 import { AdSlot } from './AdSlot';
 
 interface MatchingScreenProps {
@@ -17,6 +18,9 @@ interface MatchingScreenProps {
   onToggleLang: () => void;
   preferences: MatchPreferences;
   onCancel: () => void;
+  matchNotifyEnabled?: boolean;
+  matchNotifyPermission?: MatchNotificationPermission;
+  onToggleMatchNotify?: () => void;
   sponsor?: SponsorConfig | null;
 }
 
@@ -29,6 +33,9 @@ export function MatchingScreen({
   onToggleLang,
   preferences,
   onCancel,
+  matchNotifyEnabled = false,
+  matchNotifyPermission = 'unsupported',
+  onToggleMatchNotify,
   sponsor = null,
 }: MatchingScreenProps) {
   const s = getUiStrings(lang);
@@ -224,6 +231,47 @@ export function MatchingScreen({
           )}
 
           <div className="space-y-4">
+            {/* Opt-In Background Match Notification Toggle (hidden if unsupported or denied) */}
+            {onToggleMatchNotify &&
+              matchNotifyPermission !== 'unsupported' &&
+              matchNotifyPermission !== 'denied' && (
+                <div className="flex flex-col items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="match-notify-toggle"
+                    aria-pressed={matchNotifyEnabled && matchNotifyPermission === 'granted'}
+                    onClick={onToggleMatchNotify}
+                    className={`min-h-[44px] px-4 py-2 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98] whitespace-nowrap cursor-pointer ${
+                      matchNotifyEnabled && matchNotifyPermission === 'granted'
+                        ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                        : 'border-zinc-200 dark:border-white/[0.1] bg-white/90 dark:bg-[#12161f] hover:border-emerald-500/40 text-zinc-700 dark:text-zinc-200'
+                    }`}
+                  >
+                    {matchNotifyEnabled && matchNotifyPermission === 'granted' ? (
+                      <BellRing className="w-4 h-4 text-emerald-500 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Bell className="w-4 h-4 text-zinc-500 dark:text-zinc-400 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {matchNotifyEnabled && matchNotifyPermission === 'granted'
+                        ? lang === 'bn'
+                          ? 'ম্যাচ হলে নোটিফিকেশন: চালু'
+                          : 'Notify when matched: On'
+                        : lang === 'bn'
+                          ? '🔔 ম্যাচ হলে নোটিফিকেশন দাও'
+                          : '🔔 Notify when matched'}
+                    </span>
+                  </button>
+                  {matchNotifyEnabled && matchNotifyPermission === 'granted' && (
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {lang === 'bn'
+                        ? 'অন্য ট্যাবে থাকলেও ম্যাচ হওয়ার সাথে সাথে জানাবে।'
+                        : 'Only alerts if you switch to another tab while waiting.'}
+                    </p>
+                  )}
+                </div>
+              )}
+
             <button
               type="button"
               onClick={onCancel}

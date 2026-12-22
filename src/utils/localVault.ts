@@ -1,0 +1,639 @@
+/**
+ * High-Speed Offline-First IndexedDB Vault (`ps_local_vault_v1`)
+ *
+ * - Stores 24-hour local chat transcripts, saved friends, daily save quota,
+ *   and BTEB Toolkit history asynchronously in IndexedDB so JSON serialization
+ *   never blocks the main UI thread on mobile devices.
+ * - Automatically performs one-time transparent migration from legacy `localStorage`
+ *   keys (`ps_friends_list`, `ps_saved_chats`, `ps_save_quota`) on first open.
+ * - Falls back seamlessly to `localStorage` (or in-memory if storage is blocked in
+ *   strict private/incognito modes) without throwing.
+ */
+
+import {
+  MAX_DAILY_SAVES,
+  SAVED_CHAT_TTL_MS,
+  type ChatMessage,
+  type FriendRecord,
+  type SavedChatRecord,
+} from '../shared/constants';
+import { sanitizeNickname, stripControlAndBidi } from '../shared/validation';
+import type { ProbidhanYear } from '../shared/btebToolkit';
+import type { BtebExam, BtebRegulation, BtebSemester } from '../shared/btebResults';
+
+export const LOCAL_VAULT_DB_NAME = 'ps_local_vault_v1';
+export const LOCAL_VAULT_STORE_NAME = 'kv';
+export const LOCAL_VAULT_DB_VERSION = 1;
+
+export const LEGACY_FRIENDS_KEY = 'ps_friends_list';
+export const LEGACY_SAVED_CHATS_KEY = 'ps_saved_chats';
+export const LEGACY_SAVE_QUOTA_KEY = 'ps_save_quota';
+export const TOOLKIT_HISTORY_FALLBACK_KEY = 'ps_toolkit_history_v1';
+
+const VAULT_KEY_FRIENDS = 'friends';
+const VAULT_KEY_SAVED_CHATS = 'saved_chats';
+const VAULT_KEY_SAVE_QUOTA = 'save_quota';
+const VAULT_KEY_TOOLKIT_HISTORY = 'toolkit_history';
+const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
+
+export const MAX_TOOLKIT_RESULT_HISTORY = 10;
+
+export interface DailySaveQuota {
+  dateKey: string;
+  count: number;
+}
+
+export interface ToolkitResultLookupEntry {
+  roll: string;
+  exam: BtebExam;
+  semester: BtebSemester;
+  regulation: BtebRegulation;
+  status: 'PASSED' | 'REFERRED' | 'NOT_FOUND' | 'UNKNOWN';
+  gpa?: string | null;
+  checkedAt: number;
+}
+
+export interface ToolkitHistoryData {
+  probidhan: ProbidhanYear;
+  semesterInputs: string[];
+  targetCgpa: string;
+  recentResults: ToolkitResultLookupEntry[];
+  updatedAt: number;
+}
+
+export const DEFAULT_TOOLKIT_HISTORY: ToolkitHistoryData = {
+  probidhan: '2022',
+  semesterInputs: ['', '', '', '', '', '', '', ''],
+  targetCgpa: '3.75',
+  recentResults: [],
+  updatedAt: 0,
+};
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
+}
+
+export interface AsyncKvBackend {
+  get<T>(key: string): Promise<T | undefined>;
+  set<T>(key: string, value: T): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export interface VaultRuntimeEnv {
+  indexedDB?: IDBFactory | null;
+  localStorage?: StorageLike | null;
+  backendOverride?: AsyncKvBackend | null;
+}
+
+export type SaveChatVaultResult =
+  | { ok: true; record: SavedChatRecord; remainingToday: number; chats: SavedChatRecord[] }
+  | { ok: false; error: string };
+
+function getTodayKey(now = Date.now()): string {
+  const d = new Date(now);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getDefaultStorage(override?: StorageLike | null): StorageLike | null {
+  if (override !== undefined) return override;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+  } catch {
+    // Incognito or sandboxed iframe may block localStorage getter
+  }
+  return null;
+}
+
+function getDefaultIndexedDb(override?: IDBFactory | null): IDBFactory | null {
+  if (override !== undefined) return override;
+  try {
+    if (typeof globalThis !== 'undefined' && globalThis.indexedDB) {
+      return globalThis.indexedDB;
+    }
+  } catch {
+    // Private mode / blocked IndexedDB
+  }
+  return null;
+}
+
+export function sanitizeFriendsList(raw: unknown): FriendRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: FriendRecord[] = [];
+  for (const item of raw) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      typeof (item as FriendRecord).token !== 'string' ||
+      typeof (item as FriendRecord).nickname !== 'string' ||
+      typeof (item as FriendRecord).addedAt !== 'number'
+    ) {
+      continue;
+    }
+    const f = item as FriendRecord;
+    if (!/^[a-zA-Z0-9_-]{8,80}$/.test(f.token) || seen.has(f.token)) continue;
+    seen.add(f.token);
+    out.push({
+      token: f.token,
+      nickname: sanitizeNickname(f.nickname, 'Campus Friend'),
+      institute: typeof f.institute === 'string' ? f.institute.slice(0, 80) : null,
+      department: typeof f.department === 'string' ? f.department.slice(0, 40) : null,
+      shift: typeof f.shift === 'string' ? f.shift.slice(0, 20) : null,
+      addedAt: f.addedAt,
+    });
+  }
+  return out;
+}
+
+export function sanitizeSavedChatsList(
+  raw: unknown,
+  now = Date.now(),
+): { active: SavedChatRecord[]; pruned: boolean } {
+  if (!Array.isArray(raw)) return { active: [], pruned: false };
+  const active = raw.filter(
+    (chat): chat is SavedChatRecord =>
+      Boolean(chat) &&
+      typeof chat === 'object' &&
+      typeof (chat as SavedChatRecord).id === 'string' &&
+      typeof (chat as SavedChatRecord).savedAt === 'number' &&
+      typeof (chat as SavedChatRecord).expiresAt === 'number' &&
+      (chat as SavedChatRecord).expiresAt > now &&
+      Array.isArray((chat as SavedChatRecord).messages),
+  );
+  active.sort((a, b) => b.savedAt - a.savedAt);
+  return { active, pruned: active.length !== raw.length };
+}
+
+export function sanitizeToolkitHistory(raw: unknown): ToolkitHistoryData {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_TOOLKIT_HISTORY, semesterInputs: [...DEFAULT_TOOLKIT_HISTORY.semesterInputs], recentResults: [] };
+  }
+  const obj = raw as Partial<ToolkitHistoryData>;
+  const probidhan: ProbidhanYear = obj.probidhan === '2016' ? '2016' : '2022';
+  const semesterInputs = Array.from({ length: 8 }, (_, idx) => {
+    const val = Array.isArray(obj.semesterInputs) ? obj.semesterInputs[idx] : '';
+    return typeof val === 'string' ? val.trim().slice(0, 8) : '';
+  });
+  const targetCgpa =
+    typeof obj.targetCgpa === 'string' && obj.targetCgpa.trim().length <= 8
+      ? obj.targetCgpa.trim()
+      : '3.75';
+
+  const recentResults: ToolkitResultLookupEntry[] = [];
+  if (Array.isArray(obj.recentResults)) {
+    for (const item of obj.recentResults) {
+      if (recentResults.length >= MAX_TOOLKIT_RESULT_HISTORY) break;
+      if (
+        !item ||
+        typeof item !== 'object' ||
+        typeof item.roll !== 'string' ||
+        !/^\d{6}$/.test(item.roll) ||
+        typeof item.exam !== 'string' ||
+        typeof item.semester !== 'number' ||
+        typeof item.regulation !== 'string'
+      ) {
+        continue;
+      }
+      recentResults.push({
+        roll: item.roll,
+        exam: item.exam as BtebExam,
+        semester: item.semester as BtebSemester,
+        regulation: (item.regulation === '2016' ? '2016' : '2022') as BtebRegulation,
+        status:
+          item.status === 'PASSED' ||
+          item.status === 'REFERRED' ||
+          item.status === 'NOT_FOUND'
+            ? item.status
+            : 'UNKNOWN',
+        gpa: typeof item.gpa === 'string' ? item.gpa.slice(0, 8) : null,
+        checkedAt:
+          typeof item.checkedAt === 'number' && Number.isFinite(item.checkedAt)
+            ? item.checkedAt
+            : Date.now(),
+      });
+    }
+  }
+
+  return {
+    probidhan,
+    semesterInputs,
+    targetCgpa,
+    recentResults,
+    updatedAt:
+      typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
+        ? obj.updatedAt
+        : 0,
+  };
+}
+
+function createIndexedDbBackend(factory: IDBFactory): AsyncKvBackend {
+  let dbPromise: Promise<IDBDatabase> | null = null;
+
+  const openDb = (): Promise<IDBDatabase> => {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+      try {
+        const req = factory.open(LOCAL_VAULT_DB_NAME, LOCAL_VAULT_DB_VERSION);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(LOCAL_VAULT_STORE_NAME)) {
+            db.createObjectStore(LOCAL_VAULT_STORE_NAME);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+        req.onblocked = () => reject(new Error('IndexedDB open blocked'));
+      } catch (err) {
+        reject(err);
+      }
+    });
+    return dbPromise;
+  };
+
+  return {
+    async get<T>(key: string): Promise<T | undefined> {
+      const db = await openDb();
+      return new Promise<T | undefined>((resolve, reject) => {
+        try {
+          const tx = db.transaction(LOCAL_VAULT_STORE_NAME, 'readonly');
+          const store = tx.objectStore(LOCAL_VAULT_STORE_NAME);
+          const req = store.get(key);
+          req.onsuccess = () => resolve(req.result as T | undefined);
+          req.onerror = () => reject(req.error ?? new Error('IDB get failed'));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    },
+    async set<T>(key: string, value: T): Promise<void> {
+      const db = await openDb();
+      return new Promise<void>((resolve, reject) => {
+        try {
+          const tx = db.transaction(LOCAL_VAULT_STORE_NAME, 'readwrite');
+          const store = tx.objectStore(LOCAL_VAULT_STORE_NAME);
+          const req = store.put(value, key);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error ?? new Error('IDB put failed'));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    },
+    async delete(key: string): Promise<void> {
+      const db = await openDb();
+      return new Promise<void>((resolve, reject) => {
+        try {
+          const tx = db.transaction(LOCAL_VAULT_STORE_NAME, 'readwrite');
+          const store = tx.objectStore(LOCAL_VAULT_STORE_NAME);
+          const req = store.delete(key);
+          req.onsuccess = () => resolve();
+          req.onerror = () => reject(req.error ?? new Error('IDB delete failed'));
+        } catch (err) {
+          reject(err);
+        }
+      });
+    },
+  };
+}
+
+function readJsonFromStorage<T>(storage: StorageLike | null, key: string): T | undefined {
+  if (!storage) return undefined;
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return undefined;
+    return JSON.parse(raw) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeJsonToStorage(storage: StorageLike | null, key: string, value: unknown): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export class LocalVaultClient {
+  private readonly storage: StorageLike | null;
+  private idbBackend: AsyncKvBackend | null;
+  private idbDisabled = false;
+  private migrationPromise: Promise<void> | null = null;
+  private readonly memoryFallback = new Map<string, unknown>();
+
+  constructor(env?: VaultRuntimeEnv) {
+    this.storage = getDefaultStorage(env?.localStorage);
+    if (env?.backendOverride !== undefined) {
+      this.idbBackend = env.backendOverride;
+    } else {
+      const factory = getDefaultIndexedDb(env?.indexedDB);
+      this.idbBackend = factory ? createIndexedDbBackend(factory) : null;
+    }
+  }
+
+  isUsingIndexedDb(): boolean {
+    return Boolean(this.idbBackend) && !this.idbDisabled;
+  }
+
+  /**
+   * Transparently migrates legacy `localStorage` data (`ps_friends_list`, `ps_saved_chats`,
+   * `ps_save_quota`, `ps_toolkit_history_v1`) into IndexedDB once on first access.
+   */
+  async ensureMigrated(now = Date.now()): Promise<void> {
+    if (!this.isUsingIndexedDb()) return;
+    if (this.migrationPromise) return this.migrationPromise;
+
+    this.migrationPromise = (async () => {
+      try {
+        const alreadyMigrated = await this.idbBackend!.get<boolean>(VAULT_KEY_MIGRATED_V1);
+        if (alreadyMigrated) return;
+
+        // Migrate friends if IndexedDB does not have them yet
+        const existingFriends = await this.idbBackend!.get<FriendRecord[]>(VAULT_KEY_FRIENDS);
+        if (!existingFriends) {
+          const legacyFriends = readJsonFromStorage<unknown>(this.storage, LEGACY_FRIENDS_KEY);
+          const cleanFriends = sanitizeFriendsList(legacyFriends);
+          if (cleanFriends.length > 0) {
+            await this.idbBackend!.set(VAULT_KEY_FRIENDS, cleanFriends);
+          }
+        }
+
+        // Migrate active (unexpired) 24h saved chats
+        const existingChats = await this.idbBackend!.get<SavedChatRecord[]>(VAULT_KEY_SAVED_CHATS);
+        if (!existingChats) {
+          const legacyChats = readJsonFromStorage<unknown>(this.storage, LEGACY_SAVED_CHATS_KEY);
+          const { active } = sanitizeSavedChatsList(legacyChats, now);
+          if (active.length > 0) {
+            await this.idbBackend!.set(VAULT_KEY_SAVED_CHATS, active);
+          }
+        }
+
+        // Migrate daily save quota
+        const existingQuota = await this.idbBackend!.get<DailySaveQuota>(VAULT_KEY_SAVE_QUOTA);
+        if (!existingQuota) {
+          const legacyQuota = readJsonFromStorage<Partial<DailySaveQuota>>(
+            this.storage,
+            LEGACY_SAVE_QUOTA_KEY,
+          );
+          if (
+            legacyQuota &&
+            typeof legacyQuota.dateKey === 'string' &&
+            typeof legacyQuota.count === 'number'
+          ) {
+            await this.idbBackend!.set(VAULT_KEY_SAVE_QUOTA, {
+              dateKey: legacyQuota.dateKey,
+              count: legacyQuota.count,
+            });
+          }
+        }
+
+        // Migrate toolkit history if present in localStorage fallback
+        const existingToolkit = await this.idbBackend!.get<ToolkitHistoryData>(
+          VAULT_KEY_TOOLKIT_HISTORY,
+        );
+        if (!existingToolkit) {
+          const legacyToolkit = readJsonFromStorage<unknown>(
+            this.storage,
+            TOOLKIT_HISTORY_FALLBACK_KEY,
+          );
+          if (legacyToolkit) {
+            await this.idbBackend!.set(
+              VAULT_KEY_TOOLKIT_HISTORY,
+              sanitizeToolkitHistory(legacyToolkit),
+            );
+          }
+        }
+
+        await this.idbBackend!.set(VAULT_KEY_MIGRATED_V1, true);
+      } catch {
+        // IndexedDB failed (e.g., private browsing / quota denied) -> fall back gracefully
+        this.idbDisabled = true;
+      }
+    })();
+
+    return this.migrationPromise;
+  }
+
+  private async readValue<T>(vaultKey: string, fallbackKey: string): Promise<T | undefined> {
+    await this.ensureMigrated();
+    if (this.isUsingIndexedDb()) {
+      try {
+        const val = await this.idbBackend!.get<T>(vaultKey);
+        if (val !== undefined) return val;
+      } catch {
+        this.idbDisabled = true;
+      }
+    }
+    const fromStorage = readJsonFromStorage<T>(this.storage, fallbackKey);
+    if (fromStorage !== undefined) return fromStorage;
+    return this.memoryFallback.get(vaultKey) as T | undefined;
+  }
+
+  private async writeValue<T>(
+    vaultKey: string,
+    fallbackKey: string,
+    value: T,
+    mirrorToLocalStorage = false,
+  ): Promise<boolean> {
+    await this.ensureMigrated();
+    this.memoryFallback.set(vaultKey, value);
+    let persisted = false;
+
+    if (this.isUsingIndexedDb()) {
+      try {
+        await this.idbBackend!.set(vaultKey, value);
+        persisted = true;
+      } catch {
+        this.idbDisabled = true;
+      }
+    }
+
+    if (!persisted || mirrorToLocalStorage) {
+      const ok = writeJsonToStorage(this.storage, fallbackKey, value);
+      persisted = persisted || ok;
+    }
+
+    return persisted;
+  }
+
+  async loadFriends(): Promise<FriendRecord[]> {
+    const raw = await this.readValue<unknown>(VAULT_KEY_FRIENDS, LEGACY_FRIENDS_KEY);
+    return sanitizeFriendsList(raw);
+  }
+
+  async saveFriends(friends: FriendRecord[]): Promise<FriendRecord[]> {
+    const clean = sanitizeFriendsList(friends);
+    // Mirror friends to localStorage as well so synchronous first paint stays instant
+    await this.writeValue(VAULT_KEY_FRIENDS, LEGACY_FRIENDS_KEY, clean, true);
+    return clean;
+  }
+
+  async loadSavedChats(now = Date.now()): Promise<SavedChatRecord[]> {
+    const raw = await this.readValue<unknown>(VAULT_KEY_SAVED_CHATS, LEGACY_SAVED_CHATS_KEY);
+    const { active, pruned } = sanitizeSavedChatsList(raw, now);
+    if (pruned) {
+      await this.writeValue(VAULT_KEY_SAVED_CHATS, LEGACY_SAVED_CHATS_KEY, active, false);
+    }
+    return active;
+  }
+
+  async getSaveQuota(now = Date.now()): Promise<DailySaveQuota> {
+    const today = getTodayKey(now);
+    const raw = await this.readValue<Partial<DailySaveQuota>>(
+      VAULT_KEY_SAVE_QUOTA,
+      LEGACY_SAVE_QUOTA_KEY,
+    );
+    if (raw && raw.dateKey === today && typeof raw.count === 'number') {
+      return { dateKey: today, count: raw.count };
+    }
+    return { dateKey: today, count: 0 };
+  }
+
+  async getRemainingDailySaves(now = Date.now()): Promise<number> {
+    const quota = await this.getSaveQuota(now);
+    return Math.max(0, MAX_DAILY_SAVES - quota.count);
+  }
+
+  async saveChatLocally(
+    messages: ChatMessage[],
+    contextLine: string | null,
+    now = Date.now(),
+  ): Promise<SaveChatVaultResult> {
+    if (messages.length === 0) {
+      return { ok: false, error: 'There are no messages to save yet.' };
+    }
+
+    const quota = await this.getSaveQuota(now);
+    if (quota.count >= MAX_DAILY_SAVES) {
+      return {
+        ok: false,
+        error: `Daily limit reached (${MAX_DAILY_SAVES} saves/day). Try again tomorrow.`,
+      };
+    }
+
+    const firstText = stripControlAndBidi(messages[0].text, false)
+      .replace(/\s+/g, ' ')
+      .trim();
+    const title =
+      firstText.length > 36 ? `${firstText.slice(0, 35)}…` : firstText || 'Saved Chat';
+
+    const record: SavedChatRecord = {
+      id: `save_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      savedAt: now,
+      expiresAt: now + SAVED_CHAT_TTL_MS,
+      title,
+      contextLine,
+      messages: messages.map((m) => ({
+        ...m,
+        reactions: { ...m.reactions },
+        replyTo: m.replyTo ? { ...m.replyTo } : undefined,
+      })),
+    };
+
+    const current = await this.loadSavedChats(now);
+    const next = [record, ...current];
+    const nextQuota: DailySaveQuota = {
+      dateKey: quota.dateKey,
+      count: quota.count + 1,
+    };
+
+    const savedChatsOk = await this.writeValue(
+      VAULT_KEY_SAVED_CHATS,
+      LEGACY_SAVED_CHATS_KEY,
+      next,
+      false,
+    );
+    await this.writeValue(VAULT_KEY_SAVE_QUOTA, LEGACY_SAVE_QUOTA_KEY, nextQuota, true);
+
+    if (!savedChatsOk && !this.isUsingIndexedDb()) {
+      return {
+        ok: false,
+        error: 'Browser storage is full. Delete older saved chats and try again.',
+      };
+    }
+
+    return {
+      ok: true,
+      record,
+      remainingToday: Math.max(0, MAX_DAILY_SAVES - nextQuota.count),
+      chats: next,
+    };
+  }
+
+  async deleteSavedChat(chatId: string, now = Date.now()): Promise<SavedChatRecord[]> {
+    const current = await this.loadSavedChats(now);
+    const next = current.filter((c) => c.id !== chatId);
+    await this.writeValue(VAULT_KEY_SAVED_CHATS, LEGACY_SAVED_CHATS_KEY, next, false);
+    return next;
+  }
+
+  async loadToolkitHistory(): Promise<ToolkitHistoryData> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_TOOLKIT_HISTORY,
+      TOOLKIT_HISTORY_FALLBACK_KEY,
+    );
+    return sanitizeToolkitHistory(raw);
+  }
+
+  async saveToolkitCgpaDraft(params: {
+    probidhan: ProbidhanYear;
+    semesterInputs: string[];
+    targetCgpa: string;
+    now?: number;
+  }): Promise<ToolkitHistoryData> {
+    const existing = await this.loadToolkitHistory();
+    const next = sanitizeToolkitHistory({
+      ...existing,
+      probidhan: params.probidhan,
+      semesterInputs: params.semesterInputs,
+      targetCgpa: params.targetCgpa,
+      updatedAt: params.now ?? Date.now(),
+    });
+    await this.writeValue(
+      VAULT_KEY_TOOLKIT_HISTORY,
+      TOOLKIT_HISTORY_FALLBACK_KEY,
+      next,
+      false,
+    );
+    return next;
+  }
+
+  async appendToolkitResultHistory(
+    entry: ToolkitResultLookupEntry,
+  ): Promise<ToolkitHistoryData> {
+    const existing = await this.loadToolkitHistory();
+    const deduped = existing.recentResults.filter(
+      (r) =>
+        !(
+          r.roll === entry.roll &&
+          r.semester === entry.semester &&
+          r.regulation === entry.regulation &&
+          r.exam === entry.exam
+        ),
+    );
+    const next = sanitizeToolkitHistory({
+      ...existing,
+      recentResults: [entry, ...deduped].slice(0, MAX_TOOLKIT_RESULT_HISTORY),
+      updatedAt: entry.checkedAt,
+    });
+    await this.writeValue(
+      VAULT_KEY_TOOLKIT_HISTORY,
+      TOOLKIT_HISTORY_FALLBACK_KEY,
+      next,
+      false,
+    );
+    return next;
+  }
+}
+
+export const localVault = new LocalVaultClient();

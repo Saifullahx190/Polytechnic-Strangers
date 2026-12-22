@@ -52,6 +52,7 @@ import { BtebCalculatorsTab } from './toolkit/BtebCalculatorsTab';
 import { BtebFunToolsTab } from './toolkit/BtebFunToolsTab';
 import { BtebEducationalGuide } from './toolkit/BtebEducationalGuide';
 import { AdSlot } from './AdSlot';
+import { localVault } from '../utils/localVault';
 
 export type ToolkitTab = 'results' | 'cgpa' | 'calculators' | 'flex' | 'fun';
 
@@ -122,6 +123,41 @@ export function BtebToolkitScreen({
 
   const [exporting, setExporting] = useState(false);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
+  const [vaultHydrated, setVaultHydrated] = useState(false);
+
+  // Hydrate saved BTEB CGPA draft asynchronously from IndexedDB vault (non-blocking)
+  useEffect(() => {
+    let mounted = true;
+    void localVault.loadToolkitHistory().then((history) => {
+      if (!mounted) return;
+      if (history.updatedAt > 0) {
+        setProbidhan(history.probidhan);
+        if (history.semesterInputs.some((v) => v.length > 0)) {
+          setSemesterInputs(history.semesterInputs);
+        }
+        if (history.targetCgpa) {
+          setTargetInput(history.targetCgpa);
+        }
+      }
+      setVaultHydrated(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Debounced async persistence of CGPA inputs into IndexedDB vault
+  useEffect(() => {
+    if (!vaultHydrated) return;
+    const timer = window.setTimeout(() => {
+      void localVault.saveToolkitCgpaDraft({
+        probidhan,
+        semesterInputs,
+        targetCgpa: targetInput,
+      });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [vaultHydrated, probidhan, semesterInputs, targetInput]);
 
   useEffect(() => {
     if (!exportFeedback) return;

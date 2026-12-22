@@ -131,15 +131,22 @@ import {
   type WalkieTalkieRoomState,
 } from './shared/walkieTalkie';
 import {
-  deleteSavedChat,
   getRemainingDailySaves,
   loadFriends,
   loadOrCreateUserToken,
   loadSavedChats,
   persistUserToken,
-  saveChatLocally,
-  saveFriends,
 } from './utils/localStorageVault';
+import { localVault } from './utils/localVault';
+import { TabSyncClient } from './utils/tabSync';
+import {
+  fireBackgroundMatchNotification,
+  getMatchNotificationPermission,
+  loadMatchNotifyPreference,
+  requestMatchNotificationPermission,
+  saveMatchNotifyPreference,
+  type MatchNotificationPermission,
+} from './utils/matchNotifications';
 import { LandingScreen } from './components/LandingScreen';
 import { MatchingScreen } from './components/MatchingScreen';
 import type {
@@ -331,8 +338,22 @@ function getInitialSoundEnabled(): boolean {
 }
 
 export default function App() {
-  const { theme, toggleTheme } = useTheme();
-  const { lang, toggleLang } = useLanguage();
+  const { theme, setTheme, toggleTheme: toggleThemeLocal } = useTheme();
+  const { lang, setLang, toggleLang: toggleLangLocal } = useLanguage();
+  const tabSyncRef = useRef<TabSyncClient | null>(null);
+  const skipNextFriendsBroadcastRef = useRef<boolean>(false);
+
+  const toggleTheme = useCallback(() => {
+    const nextTheme = theme === 'dark' ? 'light' : 'dark';
+    toggleThemeLocal();
+    tabSyncRef.current?.broadcastTheme(nextTheme);
+  }, [theme, toggleThemeLocal]);
+
+  const toggleLang = useCallback(() => {
+    const nextLang = lang === 'en' ? 'bn' : 'en';
+    toggleLangLocal();
+    tabSyncRef.current?.broadcastLang(nextLang);
+  }, [lang, toggleLangLocal]);
   const langRef = useRef(lang);
   useEffect(() => {
     langRef.current = lang;
@@ -625,6 +646,12 @@ export default function App() {
     loadHapticsPreference,
   );
   const [smartQuickReplies, setSmartQuickReplies] = useState<string[]>([]);
+  const [matchNotifyEnabled, setMatchNotifyEnabled] = useState<boolean>(
+    loadMatchNotifyPreference,
+  );
+  const [matchNotifyPermission, setMatchNotifyPermission] =
+    useState<MatchNotificationPermission>(() => getMatchNotificationPermission());
+  const matchNotifyEnabledRef = useRef<boolean>(matchNotifyEnabled);
   const [walkieState, setWalkieState] =
     useState<WalkieTalkieRoomState>(INITIAL_WALKIE_STATE);
   const [codepadOpen, setCodepadOpen] = useState<boolean>(false);
@@ -806,18 +833,127 @@ export default function App() {
   }, [roomGame]);
 
   useEffect(() => {
+    matchNotifyEnabledRef.current = matchNotifyEnabled;
+  }, [matchNotifyEnabled]);
+
+  // Hydrate Friends & 24h Saved Chats asynchronously from IndexedDB vault (auto-migrates legacy localStorage)
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const [vaultFriends, vaultChats, vaultRemaining] = await Promise.all([
+        localVault.loadFriends(),
+        localVault.loadSavedChats(),
+        localVault.getRemainingDailySaves(),
+      ]);
+      if (!active) return;
+      if (vaultFriends.length > 0) {
+        skipNextFriendsBroadcastRef.current = true;
+        setFriends(vaultFriends);
+      }
+      setSavedChats(vaultChats);
+      setRemainingDailySaves(vaultRemaining);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Multi-tab BroadcastChannel sync for theme, language, friends, saved chats & queue lock
+  useEffect(() => {
+    if (isAdminRoute) return;
+    const sync = new TabSyncClient();
+    tabSyncRef.current = sync;
+
+    const unsubscribe = sync.subscribe((msg) => {
+      if (msg.type === 'theme') {
+        setTheme(msg.theme);
+      } else if (msg.type === 'lang') {
+        setLang(msg.lang);
+      } else if (msg.type === 'friends_updated') {
+        skipNextFriendsBroadcastRef.current = true;
+        setFriends(msg.friends);
+      } else if (msg.type === 'saved_chats_updated') {
+        void Promise.all([
+          localVault.loadSavedChats(),
+          localVault.getRemainingDailySaves(),
+        ]).then(([chats, remaining]) => {
+          setSavedChats(chats);
+          setRemainingDailySaves(remaining);
+        });
+      } else if (msg.type === 'queue_ping') {
+        if (screenRef.current === 'matching' || screenRef.current === 'chat') {
+          sync.broadcastQueueClaim(screenRef.current);
+        }
+      } else if (msg.type === 'queue_claim') {
+        // Prevent duplicate open tabs from simultaneously occupying matchmaking queue slots
+        if (
+          (msg.phase === 'matching' || msg.phase === 'chat') &&
+          screenRef.current === 'matching'
+        ) {
+          socketRef.current?.emit('queue:leave');
+          setScreen('landing');
+          setQueueError(
+            langRef.current === 'bn'
+              ? 'অন্য ট্যাবে ম্যাচমেকিং চালু হয়েছে — ডুপ্লিকেট কিউ এড়াতে এই ট্যাবটি থামানো হয়েছে।'
+              : 'Matchmaking is active in another open tab — paused here to avoid duplicate queue slots.',
+          );
+        }
+      }
+    });
+
+    const handlePageHide = () => {
+      if (screenRef.current === 'matching' || screenRef.current === 'chat') {
+        sync.broadcastQueueClaim('idle');
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      if (screenRef.current === 'matching' || screenRef.current === 'chat') {
+        sync.broadcastQueueClaim('idle');
+      }
+      unsubscribe();
+      sync.dispose();
+      tabSyncRef.current = null;
+    };
+  }, [isAdminRoute, setLang, setTheme]);
+
+  // Keep other tabs informed when this tab transitions between matching / chat / idle
+  useEffect(() => {
+    const phase =
+      screen === 'matching' ? 'matching' : screen === 'chat' ? 'chat' : 'idle';
+    tabSyncRef.current?.broadcastQueueClaim(phase);
+  }, [screen]);
+
+  useEffect(() => {
     friendsRef.current = friends;
-    saveFriends(friends);
+    void localVault.saveFriends(friends);
+    if (skipNextFriendsBroadcastRef.current) {
+      skipNextFriendsBroadcastRef.current = false;
+    } else {
+      tabSyncRef.current?.broadcastFriendsUpdated(friends);
+    }
     socketRef.current?.emit('friends:watch', {
       friendTokens: friends.map((f) => f.token),
     });
   }, [friends]);
 
-  // Periodically refresh auto-expiring saved chats when opening drawer
+  // Periodically refresh auto-expiring saved chats asynchronously from IndexedDB vault when opening drawer
   useEffect(() => {
     if (!savedChatsDrawerOpen) return;
-    setSavedChats(loadSavedChats());
-    setRemainingDailySaves(getRemainingDailySaves());
+    let active = true;
+    void Promise.all([
+      localVault.loadSavedChats(),
+      localVault.getRemainingDailySaves(),
+    ]).then(([chats, remaining]) => {
+      if (!active) return;
+      setSavedChats(chats);
+      setRemainingDailySaves(remaining);
+    });
+    return () => {
+      active = false;
+    };
   }, [savedChatsDrawerOpen]);
 
   // Auto-dismiss transient action feedback after 5 seconds
@@ -1459,6 +1595,15 @@ export default function App() {
       runViewTransition(() => setScreen('chat'));
       playMatchSound(soundEnabledRef.current);
       triggerHaptic('match', hapticsEnabledRef.current);
+      fireBackgroundMatchNotification({
+        enabled: matchNotifyEnabledRef.current,
+        lang: langRef.current,
+        partnerLabel:
+          info.matchedDepartment ||
+          info.strangerDepartment ||
+          info.matchedInstitute ||
+          null,
+      });
       void startE2eeHandshake(info.roomId);
     });
 
@@ -2012,8 +2157,23 @@ export default function App() {
 
   const handleCancelMatching = useCallback(() => {
     socketRef.current?.emit('queue:leave');
+    tabSyncRef.current?.broadcastQueueClaim('idle');
     runViewTransition(() => setScreen('landing'));
   }, []);
+
+  const handleToggleMatchNotify = useCallback(() => {
+    if (matchNotifyEnabled && matchNotifyPermission === 'granted') {
+      setMatchNotifyEnabled(false);
+      saveMatchNotifyPreference(false);
+      return;
+    }
+    void requestMatchNotificationPermission().then((perm) => {
+      setMatchNotifyPermission(perm);
+      const nextEnabled = perm === 'granted';
+      setMatchNotifyEnabled(nextEnabled);
+      saveMatchNotifyPreference(nextEnabled);
+    });
+  }, [matchNotifyEnabled, matchNotifyPermission]);
 
   const handleSendMessage = useCallback(
     (text: string, replyToId?: string): boolean => {
@@ -2978,16 +3138,20 @@ export default function App() {
           }
         : m,
     );
-    const res = saveChatLocally(sanitizedForLocalSave, currentContextLine);
-    if (!res.ok) {
-      setChatError(res.error);
-      return;
-    }
-    setSavedChats(loadSavedChats());
-    setRemainingDailySaves(res.remainingToday);
-    setActionFeedback(
-      `Saved on this device for 24 hours (${res.remainingToday} saves left today).`,
-    );
+    void localVault
+      .saveChatLocally(sanitizedForLocalSave, currentContextLine)
+      .then((res) => {
+        if (!res.ok) {
+          setChatError(res.error);
+          return;
+        }
+        setSavedChats(res.chats);
+        setRemainingDailySaves(res.remainingToday);
+        tabSyncRef.current?.broadcastSavedChatsUpdated();
+        setActionFeedback(
+          `Saved on this device for 24 hours (${res.remainingToday} saves left today).`,
+        );
+      });
   }, [messages, currentContextLine]);
 
   const handleSaveChatAsPicture = useCallback(() => {
@@ -3215,6 +3379,9 @@ export default function App() {
           onToggleLang={toggleLang}
           preferences={preferences}
           onCancel={handleCancelMatching}
+          matchNotifyEnabled={matchNotifyEnabled}
+          matchNotifyPermission={matchNotifyPermission}
+          onToggleMatchNotify={handleToggleMatchNotify}
           sponsor={SPONSOR_CONFIG}
         />
       )}
@@ -3419,7 +3586,12 @@ export default function App() {
             onClose={() => setSavedChatsDrawerOpen(false)}
             savedChats={savedChats}
             remainingToday={remainingDailySaves}
-            onDeleteChat={(chatId) => setSavedChats(deleteSavedChat(chatId))}
+            onDeleteChat={(chatId) => {
+              void localVault.deleteSavedChat(chatId).then((next) => {
+                setSavedChats(next);
+                tabSyncRef.current?.broadcastSavedChatsUpdated();
+              });
+            }}
           />
         </Suspense>
       )}

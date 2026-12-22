@@ -29,6 +29,10 @@ import {
   SEMESTER_ORDINALS_EN,
 } from '../../shared/btebToolkit';
 import type { UiLanguage } from '../../shared/i18n';
+import {
+  localVault,
+  type ToolkitResultLookupEntry,
+} from '../../utils/localVault';
 
 interface BtebResultFinderTabProps {
   lang: UiLanguage;
@@ -60,9 +64,15 @@ export function BtebResultFinderTab({
   const [manualGpa, setManualGpa] = useState('3.75');
   const [manualReferred, setManualReferred] = useState('66651(T), 65921(T)');
   const [exporting, setExporting] = useState(false);
+  const [recentLookups, setRecentLookups] = useState<ToolkitResultLookupEntry[]>([]);
 
   useEffect(() => {
     let active = true;
+    void localVault.loadToolkitHistory().then((history) => {
+      if (active && history.recentResults.length > 0) {
+        setRecentLookups(history.recentResults);
+      }
+    });
     fetch('/api/bteb-results/datasets', { cache: 'no-cache' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { datasets?: BtebDatasetSummary[] } | null) => {
@@ -119,6 +129,27 @@ export function BtebResultFinderTab({
       }
       setQueriedRoll(normalizedRoll);
       setOutcome(body);
+      const historyStatus =
+        body.status === 'found'
+          ? body.entry.status
+          : body.status === 'not_in_sheet'
+            ? 'NOT_FOUND'
+            : 'UNKNOWN';
+      const historyGpa =
+        body.status === 'found' && typeof body.entry.gpa === 'number'
+          ? body.entry.gpa.toFixed(2)
+          : null;
+      void localVault
+        .appendToolkitResultHistory({
+          roll: normalizedRoll,
+          exam,
+          semester,
+          regulation,
+          status: historyStatus,
+          gpa: historyGpa,
+          checkedAt: Date.now(),
+        })
+        .then((updated) => setRecentLookups(updated.recentResults));
     } catch {
       setErrorMsg(
         lang === 'bn'
@@ -247,6 +278,34 @@ export function BtebResultFinderTab({
               : 'Look up your 6-digit BTEB roll for GPA or referred codes and export a clean shareable PNG card.'}
           </p>
         </div>
+
+        {recentLookups.length > 0 && (
+          <div className="space-y-1.5" data-testid="bteb-recent-lookups">
+            <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+              {lang === 'bn' ? 'সাম্প্রতিক সার্চ (অফলাইন ভল্ট)' : 'Recent checks (offline vault)'}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {recentLookups.slice(0, 5).map((item) => (
+                <button
+                  key={`${item.roll}-${item.semester}-${item.regulation}`}
+                  type="button"
+                  onClick={() => {
+                    setRollInput(item.roll);
+                    setExam(item.exam);
+                    setSemester(item.semester);
+                    setRegulation(item.regulation);
+                  }}
+                  className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:border-emerald-500/40 dark:bg-[#191e2a] text-xs font-mono tabular-nums text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <span>{item.roll}</span>
+                  <span className="text-[10px] text-zinc-400">
+                    {item.semester}S{item.gpa ? ` · ${item.gpa}` : ''}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <form onSubmit={handleLookup} className="space-y-3.5">
           {/* 6-Digit Roll Input */}
