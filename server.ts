@@ -103,6 +103,7 @@ import {
   PEACEFUL_CHAT_MIN_MESSAGES_EACH,
   type ChampionshipAwardReason,
 } from './src/shared/championship.ts';
+import { ActivityTickerBuffer } from './src/shared/activityTicker.ts';
 import { validateRtcSignalPayload } from './src/shared/webrtcSignaling.ts';
 import {
   VOICE_CLIPS_PER_MINUTE,
@@ -407,6 +408,9 @@ const ipQueueLimiter = new SlidingWindowLimiter(
 // Ephemeral Campus Vibe Ticker store (15m TTL, max 25 items, 3m per-socket cooldown)
 const campusVibeStore = new CampusVibeStore();
 const ipVibeLimiter = new SlidingWindowLimiter(60_000, 3);
+
+// Bounded Zero-PII Anonymized Ambient Activity Ring Buffer (coalesced into 3s campus_pulse ticks)
+const activityTicker = new ActivityTickerBuffer();
 
 // 24-Hour Ephemeral Campus Confessions Wall (24h TTL, bounded max 200 items, 10m per-IP cooldown)
 const confessionStore = new CampusConfessionStore();
@@ -962,6 +966,7 @@ async function startServer() {
         now,
       ),
       divisionPulse: computeDivisionPulse(divisionSamples),
+      recentActivity: activityTicker.getSnapshot(8, now),
     };
   }
 
@@ -1650,6 +1655,12 @@ async function startServer() {
             'arcade_win',
             `viva:${activeRoom.id}:${activeRoom.game.matchNumber}`,
           );
+          const winnerPrefs = activeRoom.prefsBySocket[activeRoom.game.winnerSocketId];
+          activityTicker.recordVivaLead(winnerPrefs?.department);
+          broadcastCampusPulse();
+        } else {
+          activityTicker.recordVivaLead(null);
+          broadcastCampusPulse();
         }
       } else {
         scheduleVivaQuestionTimer(roomId);
@@ -1801,6 +1812,14 @@ async function startServer() {
     io.to(socketB).emit('chat:counts', { you: 0, stranger: 0 });
     io.to(socketA).emit('chat:chemistry', initialChemistry);
     io.to(socketB).emit('chat:chemistry', initialChemistry);
+    activityTicker.recordMatch({
+      instituteA: prefsA.institute,
+      instituteB: prefsB.institute,
+      departmentA: prefsA.department,
+      departmentB: prefsB.department,
+      studyMode: prefsA.chatMode === 'study' || prefsB.chatMode === 'study',
+    });
+    broadcastCampusPulse();
     return true;
   }
 
@@ -2191,6 +2210,8 @@ async function startServer() {
       });
       socket.emit('confessions:list', publicList);
       broadcastCoalescer.markDirty('confessions');
+      activityTicker.recordConfessionPosted(validation.category, now);
+      broadcastCampusPulse();
     });
 
     socket.on('confessions:react', (payload: unknown) => {
@@ -5277,6 +5298,8 @@ async function startServer() {
       semester,
       regulation,
     });
+    activityTicker.recordBtebResultLookup(semester);
+    broadcastCampusPulse();
     res.json(outcome);
   });
 

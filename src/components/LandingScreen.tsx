@@ -44,6 +44,7 @@ import type { ThemeMode } from '../hooks/useTheme';
 import { InstituteSelector } from './InstituteSelector';
 import { TurnstileWidget } from './TurnstileWidget';
 import { CampusVibeTicker } from './CampusVibeTicker';
+import { AmbientActivityTicker } from './AmbientActivityTicker';
 import { CampusChampionshipCard } from './CampusChampionshipCard';
 import { DailyPollCard } from './DailyPollCard';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -54,6 +55,44 @@ import {
   LEGAL_PAGE_SLUGS,
   type LegalPageSlug,
 } from '../shared/legalRoutes';
+
+const HERO_CAMPUS_QUICK_PICKS: readonly {
+  institute: string;
+  shortEn: string;
+  shortBn: string;
+}[] = [
+  { institute: ANY_INSTITUTE, shortEn: 'Any Poly', shortBn: 'যেকোনো পলি' },
+  {
+    institute: 'Dhaka Polytechnic Institute',
+    shortEn: 'Dhaka Poly',
+    shortBn: 'ঢাকা পলি',
+  },
+  {
+    institute: 'Chattogram Polytechnic Institute',
+    shortEn: 'CTG Poly',
+    shortBn: 'চট্টগ্রাম পলি',
+  },
+  {
+    institute: 'Rajshahi Polytechnic Institute',
+    shortEn: 'Rajshahi Poly',
+    shortBn: 'রাজশাহী পলি',
+  },
+  {
+    institute: 'Khulna Polytechnic Institute',
+    shortEn: 'Khulna Poly',
+    shortBn: 'খুলনা পলি',
+  },
+  {
+    institute: 'Mymensingh Polytechnic Institute',
+    shortEn: 'Mymensingh Poly',
+    shortBn: 'ময়মনসিংহ পলি',
+  },
+  {
+    institute: 'Sylhet Polytechnic Institute',
+    shortEn: 'Sylhet Poly',
+    shortBn: 'সিলেট পলি',
+  },
+];
 
 const LazyBangladeshPulseMap = lazy(() => import('./BangladeshPulseMap'));
 
@@ -327,7 +366,7 @@ export function LandingScreen({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 lg:py-12 space-y-6">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-6 pb-8 sm:pb-12 space-y-4 sm:space-y-6">
         {/* Smart Campus Invite Welcome Banner (?inst=<slug>) */}
         {inviteWelcomeInstitute && (
           <div
@@ -363,11 +402,11 @@ export function LandingScreen({
         {isNightOwl && (
           <div
             data-testid="night-owl-banner"
-            className="animate-bubble-in rounded-2xl border border-amber-300/75 dark:border-amber-400/25 bg-gradient-to-r from-indigo-50/90 via-white/90 to-amber-50/85 dark:from-indigo-950/75 dark:via-zinc-900/85 dark:to-amber-950/45 backdrop-blur-md px-3.5 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-xs"
+            className="animate-bubble-in rounded-2xl border border-amber-300/75 dark:border-amber-400/25 bg-gradient-to-r from-indigo-50/90 via-white/90 to-amber-50/85 dark:from-indigo-950/75 dark:via-zinc-900/85 dark:to-amber-950/45 backdrop-blur-md px-3.5 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 shadow-xs"
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
-                className="w-8 h-8 rounded-xl bg-amber-500/15 dark:bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-base shrink-0"
+                className="w-7 h-7 rounded-xl bg-amber-500/15 dark:bg-amber-400/15 border border-amber-400/30 flex items-center justify-center text-sm shrink-0"
                 aria-hidden="true"
               >
                 🌙
@@ -412,7 +451,7 @@ export function LandingScreen({
           <div
             role="status"
             data-testid="direct-invite-banner"
-            className="animate-bubble-in rounded-2xl border border-teal-200 dark:border-teal-800 bg-teal-50/95 dark:bg-teal-950/60 backdrop-blur-md px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-xs"
+            className="animate-bubble-in rounded-2xl border border-teal-200 dark:border-teal-800 bg-teal-50/95 dark:bg-teal-950/60 backdrop-blur-md px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-xs"
           >
             <div className="space-y-0.5 min-w-0">
               <p className="text-sm font-semibold text-teal-900 dark:text-teal-100">
@@ -445,6 +484,248 @@ export function LandingScreen({
           </div>
         )}
 
+        {/* Calm Single-Line Anonymized Ambient Activity Ticker (Zero-PII) */}
+        <AmbientActivityTicker
+          items={campusPulse.recentActivity}
+          connected={isSocketConnected}
+          lang={lang}
+        />
+
+        {/* Zero-Friction Above-the-Fold Hero: Sharp Headline, Live Online Pulse, Compact Campus Quick-Pick & Primary Start Chat CTA */}
+        <section
+          data-testid="zero-friction-hero"
+          aria-label={lang === 'bn' ? 'দ্রুত চ্যাট শুরু' : 'Quick start chat'}
+          className="rounded-3xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/95 dark:bg-[#12161f] p-4 sm:p-6 lg:p-7"
+        >
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-8 items-center">
+            {/* Hero Headline + Live Anonymized Online Pulse */}
+            <div className="lg:col-span-7 space-y-2.5 sm:space-y-3">
+              <div
+                aria-live="polite"
+                className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-400"
+              >
+                <span className="inline-flex items-center gap-1.5 font-mono font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      isSocketConnected ? 'bg-emerald-500' : 'bg-amber-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {isSocketConnected
+                      ? `${onlineCount} ${s.onlineShort}`
+                      : s.connecting}
+                  </span>
+                </span>
+                <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">
+                  ·
+                </span>
+                <span className="truncate">
+                  {campusPulse.topDepartments.length > 0
+                    ? campusPulse.topDepartments
+                        .slice(0, 3)
+                        .map((item) => getShortDepartmentName(item.department))
+                        .join(' · ')
+                    : lang === 'bn'
+                      ? '১২৭+ পলিটেকনিক · E2E সুরক্ষিত'
+                      : '127+ Polytechnics · E2E Encrypted'}
+                </span>
+              </div>
+
+              <h1
+                className={`font-display text-2xl sm:text-3xl lg:text-[2.35rem] font-bold tracking-tight text-zinc-900 dark:text-zinc-50 [text-wrap:balance] ${
+                  lang === 'bn' ? 'leading-[1.34]' : 'leading-[1.14]'
+                }`}
+              >
+                {s.heroTagline}
+              </h1>
+
+              <p className="text-xs sm:text-sm lg:text-[15px] leading-relaxed text-zinc-600 dark:text-zinc-400 max-w-xl">
+                {s.heroSubtitle}
+              </p>
+
+              {/* Compact 1-Tap Campus Quick-Pick Strip */}
+              <div className="pt-1 space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
+                  <span className="font-medium">
+                    {lang === 'bn' ? 'ক্যাম্পাস দ্রুত বেছে নাও' : 'Quick campus pick'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      document
+                        .getElementById('match-filters')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline underline-offset-2 cursor-pointer whitespace-nowrap"
+                  >
+                    {lang === 'bn' ? 'সব ১২৭+ ক্যাম্পাস ↓' : 'All 127+ campuses ↓'}
+                  </button>
+                </div>
+
+                <div
+                  data-testid="hero-campus-quickpick"
+                  role="group"
+                  aria-label={lang === 'bn' ? 'ক্যাম্পাস দ্রুত বাছাই' : 'Quick campus selector'}
+                  className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+                >
+                  {HERO_CAMPUS_QUICK_PICKS.map((pick) => {
+                    const selected = preferences.institute === pick.institute;
+                    return (
+                      <button
+                        key={pick.institute}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          onChangePreferences({
+                            ...preferences,
+                            institute: pick.institute,
+                            division: 'any',
+                          })
+                        }
+                        className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium transition-colors active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                          selected
+                            ? 'border-emerald-500/70 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 font-semibold'
+                            : 'border-zinc-200/90 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-white/[0.18]'
+                        }`}
+                      >
+                        {lang === 'bn' ? pick.shortBn : pick.shortEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* Right / Bottom Focal Action Block: Single Unmistakable Primary Start Chat CTA */}
+            <div className="lg:col-span-5 space-y-3 lg:border-l lg:border-zinc-200/80 lg:dark:border-white/[0.08] lg:pl-7">
+              <label
+                htmlFor="hero-rules-agreement"
+                className="flex items-start gap-2.5 cursor-pointer select-none"
+              >
+                <span className="pt-0.5 shrink-0">
+                  <input
+                    id="hero-rules-agreement"
+                    type="checkbox"
+                    checked={agreedToRules}
+                    onChange={(e) => onChangeAgreed(e.target.checked)}
+                    className="w-4 h-4 sm:w-5 sm:h-5 rounded border-zinc-300 dark:border-zinc-700 text-emerald-600 focus:ring-2 focus:ring-emerald-500 accent-emerald-600 cursor-pointer"
+                  />
+                </span>
+                <span className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                  {s.agreePrefix}{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onOpenRules('rules');
+                    }}
+                    className="font-semibold text-emerald-700 dark:text-emerald-400 underline underline-offset-2 cursor-pointer"
+                  >
+                    {s.communityRules}
+                  </button>{' '}
+                  {s.agreeSuffix}
+                </span>
+              </label>
+
+              {turnstileSiteKey && (
+                <TurnstileWidget
+                  siteKey={turnstileSiteKey}
+                  theme={theme}
+                  resetKey={turnstileResetKey}
+                  onToken={onTurnstileToken}
+                  onExpire={onTurnstileExpire}
+                  onError={onTurnstileError}
+                />
+              )}
+
+              {queueError && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/50 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+                >
+                  {queueError}
+                </p>
+              )}
+
+              {preferences.division && preferences.division !== 'any' && (
+                <div
+                  data-testid="active-division-filter-banner"
+                  className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-50/85 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-400/35 dark:bg-emerald-950/40 dark:text-emerald-200"
+                >
+                  <span className="inline-flex min-w-0 items-center gap-2 font-semibold">
+                    <Compass
+                      className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">
+                      {lang === 'bn'
+                        ? `আঞ্চলিক ফিল্টার: ${getDivisionMeta(preferences.division).nameBn} বিভাগ`
+                        : `Regional filter: ${getDivisionMeta(preferences.division).nameEn} Division`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="clear-division-filter-btn"
+                    onClick={() =>
+                      onChangePreferences({
+                        ...preferences,
+                        division: 'any',
+                      })
+                    }
+                    aria-label={
+                      lang === 'bn'
+                        ? 'বিভাগ ফিল্টার সরাও'
+                        : 'Clear regional division filter'
+                    }
+                    className="inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-lg text-emerald-800 transition-colors hover:bg-emerald-200/60 dark:text-emerald-200 dark:hover:bg-emerald-900/60 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={
+                  !agreedToRules || (Boolean(turnstileSiteKey) && !turnstileToken)
+                }
+                onClick={onStartChatting}
+                data-testid="start-chatting-btn"
+                className={`w-full min-h-[50px] px-5 py-3 rounded-2xl text-sm sm:text-base font-semibold flex items-center justify-center gap-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500 ${
+                  agreedToRules && (!turnstileSiteKey || Boolean(turnstileToken))
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm active:scale-[0.99] cursor-pointer'
+                    : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 cursor-not-allowed'
+                }`}
+              >
+                <span>{s.startChatting}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+              </button>
+
+              <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span className="truncate">
+                  {preferences.institute !== ANY_INSTITUTE
+                    ? preferences.institute
+                    : lang === 'bn'
+                      ? 'কোনো লগইন বা রোল লাগে না'
+                      : 'Zero signup · Zero chat logs'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    document
+                      .getElementById('match-filters')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 underline-offset-2 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {lang === 'bn' ? 'ফিল্টার ও স্টাডি মোড ↓' : 'Filters & Study mode ↓'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         {/* Live Ephemeral Campus Vibe Ticker */}
         <CampusVibeTicker
           vibes={vibes}
@@ -456,25 +737,9 @@ export function LandingScreen({
           onClearError={onClearVibeError}
         />
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-10 items-start">
-          {/* Left Column: Hero, Live Campus Pulse & Quick Actions */}
-          <section className="lg:col-span-5 lg:pt-3 space-y-6">
-            <div className="space-y-3.5">
-              <p className="font-mono text-xs font-medium tracking-tight text-emerald-700 dark:text-emerald-400">
-                polytechnicstrangers.bd · BTEB Student Network
-              </p>
-              <h1
-                className={`font-display text-2xl sm:text-4xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 [text-wrap:balance] ${
-                  lang === 'bn' ? 'leading-[1.36]' : 'leading-[1.18]'
-                }`}
-              >
-                {s.heroTagline}
-              </h1>
-              <p className="text-sm sm:text-base leading-relaxed text-zinc-600 dark:text-zinc-400">
-                {s.heroSubtitle}
-              </p>
-            </div>
-
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+          {/* Left Column: Live Campus Pulse, Championship, 8-Division Map & Daily Poll */}
+          <section className="lg:col-span-5 space-y-5">
             {/* Live Campus Pulse Bar (Server-Authoritative, Zero Identity Leakage) */}
             <div
               data-testid="live-campus-pulse"
@@ -660,10 +925,11 @@ export function LandingScreen({
             </div>
           </section>
 
-          {/* Right Column: Studio Matching Preferences & 18+ Gate */}
+          {/* Right Column: Studio Matching Preferences & Deep Filters */}
           <section
+            id="match-filters"
             aria-label="Matching preferences"
-            className="lg:col-span-7 bg-white/95 dark:bg-[#12161f] border border-zinc-200/90 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-[0_12px_36px_-20px_rgba(15,23,42,0.14)] dark:shadow-none space-y-4"
+            className="lg:col-span-7 scroll-mt-16 bg-white/95 dark:bg-[#12161f] border border-zinc-200/90 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-[0_12px_36px_-20px_rgba(15,23,42,0.14)] dark:shadow-none space-y-4"
           >
             {/* Active Department Session Accent Header */}
             <div className="flex items-center justify-between gap-3 px-1">
@@ -1029,70 +1295,13 @@ export function LandingScreen({
                 </span>
               </label>
 
-              {turnstileSiteKey && (
-                <TurnstileWidget
-                  siteKey={turnstileSiteKey}
-                  theme={theme}
-                  resetKey={turnstileResetKey}
-                  onToken={onTurnstileToken}
-                  onExpire={onTurnstileExpire}
-                  onError={onTurnstileError}
-                />
-              )}
-
-              {queueError && (
-                <p
-                  role="alert"
-                  className="rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/50 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300"
-                >
-                  {queueError}
-                </p>
-              )}
-
-              {preferences.division && preferences.division !== 'any' && (
-                <div
-                  data-testid="active-division-filter-banner"
-                  className="flex items-center justify-between gap-2 rounded-xl border border-teal-500/40 bg-teal-50/85 px-3 py-2 text-xs text-teal-900 dark:border-teal-400/35 dark:bg-teal-950/40 dark:text-teal-200"
-                >
-                  <span className="inline-flex min-w-0 items-center gap-2 font-semibold">
-                    <Compass
-                      className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">
-                      {lang === 'bn'
-                        ? `আঞ্চলিক ফিল্টার: ${getDivisionMeta(preferences.division).nameBn} বিভাগ`
-                        : `Regional filter: ${getDivisionMeta(preferences.division).nameEn} Division`}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="clear-division-filter-btn"
-                    onClick={() =>
-                      onChangePreferences({
-                        ...preferences,
-                        division: 'any',
-                      })
-                    }
-                    aria-label={
-                      lang === 'bn'
-                        ? 'বিভাগ ফিল্টার সরাও'
-                        : 'Clear regional division filter'
-                    }
-                    className="inline-flex min-h-[34px] min-w-[34px] shrink-0 items-center justify-center rounded-lg text-teal-800 transition-colors hover:bg-teal-200/60 dark:text-teal-200 dark:hover:bg-teal-900/60 cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-
               <button
                 type="button"
                 disabled={
                   !agreedToRules || (Boolean(turnstileSiteKey) && !turnstileToken)
                 }
                 onClick={onStartChatting}
-                data-testid="start-chatting-btn"
+                data-testid="filters-start-chatting-btn"
                 className={`w-full min-h-[50px] px-6 py-3 rounded-2xl text-sm sm:text-base font-semibold flex items-center justify-center gap-2 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 ${
                   agreedToRules && (!turnstileSiteKey || Boolean(turnstileToken))
                     ? `${activeAccent.solidBg} ${activeAccent.solidBgHover} text-white shadow-sm active:scale-[0.99] cursor-pointer`

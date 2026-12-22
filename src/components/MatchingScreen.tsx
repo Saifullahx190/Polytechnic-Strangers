@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellRing, ExternalLink, Moon, Sun, MessageSquare } from 'lucide-react';
+import { Bell, BellRing, ExternalLink, Moon, ShieldCheck, Sun } from 'lucide-react';
 import type { MatchPreferences } from '../shared/constants';
-import { getDepartmentAccent } from '../shared/departmentTheme';
+import { getDepartmentAccent, getShortDepartmentName } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
 import type { SponsorConfig } from '../shared/sponsor';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
+import { getRadarMatchStage } from '../shared/activityTicker';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { MatchNotificationPermission } from '../utils/matchNotifications';
 import { AdSlot } from './AdSlot';
@@ -24,6 +25,37 @@ interface MatchingScreenProps {
   sponsor?: SponsorConfig | null;
 }
 
+const POLYTECHNIC_MICRO_TIPS: readonly { en: string; bn: string }[] = [
+  {
+    en: 'Tip: Campus Reveal দুজন অন করলেই শুধু দেখাবে!',
+    bn: 'টিপ: Campus Reveal দুজন অন করলেই শুধু দেখাবে!',
+  },
+  {
+    en: 'Tip: Study Mode-এ DUET prep আর BTEB notes শেয়ার করতে পারো।',
+    bn: 'টিপ: স্টাডি মোডে DUET প্রিপারেশন আর BTEB নোটস শেয়ার করতে পারো।',
+  },
+  {
+    en: 'Tip: Arcade মেনুতে Live Codepad ও Logic-Gate ল্যাব আছে।',
+    bn: 'টিপ: আর্কেড মেনুতে লাইভ কোডপ্যাড ও লজিক-গেট সার্কিট ল্যাব আছে।',
+  },
+  {
+    en: 'Tip: P2P অন থাকলে Sketchpad আর Walkie-Talkie সরাসরি পিয়ার-টু-পিয়ার চলে।',
+    bn: 'টিপ: P2P অন থাকলে স্কেচপ্যাড ও ওয়াকি-টকি সরাসরি পিয়ার-টু-পিয়ার চলে।',
+  },
+  {
+    en: 'Tip: চ্যাট শেষে "Save 24h" দিলে শুধু তোমার ডিভাইসে ২৪ ঘণ্টা থাকবে।',
+    bn: 'টিপ: চ্যাট শেষে "Save 24h" দিলে শুধু তোমার ডিভাইসে ২৪ ঘণ্টা থাকবে।',
+  },
+  {
+    en: 'Tip: বাম নিচের Next বাটনে এক ট্যাপেই নতুন স্ট্রেঞ্জারের সাথে কানেক্ট।',
+    bn: 'টিপ: বাম নিচের Next বাটনে এক ট্যাপেই নতুন স্ট্রেঞ্জারের সাথে কানেক্ট।',
+  },
+  {
+    en: 'Tip: রাত ১০টা–৩টা Night Owl Lab চালু হয় লো-ফাই বৃষ্টির শব্দসহ।',
+    bn: 'টিপ: রাত ১০টা–৩টা নাইট আউল ল্যাব চালু হয় লো-ফাই বৃষ্টির শব্দসহ।',
+  },
+];
+
 export function MatchingScreen({
   onlineCount,
   isSocketConnected,
@@ -40,6 +72,7 @@ export function MatchingScreen({
 }: MatchingScreenProps) {
   const s = getUiStrings(lang);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [tipIndex, setTipIndex] = useState(0);
   const accent = getDepartmentAccent(preferences.department);
 
   useEffect(() => {
@@ -50,16 +83,63 @@ export function MatchingScreen({
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    const tipTimer = window.setInterval(() => {
+      setTipIndex((prev) => (prev + 1) % POLYTECHNIC_MICRO_TIPS.length);
+    }, 4800);
+    return () => window.clearInterval(tipTimer);
+  }, []);
+
   const mins = Math.floor(elapsedSec / 60);
   const secs = String(elapsedSec % 60).padStart(2, '0');
+  const stageIdx = getRadarMatchStage(elapsedSec);
 
   const isStudyMode = preferences.chatMode === 'study';
+  const deptShort =
+    preferences.department !== 'Any Department'
+      ? getShortDepartmentName(preferences.department)
+      : null;
+
+  const radarStages = [
+    {
+      shortEn: deptShort ? `Scanning ${deptShort}` : 'Scanning dept',
+      shortBn: deptShort ? `${deptShort} স্ক্যান` : 'ডিপার্টমেন্ট স্ক্যান',
+      fullEn: deptShort
+        ? `Scanning ${deptShort} peers…`
+        : 'Scanning your department…',
+      fullBn: deptShort
+        ? `${deptShort} ডিপার্টমেন্টে পিয়ার খোঁজা হচ্ছে…`
+        : 'তোমার ডিপার্টমেন্ট স্ক্যান হচ্ছে…',
+    },
+    {
+      shortEn: '8 Divisions',
+      shortBn: '৮ বিভাগ',
+      fullEn: 'Expanding across 8 divisions…',
+      fullBn: '৮ বিভাগে পিয়ার খোঁজা হচ্ছে…',
+    },
+    {
+      shortEn: 'E2E Lock',
+      shortBn: 'E2E লক',
+      fullEn: 'Locking E2E session…',
+      fullBn: 'E2E সেশন লক করা হচ্ছে…',
+    },
+  ] as const;
+
+  const currentStage = radarStages[stageIdx];
+  const currentTip = POLYTECHNIC_MICRO_TIPS[tipIndex];
+
   const modeLabel =
     preferences.matchMode === 'same_institute'
-      ? 'Same Institute'
+      ? lang === 'bn'
+        ? 'একই ইনস্টিটিউট'
+        : 'Same Institute'
       : preferences.matchMode === 'same_department'
-        ? 'Same Department'
-        : 'Any Polytechnic';
+        ? lang === 'bn'
+          ? 'একই ডিপার্টমেন্ট'
+          : 'Same Department'
+        : lang === 'bn'
+          ? 'যেকোনো পলিটেকনিক'
+          : 'Any Polytechnic';
 
   const filterSummaryParts: string[] = [
     isStudyMode ? s.studyModeTitle : s.addaModeTitle,
@@ -75,25 +155,17 @@ export function MatchingScreen({
     filterSummaryParts.push(preferences.shift);
   }
 
-  const hasStrictFilter =
-    isStudyMode ||
-    (preferences.matchMode === 'same_institute' &&
-      preferences.institute !== ANY_INSTITUTE) ||
-    (preferences.matchMode === 'same_department' &&
-      preferences.department !== 'Any Department');
-  const fallbackThresholdSec = isStudyMode ? 8 : 5;
-
   return (
-    <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-zinc-950/95 text-zinc-900 dark:text-zinc-100 transition-colors">
+    <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100 transition-colors">
       {/* Animated Engineering Blueprint Dot-Grid Layer */}
       <div className="blueprint-grid-layer" aria-hidden="true" />
 
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-zinc-800/80 bg-stone-50/85 dark:bg-zinc-950/85 backdrop-blur-md">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/90 backdrop-blur-md">
         <div className="max-w-5xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span
-              className={`w-2.5 h-2.5 rounded-sm rotate-45 shrink-0 ${accent.swatchClass}`}
+              className="w-2.5 h-2.5 rounded-sm rotate-45 shrink-0 bg-emerald-500"
               aria-hidden="true"
             />
             <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
@@ -103,7 +175,7 @@ export function MatchingScreen({
 
           <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             <div
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 px-2 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] px-2 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
               aria-live="polite"
             >
               <span
@@ -132,7 +204,7 @@ export function MatchingScreen({
               aria-label={
                 lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
               }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[40px] px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[40px] px-2.5 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/60 hover:text-emerald-700 dark:hover:text-emerald-300 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'en' ? 'বাং' : 'EN'}
             </button>
@@ -145,7 +217,7 @@ export function MatchingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer"
             >
               {theme === 'dark' ? (
                 <Sun className="w-5 h-5" />
@@ -157,81 +229,142 @@ export function MatchingScreen({
         </div>
       </header>
 
-      {/* Searching State */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 pt-12 pb-[max(3rem,env(safe-area-inset-bottom))]">
-        <div className="w-full max-w-md text-center space-y-8 animate-bubble-in">
-          {/* Dynamic Department-Tinted Concentric Radar Pulse */}
+      {/* Blueprint Radar Searching State */}
+      <main className="flex-1 flex flex-col items-center justify-center px-4 pt-8 sm:pt-12 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+        <div className="w-full max-w-md text-center space-y-6 animate-bubble-in">
+          {/* Concentric Emerald Blueprint Radar (Pure CSS GPU-Only transform/opacity) */}
           <div
-            className="relative mx-auto w-24 h-24 flex items-center justify-center"
+            data-testid="blueprint-radar"
+            className="relative mx-auto w-40 h-40 sm:w-44 sm:h-44 flex items-center justify-center select-none"
             aria-hidden="true"
           >
-            <span
-              className="absolute inset-0 rounded-full border-2 animate-pulse-ring"
-              style={{ borderColor: `${accent.swatchHex}66` }}
-            />
-            <span
-              className="absolute inset-0 rounded-full border-2 animate-pulse-ring-delayed"
-              style={{ borderColor: `${accent.swatchHex}44` }}
-            />
+            {/* Outer hairline ring */}
+            <div className="absolute inset-0 rounded-full border border-emerald-500/25 dark:border-emerald-400/20 bg-emerald-500/[0.03] dark:bg-emerald-500/[0.04]" />
+            {/* Middle concentric ring */}
+            <div className="absolute inset-5 rounded-full border border-emerald-500/20 dark:border-emerald-400/15" />
+            {/* Inner concentric ring */}
+            <div className="absolute inset-11 rounded-full border border-emerald-500/25 dark:border-emerald-400/20" />
+
+            {/* Orthogonal blueprint crosshair axes */}
+            <div className="absolute inset-y-2 left-1/2 -translate-x-1/2 w-px bg-emerald-500/15 dark:bg-emerald-400/12" />
+            <div className="absolute inset-x-2 top-1/2 -translate-y-1/2 h-px bg-emerald-500/15 dark:bg-emerald-400/12" />
+
+            {/* GPU-composited rotating radar sweep sector */}
             <div
-              className={`relative w-16 h-16 rounded-2xl ${accent.solidBg} text-white flex items-center justify-center shadow-md ring-4 ${accent.ring}`}
-            >
-              <MessageSquare className="w-7 h-7" />
+              className="absolute inset-0 rounded-full animate-radar-sweep"
+              style={{
+                background:
+                  'conic-gradient(from 0deg, rgba(16, 185, 129, 0.30) 0deg, rgba(16, 185, 129, 0.08) 48deg, transparent 80deg, transparent 360deg)',
+              }}
+            />
+
+            {/* Subtle expanding echo pulse */}
+            <span className="absolute inset-4 rounded-full border border-emerald-500/35 animate-pulse-ring" />
+
+            {/* Coordinate signal blips */}
+            <span
+              className="absolute top-6 right-9 w-2 h-2 rounded-full bg-emerald-400 animate-radar-blip"
+            />
+            <span
+              className="absolute bottom-9 left-7 w-1.5 h-1.5 rounded-full bg-emerald-400/90 animate-radar-blip-delayed"
+            />
+
+            {/* Center Blueprint Reticle Core */}
+            <div className="relative w-11 h-11 rounded-full border border-emerald-500/40 bg-white dark:bg-[#12161f] flex items-center justify-center shadow-xs">
+              <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-              {s.lookingForStranger}
-            </h1>
-            <p className="font-mono text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
-              {s.searchingLabel} · {mins}:{secs}
+          {/* Live Stage Headline & 3-Step Progression */}
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <h1
+                data-testid="radar-stage-text"
+                aria-live="polite"
+                className="font-display text-lg sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50 [text-wrap:balance]"
+              >
+                {lang === 'bn' ? currentStage.fullBn : currentStage.fullEn}
+              </h1>
+              <p className="font-mono text-xs font-medium text-zinc-500 dark:text-zinc-400 tabular-nums">
+                {s.searchingLabel} · {mins}:{secs}
+              </p>
+            </div>
+
+            {/* Clean unboxed 3-step stage trail */}
+            <div
+              data-testid="radar-stage-trail"
+              className="flex items-center justify-center flex-wrap gap-x-2 gap-y-1 text-[11px] sm:text-xs"
+            >
+              {radarStages.map((stage, idx) => {
+                const isActive = idx === stageIdx;
+                const isDone = idx < stageIdx;
+                return (
+                  <span
+                    key={stage.shortEn}
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    {idx > 0 && (
+                      <span
+                        className="text-zinc-300 dark:text-zinc-700 select-none"
+                        aria-hidden="true"
+                      >
+                        →
+                      </span>
+                    )}
+                    <span
+                      className={
+                        isActive
+                          ? 'font-semibold text-emerald-700 dark:text-emerald-400'
+                          : isDone
+                            ? 'text-zinc-600 dark:text-zinc-300'
+                            : 'text-zinc-400 dark:text-zinc-600'
+                      }
+                    >
+                      {lang === 'bn' ? stage.shortBn : stage.shortEn}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 1-Line Rotating Relatable Bangla / Banglish Polytechnic Micro-Tip */}
+          <div
+            data-testid="radar-micro-tip"
+            aria-live="polite"
+            className="rounded-xl border border-zinc-200/85 dark:border-white/[0.08] bg-white/85 dark:bg-[#12161f] px-3.5 py-2.5 text-xs sm:text-sm text-zinc-700 dark:text-zinc-300"
+          >
+            <p key={tipIndex} className="animate-ticker-in leading-snug">
+              {lang === 'bn' ? currentTip.bn : currentTip.en}
             </p>
           </div>
 
-          {/* Selected Filters Summary */}
-          <div className="rounded-2xl bg-white/85 dark:bg-zinc-900/80 backdrop-blur-md border border-zinc-200/90 dark:border-zinc-800 px-5 py-4 space-y-2 text-left shadow-xs">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                {s.activeFilters}
-              </p>
-              <span
-                className={`inline-flex items-center gap-1.5 text-xs font-semibold ${accent.accentText}`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full ${accent.swatchClass}`}
+          {/* Compact Active Filters Summary */}
+          <div className="rounded-2xl bg-white/80 dark:bg-[#12161f] border border-zinc-200/85 dark:border-white/[0.08] px-4 py-3 space-y-1.5 text-left">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-medium text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1.5">
+                <ShieldCheck
+                  className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
                   aria-hidden="true"
                 />
-                <span>{accent.shortLabel}</span>
+                <span>{s.activeFilters}</span>
+              </span>
+              <span className="font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                {accent.shortLabel}
               </span>
             </div>
-            <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100 leading-relaxed">
+            <p className="text-xs sm:text-sm font-medium text-zinc-900 dark:text-zinc-100 leading-relaxed">
               {filterSummaryParts.join(' · ')}
             </p>
             {preferences.interests.length > 0 && (
-              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
                 {s.interests}: {preferences.interests.join(', ')}
               </p>
             )}
           </div>
 
-          {hasStrictFilter && elapsedSec < fallbackThresholdSec && (
-            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              {isStudyMode
-                ? 'Looking for Study / DUET / Career peers first — will widen to any student after 8s.'
-                : 'Checking for an exact match first — will widen to any student after 5s.'}
-            </p>
-          )}
-
-          {elapsedSec >= fallbackThresholdSec && (
-            <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-              Waiting for another student. Tip: open a second browser tab to test
-              a live 1-on-1 chat immediately.
-            </p>
-          )}
-
-          <div className="space-y-4">
-            {/* Opt-In Background Match Notification Toggle (hidden if unsupported or denied) */}
+          {/* Actions: Opt-In Background Match Notification + Crisp Cancel */}
+          <div className="space-y-3.5 pt-1">
             {onToggleMatchNotify &&
               matchNotifyPermission !== 'unsupported' &&
               matchNotifyPermission !== 'denied' && (
@@ -274,8 +407,9 @@ export function MatchingScreen({
 
             <button
               type="button"
+              data-testid="cancel-matching-btn"
               onClick={onCancel}
-              className="min-h-[44px] min-w-[140px] px-6 py-2.5 rounded-xl border border-zinc-300 dark:border-zinc-700 bg-white/90 dark:bg-zinc-900/90 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm font-medium text-zinc-800 dark:text-zinc-200 transition-all active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer"
+              className="min-h-[44px] min-w-[144px] px-6 py-2.5 rounded-xl border border-zinc-300 dark:border-white/[0.12] bg-white/90 dark:bg-[#12161f] hover:bg-zinc-100 dark:hover:bg-[#191e2a] text-sm font-medium text-zinc-800 dark:text-zinc-200 transition-colors active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer"
             >
               {s.cancel}
             </button>

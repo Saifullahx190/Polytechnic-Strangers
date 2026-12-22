@@ -3,6 +3,7 @@ import { ANY_INSTITUTE } from './institutes.ts';
 import type { SafetyTransparencySummary } from './transparency.ts';
 import type { CampusChampionshipSnapshot } from './championship.ts';
 import type { DivisionPulseItem } from './divisions.ts';
+import type { AmbientActivityItem } from './activityTicker.ts';
 
 export interface CampusPulseItem {
   department: Department;
@@ -23,6 +24,7 @@ export interface CampusPulsePayload {
   safetyStats?: SafetyTransparencySummary;
   championship?: CampusChampionshipSnapshot;
   divisionPulse?: DivisionPulseItem[];
+  recentActivity?: AmbientActivityItem[];
 }
 
 /**
