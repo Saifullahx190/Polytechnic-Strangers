@@ -4,8 +4,10 @@ import {
   ArrowLeft,
   Award,
   Calculator,
+  CalendarClock,
   CheckCircle2,
   Download,
+  FileSearch,
   GraduationCap,
   IdCard,
   Moon,
@@ -15,6 +17,7 @@ import {
   Sparkles,
   Sun,
   Target,
+  Wand2,
 } from 'lucide-react';
 import {
   DEFAULT_FLEX_CONFIG,
@@ -44,8 +47,11 @@ import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import { ANY_INSTITUTE } from '../shared/institutes';
 import type { ThemeMode } from '../hooks/useTheme';
 import { InstituteSelector } from './InstituteSelector';
+import { BtebResultFinderTab } from './toolkit/BtebResultFinderTab';
+import { BtebCalculatorsTab } from './toolkit/BtebCalculatorsTab';
+import { BtebFunToolsTab } from './toolkit/BtebFunToolsTab';
 
-export type ToolkitTab = 'cgpa' | 'flex';
+export type ToolkitTab = 'results' | 'cgpa' | 'calculators' | 'flex' | 'fun';
 
 interface BtebToolkitScreenProps {
   theme: ThemeMode;
@@ -87,6 +93,9 @@ export function BtebToolkitScreen({
   const s = getUiStrings(lang);
 
   const [activeTab, setActiveTab] = useState<ToolkitTab>(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [probidhan, setProbidhan] = useState<ProbidhanYear>('2022');
   const [semesterInputs, setSemesterInputs] = useState<string[]>([
     ...EMPTY_SEMESTERS,
@@ -249,10 +258,10 @@ export function BtebToolkitScreen({
   return (
     <div
       data-testid="bteb-toolkit-screen"
-      className="min-h-dvh flex flex-col bg-stone-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 blueprint-grid-bg transition-colors"
+      className="min-h-dvh flex flex-col bg-stone-50 dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100 blueprint-grid-bg transition-colors"
     >
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200/80 dark:border-zinc-800/80 bg-stone-50/90 dark:bg-zinc-950/90 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/95 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -318,7 +327,7 @@ export function BtebToolkitScreen({
         <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div className="space-y-1 min-w-0">
-              <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
+              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
                 {s.toolkitOfflineNote}
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
@@ -330,49 +339,67 @@ export function BtebToolkitScreen({
             </div>
           </div>
 
-          {/* 2-Tab Segmented Switch */}
+          {/* 5-Tab Studio Segmented Strip (scroll-clean no-scrollbar on mobile) */}
           <div
             role="tablist"
             aria-label={s.toolkitTitle}
-            className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-stone-200/70 dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 max-w-xl"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar p-1 rounded-2xl bg-stone-200/70 dark:bg-[#12161f] border border-zinc-200/80 dark:border-white/[0.08]"
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'cgpa'}
-              data-testid="toolkit-tab-cgpa"
-              onClick={() => setActiveTab('cgpa')}
-              className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl text-[11px] min-[360px]:text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
-                activeTab === 'cgpa'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <Calculator
-                className="hidden min-[360px]:block w-4 h-4 shrink-0"
-                aria-hidden="true"
-              />
-              <span className="truncate">{s.toolkitTabCgpa}</span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'flex'}
-              data-testid="toolkit-tab-flex"
-              onClick={() => setActiveTab('flex')}
-              className={`min-h-[44px] px-2 sm:px-3 py-2 rounded-xl text-[11px] min-[360px]:text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-all cursor-pointer ${
-                activeTab === 'flex'
-                  ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-zinc-50 shadow-xs'
-                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
-              }`}
-            >
-              <IdCard
-                className="hidden min-[360px]:block w-4 h-4 shrink-0"
-                aria-hidden="true"
-              />
-              <span className="truncate">{s.toolkitTabFlex}</span>
-            </button>
+            {(
+              [
+                {
+                  id: 'results' as const,
+                  testId: 'toolkit-tab-results',
+                  icon: FileSearch,
+                  label: lang === 'bn' ? 'বিটিইবি রেজাল্ট' : 'BTEB Result',
+                },
+                {
+                  id: 'cgpa' as const,
+                  testId: 'toolkit-tab-cgpa',
+                  icon: Calculator,
+                  label: s.toolkitTabCgpa,
+                },
+                {
+                  id: 'calculators' as const,
+                  testId: 'toolkit-tab-calculators',
+                  icon: CalendarClock,
+                  label: lang === 'bn' ? '৭৫% ও বয়স' : '75% & Age',
+                },
+                {
+                  id: 'flex' as const,
+                  testId: 'toolkit-tab-flex',
+                  icon: IdCard,
+                  label: s.toolkitTabFlex,
+                },
+                {
+                  id: 'fun' as const,
+                  testId: 'toolkit-tab-fun',
+                  icon: Wand2,
+                  label: lang === 'bn' ? 'ভাইব ও এক্সকিউজ' : 'Vibe & Excuse',
+                },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-testid={tab.testId}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-100 cursor-pointer ${
+                    selected
+                      ? 'bg-white dark:bg-[#191e2a] text-emerald-700 dark:text-emerald-400 border border-zinc-200/90 dark:border-emerald-500/30 shadow-xs'
+                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 border border-transparent'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </section>
 
@@ -386,6 +413,17 @@ export function BtebToolkitScreen({
             <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>{exportFeedback}</span>
           </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 0: ROLL-BASED BTEB RESULT FINDER                             */}
+        {/* ================================================================ */}
+        {activeTab === 'results' && (
+          <BtebResultFinderTab
+            lang={lang}
+            defaultInstitute={defaultInstitute}
+            onCardExported={(msg) => setExportFeedback(msg)}
+          />
         )}
 
         {/* ================================================================ */}
@@ -1193,6 +1231,22 @@ export function BtebToolkitScreen({
               </div>
             </aside>
           </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 3: BTEB 75% ATTENDANCE & SMART AGE CALCULATORS               */}
+        {/* ================================================================ */}
+        {activeTab === 'calculators' && <BtebCalculatorsTab lang={lang} />}
+
+        {/* ================================================================ */}
+        {/* TAB 4: SEMESTER VIBE FORTUNE 9:16 & LATE-CLASS EXCUSE GENERATOR  */}
+        {/* ================================================================ */}
+        {activeTab === 'fun' && (
+          <BtebFunToolsTab
+            lang={lang}
+            defaultDepartment={defaultDepartment}
+            onCardExported={(msg) => setExportFeedback(msg)}
+          />
         )}
       </main>
     </div>

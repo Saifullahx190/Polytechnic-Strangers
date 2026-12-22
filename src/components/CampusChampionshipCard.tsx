@@ -92,12 +92,12 @@ export function CampusChampionshipCard({
   return (
     <div
       data-testid="campus-leaderboard"
-      className="rounded-2xl border border-zinc-200/80 dark:border-zinc-800 bg-white/85 dark:bg-zinc-900/75 p-3.5 sm:p-4 space-y-3"
+      className="rounded-2xl border border-zinc-200/80 dark:border-white/[0.08] bg-white/95 dark:bg-[#12161f] p-3.5 sm:p-4 space-y-3"
     >
       {/* Top Header + Daily / Weekly Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="w-7 h-7 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+          <span className="w-7 h-7 rounded-xl bg-emerald-500/12 border border-emerald-500/25 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             <Trophy className="w-4 h-4" aria-hidden="true" />
           </span>
           <div className="min-w-0">
@@ -115,7 +115,7 @@ export function CampusChampionshipCard({
         </div>
 
         <div
-          className="inline-flex items-center rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-100/90 dark:bg-zinc-950 p-0.5 shrink-0"
+          className="inline-flex items-center rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-100/90 dark:bg-[#0b0e14] p-0.5 shrink-0"
           role="group"
           aria-label="Championship timeframe"
         >

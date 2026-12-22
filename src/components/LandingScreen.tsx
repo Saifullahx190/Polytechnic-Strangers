@@ -194,7 +194,7 @@ export function LandingScreen({
     preferences.institute === ANY_INSTITUTE;
 
   return (
-    <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-zinc-950/95 text-zinc-900 dark:text-zinc-100">
+    <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100">
       {/* Animated Architectural / Engineering Blueprint Dot-Grid Layer */}
       <div
         className={`blueprint-grid-layer ${isNightOwl ? 'night-owl-grid' : ''}`}
@@ -202,12 +202,12 @@ export function LandingScreen({
       />
 
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-zinc-800/80 bg-stone-50/85 dark:bg-zinc-950/85 backdrop-blur-md">
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/90 backdrop-blur-md">
         <div className="max-w-5xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span
               className={`w-2.5 h-2.5 rounded-sm rotate-45 shrink-0 transition-colors duration-300 ${
-                isNightOwl ? 'bg-amber-400' : activeAccent.swatchClass
+                isNightOwl ? 'bg-amber-400' : 'bg-emerald-500'
               }`}
               aria-hidden="true"
             />
@@ -217,9 +217,9 @@ export function LandingScreen({
             {isNightOwl && (
               <span
                 data-testid="header-night-owl-pill"
-                className="hidden sm:inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/10 dark:bg-amber-400/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-400 whitespace-nowrap shrink-0"
               >
-                <span aria-hidden="true">🌙</span>
+                <Moon className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>{s.nightOwlStatus}</span>
               </span>
             )}
@@ -229,7 +229,7 @@ export function LandingScreen({
             {/* Live "Online Now" status pill backed by real WebSocket count */}
             <div
               data-testid="online-now-pill"
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 backdrop-blur-sm px-2 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] backdrop-blur-sm px-2 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
               aria-live="polite"
             >
               <span
@@ -453,7 +453,7 @@ export function LandingScreen({
           {/* Left Column: Hero, Live Campus Pulse & Quick Actions */}
           <section className="lg:col-span-5 lg:pt-3 space-y-6">
             <div className="space-y-3.5">
-              <p className="font-mono text-xs font-medium tracking-tight text-teal-700 dark:text-teal-400">
+              <p className="font-mono text-xs font-medium tracking-tight text-emerald-700 dark:text-emerald-400">
                 polytechnicstrangers.bd · BTEB Student Network
               </p>
               <h1
@@ -472,12 +472,12 @@ export function LandingScreen({
             <div
               data-testid="live-campus-pulse"
               aria-live="polite"
-              className="rounded-2xl border border-zinc-200/90 dark:border-zinc-800/90 bg-white/80 dark:bg-zinc-900/75 backdrop-blur-md px-4 py-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] space-y-1.5"
+              className="rounded-2xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#12161f] px-4 py-3 space-y-1.5"
             >
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-800 dark:text-zinc-200">
                   <Activity
-                    className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0"
+                    className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
                     aria-hidden="true"
                   />
                   <span>{s.campusPulseTitle}</span>
@@ -653,10 +653,10 @@ export function LandingScreen({
             </div>
           </section>
 
-          {/* Right Column: Bento-Style Glassmorphic Matching Preferences & 18+ Gate */}
+          {/* Right Column: Studio Matching Preferences & 18+ Gate */}
           <section
             aria-label="Matching preferences"
-            className="lg:col-span-7 bg-white/85 dark:bg-zinc-900/80 backdrop-blur-md border border-zinc-200/90 dark:border-zinc-800/90 rounded-3xl p-4 sm:p-6 shadow-[0_12px_36px_-20px_rgba(15,23,42,0.18)] dark:shadow-[0_16px_42px_-20px_rgba(0,0,0,0.65)] space-y-4"
+            className="lg:col-span-7 bg-white/95 dark:bg-[#12161f] border border-zinc-200/90 dark:border-white/[0.08] rounded-3xl p-4 sm:p-6 shadow-[0_12px_36px_-20px_rgba(15,23,42,0.14)] dark:shadow-none space-y-4"
           >
             {/* Active Department Session Accent Header */}
             <div className="flex items-center justify-between gap-3 px-1">
@@ -670,7 +670,7 @@ export function LandingScreen({
               </div>
               <span
                 data-testid="department-accent-indicator"
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors duration-300 ${activeAccent.softBg} ${activeAccent.softBorder} ${activeAccent.accentText}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1 text-xs font-semibold transition-colors duration-200 ${activeAccent.softBg} ${activeAccent.softBorder} ${activeAccent.accentText}`}
               >
                 <span
                   className={`w-2 h-2 rounded-full ${activeAccent.swatchClass}`}
@@ -681,7 +681,7 @@ export function LandingScreen({
             </div>
 
             {/* Bento Cell 0: Adda Mode vs. Study / DUET / Career Mode */}
-            <div className="rounded-2xl border border-zinc-200/75 dark:border-zinc-800/80 bg-stone-50/75 dark:bg-zinc-950/60 p-3.5 sm:p-4 space-y-2.5">
+            <div className="rounded-2xl border border-zinc-200/75 dark:border-white/[0.07] bg-stone-50/75 dark:bg-[#0b0e14]/70 p-3.5 sm:p-4 space-y-2.5">
               <fieldset className="space-y-2">
                 <legend className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   {s.chatModeLabel}

@@ -106,6 +106,20 @@ import { validateRtcSignalPayload } from './src/shared/webrtcSignaling.ts';
 import { DailyPollStore } from './src/shared/dailyPoll.ts';
 import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
+  BtebResultStore,
+  MAX_BTEB_RAW_TEXT_CHARS,
+  isValidBtebExam,
+  isValidBtebRegulation,
+  isValidBtebRoll,
+  isValidDatasetId,
+  parseBtebResultSheet,
+  parseBtebSemester,
+} from './src/shared/btebResults.ts';
+import {
+  loadBtebResultStoreFromDisk,
+  saveBtebResultStoreToDisk,
+} from './server/btebResultPersistence.ts';
+import {
   isValidEntityId,
   isValidReaction,
   sanitizePreferences,
@@ -380,6 +394,11 @@ const campusChampionship = new CampusChampionshipStore();
 // Live Public Safety & Transparency anonymized counters (zero PII)
 const safetyTransparency = new SafetyTransparencyTracker();
 const transparencyApiLimiter = new SlidingWindowLimiter(10_000, 30);
+
+// Roll-Based BTEB Result Finder store (admin-uploaded official sheets, persisted safely under ./data/)
+const btebResultStore = new BtebResultStore();
+loadBtebResultStoreFromDisk(btebResultStore);
+const btebResultApiLimiter = new SlidingWindowLimiter(60_000, 30);
 
 // Per-socket anti-spam limiters for all non-message events
 const typingLimiter = new SlidingWindowLimiter(3_000, 10);
@@ -682,7 +701,24 @@ async function startServer() {
     next();
   });
 
-  app.use(express.json({ limit: MAX_JSON_BODY_SIZE }));
+  const standardJsonParser = express.json({ limit: MAX_JSON_BODY_SIZE });
+  const adminResultSheetJsonParser = express.json({ limit: '2mb' });
+
+  app.use((req, res, next) => {
+    if (req.method === 'POST' && req.path === '/api/admin/bteb-results') {
+      // Authenticate BEFORE accepting a larger result sheet payload to block unauthenticated memory floods
+      const auth = adminAuth.authenticateHeaders(req.headers);
+      if (!auth.ok) {
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
+        res.status(auth.status).json({ error: auth.error });
+        return;
+      }
+      adminResultSheetJsonParser(req, res, next);
+      return;
+    }
+    standardJsonParser(req, res, next);
+  });
   app.use(
     (
       err: unknown,
@@ -4806,6 +4842,163 @@ async function startServer() {
       maxConnectionsPerIp: nextState.effectiveMaxConnectionsPerIp,
       maxTotalConnections: highShield.getMaxTotalConnections(),
     });
+  });
+
+  // Public Roll-Based BTEB Result Finder API (strictly validated & per-IP rate-limited)
+  app.get('/api/bteb-results/datasets', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(btebResultApiLimiter, clientIp)) {
+      res.setHeader('Retry-After', '15');
+      res.status(429).json({ error: 'Too many requests. Please try again in a moment.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json({
+      datasets: btebResultStore.listDatasetSummaries(),
+    });
+  });
+
+  app.get('/api/bteb-results', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(btebResultApiLimiter, clientIp)) {
+      res.setHeader('Retry-After', '15');
+      res.status(429).json({
+        error: 'Too many result lookups. Please wait a few seconds and try again.',
+      });
+      return;
+    }
+
+    const roll = typeof req.query.roll === 'string' ? req.query.roll.trim() : '';
+    const exam = typeof req.query.exam === 'string' ? req.query.exam.trim() : '';
+    const regulation =
+      typeof req.query.regulation === 'string' ? req.query.regulation.trim() : '';
+    const semester = parseBtebSemester(req.query.semester);
+
+    if (!isValidBtebRoll(roll)) {
+      res.status(400).json({ error: 'Please enter a valid 6-digit BTEB roll number.' });
+      return;
+    }
+    if (!isValidBtebExam(exam)) {
+      res.status(400).json({ error: 'Invalid BTEB exam selection.' });
+      return;
+    }
+    if (!semester) {
+      res.status(400).json({ error: 'Invalid semester. Choose between 1st and 8th.' });
+      return;
+    }
+    if (!isValidBtebRegulation(regulation)) {
+      res.status(400).json({ error: 'Invalid regulation. Choose 2022 or 2016.' });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-cache');
+    const outcome = btebResultStore.lookupResult({
+      roll,
+      exam,
+      semester,
+      regulation,
+    });
+    res.json(outcome);
+  });
+
+  // Protected Admin BTEB Result Sheet Management (/api/admin/bteb-results)
+  app.get('/api/admin/bteb-results', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    res.json({
+      datasets: btebResultStore.listDatasetSummaries(),
+    });
+  });
+
+  app.post('/api/admin/bteb-results', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    if (!isPlainObject(req.body)) {
+      res.status(400).json({ error: 'Invalid request body.' });
+      return;
+    }
+
+    const exam = req.body.exam;
+    const regulation = req.body.regulation;
+    const semester = parseBtebSemester(req.body.semester);
+    const rawText = typeof req.body.rawText === 'string' ? req.body.rawText : '';
+    const title = typeof req.body.title === 'string' ? req.body.title : undefined;
+
+    if (!isValidBtebExam(exam)) {
+      res.status(400).json({ error: 'Invalid BTEB exam.' });
+      return;
+    }
+    if (!semester) {
+      res.status(400).json({ error: 'Invalid semester (1-8 required).' });
+      return;
+    }
+    if (!isValidBtebRegulation(regulation)) {
+      res.status(400).json({ error: 'Invalid regulation (2022 or 2016 required).' });
+      return;
+    }
+    if (!rawText.trim()) {
+      res.status(400).json({ error: 'Result sheet text is empty.' });
+      return;
+    }
+    if (rawText.length > MAX_BTEB_RAW_TEXT_CHARS) {
+      res.status(413).json({
+        error: `Result sheet exceeds maximum ${Math.round(MAX_BTEB_RAW_TEXT_CHARS / 1000)} KB text limit.`,
+      });
+      return;
+    }
+
+    const parsed = parseBtebResultSheet(rawText);
+    if (parsed.totalRolls === 0) {
+      res.status(400).json({
+        error:
+          'No valid BTEB roll entries found. Expected format like "123456 (3.75)" or "123456 {66651(T), 65921(T)}".',
+      });
+      return;
+    }
+
+    const summary = btebResultStore.upsertDataset({
+      exam,
+      semester,
+      regulation,
+      title,
+      parsed,
+    });
+    const persisted = saveBtebResultStoreToDisk(btebResultStore);
+
+    res.json({
+      ok: true,
+      dataset: summary,
+      skippedTokens: parsed.skippedTokens,
+      truncated: parsed.truncated,
+      persisted,
+    });
+  });
+
+  app.delete('/api/admin/bteb-results/:datasetId', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const datasetId = decodeURIComponent(req.params.datasetId ?? '').trim();
+    if (!isValidDatasetId(datasetId)) {
+      res.status(400).json({ error: 'Invalid dataset ID.' });
+      return;
+    }
+    const removed = btebResultStore.deleteDataset(datasetId);
+    if (removed) {
+      saveBtebResultStoreToDisk(btebResultStore);
+    }
+    res.json({ ok: true, removed });
   });
 
   // Unknown /api/* endpoints always return clean JSON 404 (never SPA HTML)

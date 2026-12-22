@@ -70,23 +70,23 @@ export default function BangladeshPulseMap({
           ? 'বাংলাদেশ ৮-বিভাগ পলিটেকনিক পালস ম্যাপ'
           : 'Bangladesh 8-Division Polytechnic Pulse Map'
       }
-      className="rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-sm backdrop-blur-sm transition-colors dark:border-slate-800 dark:bg-slate-900/90"
+      className="rounded-2xl border border-zinc-200/80 bg-white/95 p-4 transition-colors dark:border-white/[0.08] dark:bg-[#12161f]"
     >
       {/* Header row with collapsible control for tiny viewports */}
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <Compass
-              className="h-4 w-4 shrink-0 text-teal-600 dark:text-teal-400"
+              className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
               aria-hidden="true"
             />
-            <h2 className="truncate font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+            <h2 className="truncate font-display text-sm font-bold text-zinc-900 dark:text-zinc-100">
               {isBn
                 ? 'বাংলাদেশ ৮-বিভাগ পালস ম্যাপ'
                 : 'Bangladesh 8-Division Pulse Map'}
             </h2>
           </div>
-          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-zinc-400">
             {isBn
               ? 'যেকোনো বিভাগে ট্যাপ করে আঞ্চলিক বা সারা দেশে ম্যাচ করো'
               : 'Tap any division to inspect live activity or match regionally'}
@@ -98,7 +98,7 @@ export default function BangladeshPulseMap({
           data-testid="bd-map-collapse-btn"
           onClick={() => setCollapsed((prev) => !prev)}
           aria-expanded={!collapsed}
-          className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:border-teal-500/40 hover:text-teal-700 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-300 dark:hover:border-teal-500/40 dark:hover:text-teal-300 sm:min-h-[34px] sm:min-w-[34px]"
+          className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-xl border border-zinc-200 bg-stone-50 text-zinc-600 transition-colors hover:border-emerald-500/40 hover:text-emerald-700 dark:border-white/[0.08] dark:bg-[#191e2a] dark:text-zinc-300 dark:hover:border-emerald-500/40 dark:hover:text-emerald-300 sm:min-h-[34px] sm:min-w-[34px] cursor-pointer"
           title={collapsed ? (isBn ? 'ম্যাপ খোলো' : 'Expand map') : (isBn ? 'সংক্ষিপ্ত করো' : 'Collapse map')}
         >
           {collapsed ? (
@@ -112,8 +112,8 @@ export default function BangladeshPulseMap({
       {!collapsed && (
         <div className="mt-3 flex flex-col gap-3">
           {/* Pure Inline SVG Engineering Blueprint Map (0 KB external map libs) */}
-          <div className="relative overflow-hidden rounded-xl border border-slate-200/90 bg-slate-950/[0.03] p-2.5 dark:border-teal-500/20 dark:bg-[#070d19]">
-            <div className="mb-1 flex items-center justify-between px-1 text-[10px] font-mono uppercase tracking-wider text-slate-500 dark:text-teal-300/70">
+          <div className="relative overflow-hidden rounded-xl border border-zinc-200/90 bg-stone-950/[0.03] p-2.5 dark:border-white/[0.08] dark:bg-[#0b0e14]">
+            <div className="mb-1 flex items-center justify-between px-1 text-[10px] font-mono uppercase tracking-wider text-zinc-500 dark:text-emerald-400/80">
               <span>BD-BTEB · 8 DIV</span>
               <span className="inline-flex items-center gap-1 tabular-nums">
                 <Radio className="h-3 w-3 text-emerald-500 dark:text-emerald-400" aria-hidden="true" />

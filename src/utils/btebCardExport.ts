@@ -677,3 +677,463 @@ export async function exportPolyFlexCardPng(
     preferShare,
   );
 }
+
+export interface ExportBtebResultCardOptions {
+  roll: string;
+  exam: string;
+  semester: number;
+  regulation: '2022' | '2016';
+  status: 'PASSED' | 'REFERRED';
+  gpa: number | null;
+  referredSubjects: string[];
+  institute?: string;
+  isManualCard?: boolean;
+  lang: UiLanguage;
+  preferShare?: boolean;
+}
+
+/**
+ * Exports a crisp 1080×1350 (4:5) Dark Studio Blueprint BTEB Result Card PNG.
+ */
+export async function exportBtebResultCardPng(
+  options: ExportBtebResultCardOptions,
+): Promise<'shared' | 'downloaded' | 'failed'> {
+  if (typeof document === 'undefined') return 'failed';
+  await ensureFontsLoaded();
+
+  const {
+    roll,
+    exam,
+    semester,
+    regulation,
+    status,
+    gpa,
+    referredSubjects,
+    institute,
+    isManualCard = false,
+    lang,
+    preferShare = false,
+  } = options;
+
+  const W = BTEB_CGPA_CARD_W;
+  const H = BTEB_CGPA_CARD_H;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'failed';
+
+  const isPassed = status === 'PASSED';
+  const accentHex = isPassed ? '#10b981' : '#f59e0b';
+  const uiFont = lang === 'bn' ? BANGLA_FONT : DISPLAY_FONT;
+
+  drawBlueprintBackdrop(ctx, W, H, accentHex);
+
+  // Header strip
+  ctx.textAlign = 'left';
+  ctx.fillStyle = accentHex;
+  ctx.font = `700 22px ${MONO_FONT}`;
+  ctx.fillText(
+    `BTEB RESULT BLUEPRINT · PROBIDHAN ${regulation}${isManualCard ? ' · SELF-ENTRY' : ''}`,
+    92,
+    126,
+  );
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 44px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn' ? 'বিটিইবি সেমিস্টার ফলাফল কার্ড' : 'BTEB Semester Result Card',
+    92,
+    184,
+  );
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 24px ${uiFont}`;
+  const semText =
+    lang === 'bn'
+      ? `${SEMESTER_ORDINALS_BN[Math.max(0, Math.min(7, semester - 1))]} সেমিস্টার`
+      : `${SEMESTER_ORDINALS_EN[Math.max(0, Math.min(7, semester - 1))]} Semester`;
+  ctx.fillText(
+    `${stripControlAndBidi(exam, false).slice(0, 38)}  ·  ${semText}`,
+    92,
+    230,
+  );
+
+  // Main Result Panel
+  const cardX = 88;
+  const cardY = 278;
+  const cardW = W - 176;
+  const cardH = 440;
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 28);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = `${accentHex}66`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Roll Number & Status Pill
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 20px ${MONO_FONT}`;
+  ctx.fillText('BTEB ROLL NUMBER', cardX + 42, cardY + 60);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 72px ${MONO_FONT}`;
+  ctx.fillText(stripControlAndBidi(roll, false).slice(0, 8), cardX + 40, cardY + 138);
+
+  // Status Box on Right
+  const pillW = 248;
+  const pillH = 76;
+  const pillX = cardX + cardW - pillW - 40;
+  const pillY = cardY + 56;
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 18);
+  ctx.fillStyle = `${accentHex}24`;
+  ctx.fill();
+  ctx.strokeStyle = `${accentHex}99`;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = accentHex;
+  ctx.font = `800 30px ${MONO_FONT}`;
+  ctx.fillText(isPassed ? 'PASSED' : 'REFERRED', pillX + pillW / 2, pillY + 49);
+
+  // Divider inside card
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cardX + 40, cardY + 184);
+  ctx.lineTo(cardX + cardW - 40, cardY + 184);
+  ctx.stroke();
+
+  if (isPassed) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `600 22px ${uiFont}`;
+    ctx.fillText(
+      lang === 'bn' ? 'অর্জিত জিপিএ (৪.০০ স্কেল)' : 'SEMESTER GPA (4.00 SCALE)',
+      cardX + 42,
+      cardY + 240,
+    );
+
+    const gpaStr = gpa !== null ? gpa.toFixed(2) : '—';
+    ctx.fillStyle = '#10b981';
+    ctx.font = `800 128px ${MONO_FONT}`;
+    ctx.fillText(gpaStr, cardX + 40, cardY + 372);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `600 26px ${uiFont}`;
+    ctx.fillText(
+      lang === 'bn' ? 'অভিনন্দন, ডিপ্লোমা ইঞ্জিনিয়ার!' : 'Clean Board Pass',
+      cardX + cardW - 42,
+      cardY + 356,
+    );
+  } else {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = `700 22px ${uiFont}`;
+    ctx.fillText(
+      lang === 'bn' ? 'রেফার্ড বিষয় কোডসমূহ' : 'REFERRED SUBJECT CODES',
+      cardX + 42,
+      cardY + 240,
+    );
+
+    const codesStr =
+      referredSubjects.length > 0 ? referredSubjects.join('  ·  ') : '—';
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `700 34px ${MONO_FONT}`;
+    const codeLines = wrapCanvasText(
+      codesStr,
+      cardW - 84,
+      (t) => ctx.measureText(t).width,
+    ).slice(0, 3);
+    codeLines.forEach((line, idx) => {
+      ctx.fillText(line, cardX + 42, cardY + 302 + idx * 52);
+    });
+  }
+
+  // Metadata Blueprint Grid (Exam, Semester, Institute)
+  const metaY = 758;
+  const metaH = 340;
+  drawRoundedRect(ctx, cardX, metaY, cardW, metaH, 28);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.78)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const cleanedInst =
+    institute && institute !== ANY_INSTITUTE
+      ? stripControlAndBidi(institute, false).trim().slice(0, 48)
+      : lang === 'bn'
+        ? 'বাংলাদেশ কারিগরি শিক্ষা বোর্ড (BTEB)'
+        : 'Bangladesh Technical Education Board (BTEB)';
+
+  const metaRows: Array<{ label: string; value: string }> = [
+    {
+      label: lang === 'bn' ? 'পরীক্ষা' : 'EXAMINATION',
+      value: stripControlAndBidi(exam, false).slice(0, 44),
+    },
+    {
+      label: lang === 'bn' ? 'সেমিস্টার ও প্রবিধান' : 'SEMESTER & REGULATION',
+      value: `${semText}  ·  Probidhan ${regulation}`,
+    },
+    {
+      label: lang === 'bn' ? 'প্রতিষ্ঠান' : 'INSTITUTE / BOARD',
+      value: cleanedInst,
+    },
+  ];
+
+  metaRows.forEach((row, idx) => {
+    const ry = metaY + 68 + idx * 96;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#64748b';
+    ctx.font = `700 18px ${MONO_FONT}`;
+    ctx.fillText(row.label, cardX + 42, ry);
+
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = `600 28px ${uiFont}`;
+    ctx.fillText(row.value, cardX + 42, ry + 38);
+  });
+
+  // Watermark Footer
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(120, 1170);
+  ctx.lineTo(W - 120, 1170);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 34px ${MONO_FONT}`;
+  ctx.fillText('polytechnicstrangers.bd/toolkit', W / 2, 1228);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 22px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'বিটিইবি রেজাল্ট ফাইন্ডার ও পলিটেকনিক স্টুডেন্ট টুলকিট'
+      : 'BTEB Result Finder & Polytechnic Student Toolkit',
+    W / 2,
+    1272,
+  );
+
+  return deliverCanvasPng(
+    canvas,
+    `bteb-result-${roll}-sem${semester}.png`,
+    `BTEB Result — Roll ${roll}`,
+    `BTEB Semester ${semester} Result (${isPassed ? `GPA ${gpa?.toFixed(2) ?? ''}` : 'Referred'}) — polytechnicstrangers.bd/toolkit`,
+    preferShare,
+  );
+}
+
+export interface ExportSemesterFortuneOptions {
+  department: Department;
+  semester: number;
+  titleEn: string;
+  titleBn: string;
+  badgeCode: string;
+  fortuneEn: string;
+  fortuneBn: string;
+  chaTolerance: number;
+  lastNightPower: number;
+  vivaLuck: number;
+  lang: UiLanguage;
+  preferShare?: boolean;
+}
+
+/**
+ * Exports a crisp 1080×1920 (9:16 Story) Dark Studio Blueprint Semester Vibe Fortune PNG.
+ */
+export async function exportSemesterFortuneCardPng(
+  options: ExportSemesterFortuneOptions,
+): Promise<'shared' | 'downloaded' | 'failed'> {
+  if (typeof document === 'undefined') return 'failed';
+  await ensureFontsLoaded();
+
+  const {
+    department,
+    semester,
+    titleEn,
+    titleBn,
+    badgeCode,
+    fortuneEn,
+    fortuneBn,
+    chaTolerance,
+    lastNightPower,
+    vivaLuck,
+    lang,
+    preferShare = false,
+  } = options;
+
+  const W = POLY_FLEX_CARD_W;
+  const H = POLY_FLEX_CARD_H;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'failed';
+
+  const accentHex = '#10b981';
+  const uiFont = lang === 'bn' ? BANGLA_FONT : DISPLAY_FONT;
+
+  drawBlueprintBackdrop(ctx, W, H, accentHex);
+
+  // Top Header
+  ctx.textAlign = 'center';
+  ctx.fillStyle = accentHex;
+  ctx.font = `700 24px ${MONO_FONT}`;
+  ctx.fillText(`SEMESTER VIBE FORTUNE · ${badgeCode}`, W / 2, 146);
+
+  const deptLabel =
+    department === 'Any Department'
+      ? lang === 'bn'
+        ? 'ডিপ্লোমা ইঞ্জিনিয়ারিং'
+        : 'Diploma Engineering'
+      : getShortDepartmentName(department);
+  const semLabel =
+    lang === 'bn'
+      ? `${SEMESTER_ORDINALS_BN[Math.max(0, Math.min(7, semester - 1))]} সেমিস্টার`
+      : `${SEMESTER_ORDINALS_EN[Math.max(0, Math.min(7, semester - 1))]} Semester`;
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 30px ${uiFont}`;
+  ctx.fillText(`${deptLabel}  ·  ${semLabel}`, W / 2, 214);
+
+  // Fortune Archetype Title
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 62px ${uiFont}`;
+  const headline = lang === 'bn' ? titleBn : titleEn;
+  const headlineLines = wrapCanvasText(
+    headline,
+    W - 180,
+    (t) => ctx.measureText(t).width,
+  ).slice(0, 2);
+  headlineLines.forEach((line, idx) => {
+    ctx.fillText(line, W / 2, 336 + idx * 78);
+  });
+
+  // Fortune Quote Panel
+  const qX = 88;
+  const qY = 486;
+  const qW = W - 176;
+  const qH = 420;
+  drawRoundedRect(ctx, qX, qY, qW, qH, 32);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.9)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(16, 185, 129, 0.42)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  const quoteText = lang === 'bn' ? fortuneBn : fortuneEn;
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `600 40px ${uiFont}`;
+  const quoteLines = wrapCanvasText(
+    `“${quoteText}”`,
+    qW - 96,
+    (t) => ctx.measureText(t).width,
+  ).slice(0, 5);
+  const quoteStartY = qY + (qH - quoteLines.length * 60) / 2 + 44;
+  quoteLines.forEach((line, idx) => {
+    ctx.fillText(line, W / 2, quoteStartY + idx * 60);
+  });
+
+  // 3 Engineering Vibe Meters Panel
+  const mX = 88;
+  const mY = 964;
+  const mW = W - 176;
+  const mH = 520;
+  drawRoundedRect(ctx, mX, mY, mW, mH, 32);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.82)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `700 22px ${MONO_FONT}`;
+  ctx.fillText(
+    lang === 'bn' ? 'ইঞ্জিনিয়ারিং ভাইব মিটার' : 'ENGINEERING VIBE METERS',
+    mX + 46,
+    mY + 64,
+  );
+
+  const meters = [
+    {
+      label: lang === 'bn' ? 'চা টলারেন্স (Cha Tolerance)' : 'Cha Tolerance',
+      value: chaTolerance,
+    },
+    {
+      label:
+        lang === 'bn'
+          ? 'লাস্ট-নাইট স্টাডি পাওয়ার'
+          : 'Last-Night Study Power',
+      value: lastNightPower,
+    },
+    {
+      label: lang === 'bn' ? 'বোর্ড ভাইভা লাক' : 'Board Viva Luck',
+      value: vivaLuck,
+    },
+  ];
+
+  meters.forEach((meter, idx) => {
+    const rowY = mY + 148 + idx * 124;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = `600 30px ${uiFont}`;
+    ctx.fillText(meter.label, mX + 46, rowY);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#10b981';
+    ctx.font = `800 32px ${MONO_FONT}`;
+    ctx.fillText(`${meter.value}%`, mX + mW - 46, rowY);
+
+    const trackX = mX + 46;
+    const trackY = rowY + 24;
+    const trackW = mW - 92;
+    const trackH = 24;
+    drawRoundedRect(ctx, trackX, trackY, trackW, trackH, 12);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.fill();
+
+    const fillW = Math.max(24, (trackW * Math.min(100, meter.value)) / 100);
+    drawRoundedRect(ctx, trackX, trackY, fillW, trackH, 12);
+    ctx.fillStyle = '#10b981';
+    ctx.fill();
+  });
+
+  // Footer Watermark
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(140, 1630);
+  ctx.lineTo(W - 140, 1630);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 40px ${MONO_FONT}`;
+  ctx.fillText('polytechnicstrangers.bd/toolkit', W / 2, 1708);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 24px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'তোমার সেমিস্টার ভাইব কার্ড বানাও ও স্টোরিতে শেয়ার করো'
+      : 'Generate your Semester Vibe Card & share to Stories',
+    W / 2,
+    1758,
+  );
+
+  return deliverCanvasPng(
+    canvas,
+    `semester-vibe-sem${semester}.png`,
+    `${headline} — Semester Vibe Fortune`,
+    `${headline} (${deptLabel}, ${semLabel}) — polytechnicstrangers.bd/toolkit`,
+    preferShare,
+  );
+}
+

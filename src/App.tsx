@@ -332,14 +332,27 @@ export default function App() {
     return 'landing';
   });
 
-  const [toolkitInitialTab, setToolkitInitialTab] = useState<ToolkitTab>(() => {
-    if (typeof window === 'undefined') return 'cgpa';
-    const hash = window.location.hash.replace(/^#/, '').toLowerCase();
-    const view = new URLSearchParams(window.location.search)
-      .get('view')
-      ?.toLowerCase();
-    return hash === 'flex' || view === 'flex' ? 'flex' : 'cgpa';
-  });
+  const resolveToolkitTabFromUrl = (): ToolkitTab => {
+    if (typeof window === 'undefined') return 'results';
+    const params = new URLSearchParams(window.location.search);
+    const tab = (
+      params.get('tab') ||
+      window.location.hash.replace(/^#/, '') ||
+      params.get('view') ||
+      ''
+    ).toLowerCase();
+    if (tab === 'results' || tab === 'result') return 'results';
+    if (tab === 'calculators' || tab === 'attendance' || tab === 'age')
+      return 'calculators';
+    if (tab === 'flex') return 'flex';
+    if (tab === 'fun' || tab === 'fortune' || tab === 'excuse') return 'fun';
+    if (tab === 'cgpa') return 'cgpa';
+    return 'results';
+  };
+
+  const [toolkitInitialTab, setToolkitInitialTab] = useState<ToolkitTab>(
+    resolveToolkitTabFromUrl,
+  );
 
   useEffect(() => {
     const syncRouteFromUrl = () => {
@@ -353,11 +366,7 @@ export default function App() {
           window.location.hash,
         )
       ) {
-        const hash = window.location.hash.replace(/^#/, '').toLowerCase();
-        const view = new URLSearchParams(window.location.search)
-          .get('view')
-          ?.toLowerCase();
-        setToolkitInitialTab(hash === 'flex' || view === 'flex' ? 'flex' : 'cgpa');
+        setToolkitInitialTab(resolveToolkitTabFromUrl());
         setScreen('toolkit');
       } else if (screenRef.current === 'toolkit') {
         setScreen('landing');
