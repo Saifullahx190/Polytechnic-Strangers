@@ -9,6 +9,8 @@ import { getRadarMatchStage } from '../shared/activityTicker';
 import type { ThemeMode } from '../hooks/useTheme';
 import type { MatchNotificationPermission } from '../utils/matchNotifications';
 import { AdSlot } from './AdSlot';
+import { BlueprintDraftingGrid } from './BlueprintDraftingGrid';
+import { EngineStatusStrip } from './EngineStatusStrip';
 
 interface MatchingScreenProps {
   onlineCount: number;
@@ -23,6 +25,10 @@ interface MatchingScreenProps {
   matchNotifyPermission?: MatchNotificationPermission;
   onToggleMatchNotify?: () => void;
   sponsor?: SponsorConfig | null;
+  isNightOwl?: boolean;
+  wsLatencyMs?: number | null;
+  highShieldMode?: boolean;
+  onOpenCommandPalette?: () => void;
 }
 
 const POLYTECHNIC_MICRO_TIPS: readonly { en: string; bn: string }[] = [
@@ -69,6 +75,10 @@ export function MatchingScreen({
   matchNotifyPermission = 'unsupported',
   onToggleMatchNotify,
   sponsor = null,
+  isNightOwl = false,
+  wsLatencyMs = null,
+  highShieldMode = false,
+  onOpenCommandPalette,
 }: MatchingScreenProps) {
   const s = getUiStrings(lang);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -157,8 +167,8 @@ export function MatchingScreen({
 
   return (
     <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100 transition-colors">
-      {/* Animated Engineering Blueprint Dot-Grid Layer */}
-      <div className="blueprint-grid-layer" aria-hidden="true" />
+      {/* Interactive GPU-Composited Blueprint Drafting Grid */}
+      <BlueprintDraftingGrid isNightOwl={isNightOwl} />
 
       {/* Top Bar */}
       <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/90 backdrop-blur-md">
@@ -228,6 +238,20 @@ export function MatchingScreen({
           </div>
         </div>
       </header>
+
+      {onOpenCommandPalette && (
+        <div className="max-w-5xl w-full mx-auto px-3 sm:px-6 pt-2.5">
+          <EngineStatusStrip
+            lang={lang}
+            connected={isSocketConnected}
+            wsLatencyMs={wsLatencyMs}
+            highShieldMode={highShieldMode}
+            isNightOwl={isNightOwl}
+            onOpenCommandPalette={onOpenCommandPalette}
+            compact
+          />
+        </div>
+      )}
 
       {/* Blueprint Radar Searching State */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 pt-8 sm:pt-12 pb-[max(2.5rem,env(safe-area-inset-bottom))]">

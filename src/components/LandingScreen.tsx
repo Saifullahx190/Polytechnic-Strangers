@@ -48,6 +48,10 @@ import { AmbientActivityTicker } from './AmbientActivityTicker';
 import { AddaPassportPill } from './AddaPassportPill';
 import { CampusChampionshipCard } from './CampusChampionshipCard';
 import { DailyPollCard } from './DailyPollCard';
+import { BlueprintDraftingGrid } from './BlueprintDraftingGrid';
+import { EngineStatusStrip } from './EngineStatusStrip';
+import { BlueprintFloatingDock } from './BlueprintFloatingDock';
+import { triggerHaptic } from '../utils/haptics';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BlueprintLazyFallback } from './BlueprintLazyFallback';
 import { getDivisionMeta, type BangladeshDivisionId } from '../shared/divisions';
@@ -159,6 +163,9 @@ interface LandingScreenProps {
   onOpenLegal: (slug: LegalPageSlug) => void;
   passport: AddaPassportData;
   onSelectPassportAccent: (accentId: StoryCardBorderAccentId) => void;
+  wsLatencyMs?: number | null;
+  highShieldMode?: boolean;
+  onOpenCommandPalette?: () => void;
 }
 
 export function LandingScreen({
@@ -219,6 +226,9 @@ export function LandingScreen({
   onOpenLegal,
   passport,
   onSelectPassportAccent,
+  wsLatencyMs = null,
+  highShieldMode = false,
+  onOpenCommandPalette,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
@@ -250,11 +260,8 @@ export function LandingScreen({
 
   return (
     <div className="blueprint-surface min-h-[100dvh] flex flex-col bg-stone-50/90 dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100">
-      {/* Animated Architectural / Engineering Blueprint Dot-Grid Layer */}
-      <div
-        className={`blueprint-grid-layer ${isNightOwl ? 'night-owl-grid' : ''}`}
-        aria-hidden="true"
-      />
+      {/* Interactive GPU-Composited Blueprint Drafting Grid */}
+      <BlueprintDraftingGrid isNightOwl={isNightOwl} />
 
       {/* Top Bar */}
       <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/90 backdrop-blur-md">
@@ -344,7 +351,7 @@ export function LandingScreen({
                     ? 'হ্যাপটিক ভাইব্রেশন: বন্ধ'
                     : 'Haptic feedback: OFF'
               }
-              className={`min-h-[44px] min-w-[38px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl border transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0 ${
+              className={`min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl border transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0 ${
                 hapticsEnabled
                   ? 'border-teal-500/35 bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/15'
                   : 'border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800'
@@ -362,7 +369,7 @@ export function LandingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[44px] min-w-[40px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-5 h-5" />
@@ -375,7 +382,19 @@ export function LandingScreen({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-6 pb-8 sm:pb-12 space-y-4 sm:space-y-6">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-5 pb-8 sm:pb-12 space-y-4 sm:space-y-6">
+        {/* Blueprint OS Engine Status Strip (AES-256 · WS · Live RTT ms · Auto-Shield · ⌘K) */}
+        {onOpenCommandPalette && (
+          <EngineStatusStrip
+            lang={lang}
+            connected={isSocketConnected}
+            wsLatencyMs={wsLatencyMs}
+            highShieldMode={highShieldMode}
+            isNightOwl={isNightOwl}
+            onOpenCommandPalette={onOpenCommandPalette}
+          />
+        )}
+
         {/* Smart Campus Invite Welcome Banner (?inst=<slug>) */}
         {inviteWelcomeInstitute && (
           <div
@@ -830,19 +849,20 @@ export function LandingScreen({
             />
 
             {/* Lazy-Loaded Pure Inline SVG Bangladesh 8-Division Pulse Map */}
-            <Suspense
-              fallback={
-                <BlueprintLazyFallback
-                  variant="inline"
-                  label={
-                    lang === 'bn'
-                      ? 'বাংলাদেশ পালস ম্যাপ লোড হচ্ছে…'
-                      : 'Loading Bangladesh Pulse Map…'
-                  }
-                />
-              }
-            >
-              <LazyBangladeshPulseMap
+            <div id="campus-pulse-map" className="scroll-mt-20">
+              <Suspense
+                fallback={
+                  <BlueprintLazyFallback
+                    variant="inline"
+                    label={
+                      lang === 'bn'
+                        ? 'বাংলাদেশ পালস ম্যাপ লোড হচ্ছে…'
+                        : 'Loading Bangladesh Pulse Map…'
+                    }
+                  />
+                }
+              >
+                <LazyBangladeshPulseMap
                 lang={lang}
                 divisionPulse={campusPulse.divisionPulse}
                 activeDivisionFilter={preferences.division ?? 'any'}
@@ -864,7 +884,8 @@ export function LandingScreen({
                   });
                 }}
               />
-            </Suspense>
+              </Suspense>
+            </div>
 
             {/* Daily National Polytechnic Poll (Rotates daily at 00:00 BD Time UTC+6) */}
             <div id="daily-poll-card" className="scroll-mt-20">
@@ -1399,8 +1420,8 @@ export function LandingScreen({
         </div>
       </main>
 
-      {/* Quiet Minimal Footer */}
-      <footer className="pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] px-4 sm:px-6 border-t border-zinc-200/70 dark:border-zinc-800/70 bg-stone-50/70 dark:bg-zinc-950/70 backdrop-blur-sm">
+      {/* Quiet Minimal Footer (bottom-padded cleanly above Floating Dock) */}
+      <footer className="pt-4 pb-24 sm:pb-24 px-4 sm:px-6 border-t border-zinc-200/70 dark:border-zinc-800/70 bg-stone-50/70 dark:bg-zinc-950/70 backdrop-blur-sm">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span>Polytechnic Strangers · polytechnicstrangers.bd</span>
@@ -1491,6 +1512,25 @@ export function LandingScreen({
           </div>
         </div>
       </footer>
+
+      {onOpenCommandPalette && (
+        <BlueprintFloatingDock
+          lang={lang}
+          isNightOwl={isNightOwl}
+          onStartAdda={() => {
+            if (agreedToRules && (!turnstileSiteKey || turnstileToken)) {
+              onStartChatting();
+            } else {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          }}
+          onOpenTong={onOpenTongAdda}
+          onOpenToolkit={onOpenToolkit}
+          onOpenConfessions={onOpenConfessions}
+          onOpenCommandPalette={onOpenCommandPalette}
+          onHapticTap={() => triggerHaptic('tap', hapticsEnabled)}
+        />
+      )}
     </div>
   );
 }

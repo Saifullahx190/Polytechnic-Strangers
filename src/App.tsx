@@ -225,6 +225,16 @@ const LazyLegalPageScreen = lazy(() =>
     default: m.LegalPageScreen,
   })),
 );
+const LazyBlueprintCommandPalette = lazy(() =>
+  import('./components/BlueprintCommandPalette').then((m) => ({
+    default: m.BlueprintCommandPalette,
+  })),
+);
+import {
+  canEnterMatchmaking,
+  evaluateChatMatchedEvent,
+  type CommandActionId,
+} from './shared/blueprintOs';
 import { isToolkitLocation } from './shared/btebToolkit';
 import {
   LEGAL_PAGE_META,
@@ -590,6 +600,12 @@ export default function App() {
   const [friendsDrawerOpen, setFriendsDrawerOpen] = useState<boolean>(false);
   const [savedChatsDrawerOpen, setSavedChatsDrawerOpen] =
     useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [wsLatencyMs, setWsLatencyMs] = useState<number | null>(null);
+  const [highShieldMode, setHighShieldMode] = useState<boolean>(false);
+  const matchInfoRef = useRef<MatchInfo | null>(null);
+  const strangerDisconnectedRef = useRef<boolean>(false);
+  const hasConnectedOnceRef = useRef<boolean>(false);
 
   // Anonymous identity, friends & saved chats (browser localStorage only)
   const [userToken, setUserToken] = useState<string>(loadOrCreateUserToken);
@@ -848,6 +864,52 @@ export default function App() {
   useEffect(() => {
     matchNotifyEnabledRef.current = matchNotifyEnabled;
   }, [matchNotifyEnabled]);
+
+  useEffect(() => {
+    matchInfoRef.current = matchInfo;
+  }, [matchInfo]);
+
+  useEffect(() => {
+    strangerDisconnectedRef.current = strangerDisconnected;
+  }, [strangerDisconnected]);
+
+  const closeAllOverlays = useCallback(() => {
+    setCommandPaletteOpen(false);
+    setRulesModalOpen(false);
+    setSafetyHelpOpen(false);
+    setTransparencyModalOpen(false);
+    setReportModalOpen(false);
+    setFriendsDrawerOpen(false);
+    setSavedChatsDrawerOpen(false);
+    setConfessionsDrawerOpen(false);
+    setTongTopicModalOpen(false);
+  }, []);
+
+  // Global Blueprint Command Palette shortcut (Ctrl+K / Cmd+K)
+  useEffect(() => {
+    if (isAdminRoute) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((prev) => {
+          const next = !prev;
+          if (next) {
+            setRulesModalOpen(false);
+            setSafetyHelpOpen(false);
+            setTransparencyModalOpen(false);
+            setReportModalOpen(false);
+            setFriendsDrawerOpen(false);
+            setSavedChatsDrawerOpen(false);
+            setConfessionsDrawerOpen(false);
+            setTongTopicModalOpen(false);
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAdminRoute]);
 
   // Hydrate Friends, 24h Saved Chats & Local Adda Passport asynchronously from IndexedDB vault
   useEffect(() => {
@@ -1331,8 +1393,29 @@ export default function App() {
     });
     socketRef.current = socket;
 
+    const measureEnginePing = () => {
+      if (!socket.connected) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const startedAt = performance.now();
+      socket.emit(
+        'engine:ping',
+        (res?: { ok?: boolean; highShieldMode?: boolean }) => {
+          const rtt = Math.max(1, Math.round(performance.now() - startedAt));
+          setWsLatencyMs(rtt);
+          if (typeof res?.highShieldMode === 'boolean') {
+            setHighShieldMode(res.highShieldMode);
+          }
+        },
+      );
+    };
+
+    const enginePingTimer = window.setInterval(measureEnginePing, 15_000);
+
     socket.on('connect', () => {
+      const isReconnect = hasConnectedOnceRef.current;
+      hasConnectedOnceRef.current = true;
       setIsSocketConnected(true);
+      measureEnginePing();
       socket.emit('stats:request');
       socket.emit('preferences:update', {
         preferences: preferencesRef.current,
@@ -1341,7 +1424,25 @@ export default function App() {
         token: userTokenRef.current,
         friendTokens: friendsRef.current.map((f) => f.token),
       });
-      if (screenRef.current === 'matching') {
+      if (
+        isReconnect &&
+        screenRef.current === 'chat' &&
+        matchInfoRef.current &&
+        !strangerDisconnectedRef.current
+      ) {
+        // Server tore down the previous socket's room during disconnect; surface clean reconnect state
+        wipeE2eeSession();
+        teardownP2pRef.current();
+        clearRoomEphemeralLabsAndTimers();
+        strangerDisconnectedRef.current = true;
+        setStrangerDisconnected(true);
+        setStrangerTyping(false);
+        setDisconnectNotice(
+          langRef.current === 'bn'
+            ? 'নেটওয়ার্ক পুনঃসংযোগ হওয়ায় আগের রুমটি শেষ হয়েছে। নতুন আড্ডা শুরু করুন।'
+            : 'Your connection refreshed and closed the previous room. Start a new chat right away.',
+        );
+      } else if (screenRef.current === 'matching') {
         socket.emit('queue:join', {
           preferences: preferencesRef.current,
           turnstileToken: turnstileTokenRef.current ?? undefined,
@@ -1351,6 +1452,7 @@ export default function App() {
 
     socket.on('disconnect', () => {
       setIsSocketConnected(false);
+      setWsLatencyMs(null);
     });
 
     socket.on('connect_error', (err: Error) => {
@@ -1610,7 +1712,23 @@ export default function App() {
     );
 
     socket.on('chat:matched', (info: MatchInfo) => {
+      const decision = evaluateChatMatchedEvent({
+        currentScreen: screenRef.current,
+        activeRoomId: matchInfoRef.current?.roomId ?? null,
+        incomingRoomId: info?.roomId ?? '',
+        isDirectChat: info?.isDirectChat,
+      });
+      if (decision === 'ignore_duplicate') return;
+      if (decision === 'reject_stale') {
+        socket.emit('chat:leave');
+        return;
+      }
+
+      matchInfoRef.current = info;
+      strangerDisconnectedRef.current = false;
+      screenRef.current = 'chat';
       resetActiveRoomState(info);
+      setCommandPaletteOpen(false);
       setFriendsDrawerOpen(false);
       setSavedChatsDrawerOpen(false);
       setConfessionsDrawerOpen(false);
@@ -2120,6 +2238,7 @@ export default function App() {
     );
 
     return () => {
+      window.clearInterval(enginePingTimer);
       wipeE2eeSession();
       teardownP2pRef.current();
       if (codepadWsTimerRef.current !== null) {
@@ -2178,6 +2297,10 @@ export default function App() {
   }, [isAdminRoute, screen, legalSlug]);
 
   const enterMatchmaking = useCallback(() => {
+    if (!canEnterMatchmaking(screenRef.current)) return;
+    screenRef.current = 'matching';
+    matchInfoRef.current = null;
+    strangerDisconnectedRef.current = false;
     resetActiveRoomState(null);
     setQueueError(null);
     runViewTransition(() => setScreen('matching'));
@@ -2203,6 +2326,7 @@ export default function App() {
   }, [agreedToRules, turnstileToken, enterMatchmaking]);
 
   const handleCancelMatching = useCallback(() => {
+    screenRef.current = 'landing';
     socketRef.current?.emit('queue:leave');
     tabSyncRef.current?.broadcastQueueClaim('idle');
     runViewTransition(() => setScreen('landing'));
@@ -3366,6 +3490,157 @@ export default function App() {
     [friends, friendOnlineMap],
   );
 
+  const handleOpenCommandPalette = useCallback(() => {
+    closeAllOverlays();
+    setCommandPaletteOpen(true);
+  }, [closeAllOverlays]);
+
+  const handleExecuteCommand = useCallback(
+    (actionId: CommandActionId) => {
+      closeAllOverlays();
+      triggerHaptic('tap', hapticsEnabledRef.current);
+
+      const leaveActiveSessionIfNeeded = () => {
+        if (screenRef.current === 'matching') {
+          socketRef.current?.emit('queue:leave');
+          tabSyncRef.current?.broadcastQueueClaim('idle');
+        } else if (screenRef.current === 'chat') {
+          socketRef.current?.emit('chat:leave');
+          resetActiveRoomState(null);
+          tabSyncRef.current?.broadcastQueueClaim('idle');
+        }
+      };
+
+      switch (actionId) {
+        case 'start-adda': {
+          if (screenRef.current === 'chat' || screenRef.current === 'matching') {
+            return;
+          }
+          setPreferences((prev) => ({ ...prev, chatMode: 'adda' }));
+          if (screenRef.current !== 'landing') {
+            runViewTransition(() => setScreen('landing'));
+          }
+          if (agreedToRules && (!TURNSTILE_SITE_KEY || turnstileToken)) {
+            enterMatchmaking();
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
+        case 'study-duet': {
+          setPreferences((prev) => ({ ...prev, chatMode: 'study' }));
+          if (screenRef.current === 'chat') return;
+          if (screenRef.current !== 'landing') {
+            runViewTransition(() => setScreen('landing'));
+          }
+          if (agreedToRules && (!TURNSTILE_SITE_KEY || turnstileToken)) {
+            enterMatchmaking();
+          } else {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
+        case 'campus-map': {
+          leaveActiveSessionIfNeeded();
+          if (screenRef.current !== 'landing') {
+            runViewTransition(() => setScreen('landing'));
+          }
+          window.setTimeout(() => {
+            document
+              .getElementById('campus-pulse-map')
+              ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 120);
+          return;
+        }
+        case 'tong-adda': {
+          setTongError(null);
+          setTongTopicModalOpen(true);
+          return;
+        }
+        case 'confessions': {
+          setConfessionError(null);
+          setConfessionSuccess(null);
+          runViewTransition(() => setConfessionsDrawerOpen(true));
+          socketRef.current?.emit('confessions:request');
+          return;
+        }
+        case 'arcade-games': {
+          if (screenRef.current === 'chat') {
+            setGameDrawerOpen(true);
+          } else {
+            if (screenRef.current !== 'landing') {
+              runViewTransition(() => setScreen('landing'));
+            }
+            if (agreedToRules && (!TURNSTILE_SITE_KEY || turnstileToken)) {
+              enterMatchmaking();
+            } else {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }
+          }
+          return;
+        }
+        case 'codepad-lab': {
+          if (screenRef.current === 'chat') {
+            handleOpenCodepad();
+          } else {
+            setPreferences((prev) => ({ ...prev, chatMode: 'study' }));
+            if (screenRef.current !== 'landing') {
+              runViewTransition(() => setScreen('landing'));
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
+        case 'logic-lab': {
+          if (screenRef.current === 'chat') {
+            handleOpenLogicLab();
+          } else {
+            setPreferences((prev) => ({ ...prev, chatMode: 'study' }));
+            if (screenRef.current !== 'landing') {
+              runViewTransition(() => setScreen('landing'));
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
+        case 'bteb-result': {
+          leaveActiveSessionIfNeeded();
+          handleOpenToolkit('results');
+          return;
+        }
+        case 'cgpa-calc': {
+          leaveActiveSessionIfNeeded();
+          handleOpenToolkit('cgpa');
+          return;
+        }
+        case 'theme-toggle': {
+          toggleTheme();
+          return;
+        }
+        case 'language-toggle': {
+          toggleLang();
+          return;
+        }
+        case 'safety-guide': {
+          setSafetyHelpOpen(true);
+          return;
+        }
+      }
+    },
+    [
+      agreedToRules,
+      closeAllOverlays,
+      enterMatchmaking,
+      handleOpenCodepad,
+      handleOpenLogicLab,
+      handleOpenToolkit,
+      resetActiveRoomState,
+      toggleLang,
+      toggleTheme,
+      turnstileToken,
+    ],
+  );
+
   if (isAdminRoute) {
     return (
       <Suspense
@@ -3474,6 +3749,9 @@ export default function App() {
           onOpenLegal={handleOpenLegal}
           passport={addaPassport}
           onSelectPassportAccent={handleSelectPassportAccent}
+          wsLatencyMs={wsLatencyMs}
+          highShieldMode={highShieldMode}
+          onOpenCommandPalette={handleOpenCommandPalette}
         />
       )}
 
@@ -3491,6 +3769,10 @@ export default function App() {
           matchNotifyPermission={matchNotifyPermission}
           onToggleMatchNotify={handleToggleMatchNotify}
           sponsor={SPONSOR_CONFIG}
+          isNightOwl={nightOwl.isNightOwl}
+          wsLatencyMs={wsLatencyMs}
+          highShieldMode={highShieldMode}
+          onOpenCommandPalette={handleOpenCommandPalette}
         />
       )}
 
@@ -3630,6 +3912,9 @@ export default function App() {
             onOpenPollFromPostChat={handlePostChatOpenPoll}
             onOpenToolkitFromPostChat={handlePostChatOpenToolkit}
             sponsor={SPONSOR_CONFIG}
+            wsLatencyMs={wsLatencyMs}
+            highShieldMode={highShieldMode}
+            onOpenCommandPalette={handleOpenCommandPalette}
           />
         </Suspense>
       )}
@@ -3877,6 +4162,19 @@ export default function App() {
                 'Verification check could not load. Please check your connection and try again.',
               );
             }}
+          />
+        </Suspense>
+      )}
+
+      {commandPaletteOpen && (
+        <Suspense fallback={null}>
+          <LazyBlueprintCommandPalette
+            open={commandPaletteOpen}
+            lang={lang}
+            darkMode={theme === 'dark'}
+            inActiveChat={screen === 'chat'}
+            onClose={() => setCommandPaletteOpen(false)}
+            onExecute={handleExecuteCommand}
           />
         </Suspense>
       )}

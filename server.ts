@@ -472,6 +472,7 @@ const voiceToggleLimiter = new SlidingWindowLimiter(15_000, 8);
 const voiceClipLimiter = new SlidingWindowLimiter(60_000, VOICE_CLIPS_PER_MINUTE);
 const codepadLimiter = new SlidingWindowLimiter(10_000, 24);
 const logicLabLimiter = new SlidingWindowLimiter(10_000, 32);
+const enginePingLimiter = new SlidingWindowLimiter(10_000, 6);
 
 // Zero-tolerance anti-harassment IP bans, 2-report tracker & private /admin auth
 const ipBanStore = new IpBanStore();
@@ -504,6 +505,7 @@ const allSocketLimiters = [
   voiceClipLimiter,
   codepadLimiter,
   logicLabLimiter,
+  enginePingLimiter,
   tongJoinLimiter,
   tongVoteLimiter,
 ];
@@ -1980,6 +1982,19 @@ async function startServer() {
         'poll:state',
         dailyPollStore.getSnapshot(tokenBySocketId.get(socket.id) ?? socket.id),
       );
+    });
+
+    socket.on('engine:ping', (ack?: unknown) => {
+      if (typeof ack !== 'function') return;
+      if (!enginePingLimiter.allow(socket.id)) return;
+      try {
+        ack({
+          ok: true,
+          highShieldMode: highShield.isEnabled(),
+        });
+      } catch {
+        // Ignore malformed client ack callbacks
+      }
     });
 
     socket.on('vibes:request', () => {

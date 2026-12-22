@@ -374,7 +374,7 @@ export const MessageBubble = memo(function MessageBubble({
       data-group-position={groupPosition}
       className={`${
         isGroupedContinuation ? 'mt-0.5' : 'mt-3 first:mt-0'
-      } group flex flex-col animate-bubble-in ${
+      } ${!isReactionPickerOpen ? 'message-row-cv' : ''} group flex flex-col animate-bubble-in ${
         isYou ? 'items-end' : 'items-start'
       }`}
     >

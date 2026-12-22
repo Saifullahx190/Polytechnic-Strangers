@@ -11,6 +11,7 @@ import {
   CloudRain,
   Code2,
   Coffee,
+  Command,
   Cpu,
   Flag,
   Flame,
@@ -26,6 +27,7 @@ import {
   MoreVertical,
   Send,
   Share2,
+  ShieldAlert,
   ShieldCheck,
   SkipForward,
   Sparkles,
@@ -39,6 +41,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import { formatLatencyMs, getEngineLatencyTier } from '../shared/blueprintOs';
 import {
   FRIEND_UNLOCK_THRESHOLD,
   MAX_DAILY_SAVES,
@@ -277,6 +280,9 @@ interface ChatRoomScreenProps {
   onOpenPollFromPostChat?: () => void;
   onOpenToolkitFromPostChat?: () => void;
   sponsor?: SponsorConfig | null;
+  wsLatencyMs?: number | null;
+  highShieldMode?: boolean;
+  onOpenCommandPalette?: () => void;
 }
 
 export function ChatRoomScreen({
@@ -397,6 +403,9 @@ export function ChatRoomScreen({
   onOpenPollFromPostChat,
   onOpenToolkitFromPostChat,
   sponsor = null,
+  wsLatencyMs = null,
+  highShieldMode = false,
+  onOpenCommandPalette,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
   const [draft, setDraft] = useState('');
@@ -534,23 +543,26 @@ export function ChatRoomScreen({
     setShowNewMessageBtn(false);
   }, []);
 
-  // Smart auto-scroll: only snap when already near bottom or when user sent the latest message
+  const latestMessagesRef = useRef(messages);
+  latestMessagesRef.current = messages;
+
+  // Smart auto-scroll: only snap when a new message arrives (never thrash on seen receipts or reactions)
   useEffect(() => {
-    const lastMessage = messages[messages.length - 1];
+    const currentMessages = latestMessagesRef.current;
+    const lastMessage = currentMessages[currentMessages.length - 1];
     const userJustSent = lastMessage?.sender === 'you';
     const shouldSnap =
       isNearBottomRef.current || userJustSent || strangerDisconnected;
     if (shouldSnap) {
       messagesEndRef.current?.scrollIntoView({
-        behavior: messages.length <= 1 ? 'auto' : 'smooth',
+        behavior: currentMessages.length <= 1 ? 'auto' : 'smooth',
       });
       setShowNewMessageBtn(false);
-    } else if (messages.length > 0) {
+    } else if (currentMessages.length > 0) {
       setShowNewMessageBtn(true);
     }
   }, [
     messages.length,
-    messages,
     strangerTyping,
     strangerDisconnected,
     campusReveal,
@@ -720,6 +732,7 @@ export function ChatRoomScreen({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -1363,6 +1376,45 @@ export function ChatRoomScreen({
                   </button>
                 </>
               )}
+
+              {/* Live WebSocket Latency (tabular-nums) + High-Shield indicator + Compact ⌘ Jump */}
+              <div className="ml-auto flex items-center gap-2 shrink-0 pl-2">
+                {wsLatencyMs !== null && isSocketConnected && (
+                  <span
+                    className={`font-mono tabular-nums text-[10.5px] font-semibold whitespace-nowrap ${
+                      getEngineLatencyTier(wsLatencyMs, isSocketConnected) === 'optimal'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : getEngineLatencyTier(wsLatencyMs, isSocketConnected) === 'steady'
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                    }`}
+                    title={lang === 'bn' ? 'লাইভ সার্ভার পিং' : 'Live WebSocket Latency'}
+                  >
+                    {formatLatencyMs(wsLatencyMs, isSocketConnected)}
+                  </span>
+                )}
+                {highShieldMode && (
+                  <span
+                    className="inline-flex items-center gap-0.5 font-mono text-[10.5px] font-semibold text-amber-600 dark:text-amber-400 whitespace-nowrap"
+                    title="Anti-DDoS High-Shield Active"
+                  >
+                    <ShieldAlert className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    <span className="hidden sm:inline">Shield</span>
+                  </span>
+                )}
+                {onOpenCommandPalette && (
+                  <button
+                    type="button"
+                    onClick={onOpenCommandPalette}
+                    aria-label={lang === 'bn' ? 'কমান্ড প্যালেট (Ctrl+K)' : 'Command Palette (Ctrl+K)'}
+                    title={lang === 'bn' ? 'কমান্ড প্যালেট (Ctrl+K)' : 'Command Palette (Ctrl+K)'}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border border-zinc-200 dark:border-white/[0.1] bg-white/80 dark:bg-[#191e2a] hover:border-emerald-500/50 text-zinc-600 dark:text-zinc-300 font-mono text-[10px] cursor-pointer transition-colors"
+                  >
+                    <Command className="w-2.5 h-2.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                    <span className="hidden sm:inline">K</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
