@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type UIEvent } from 'react';
 import { Check, Code2, Copy, RotateCcw, Trash2 } from 'lucide-react';
 import {
   CODEPAD_LANGUAGES,
@@ -55,6 +55,16 @@ export function CollaborativeCodepad({
   const [capHit, setCapHit] = useState(false);
   const highlightRef = useRef<HTMLDivElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const byteLength = useMemo(() => getUtf8ByteLength(state.code), [state.code]);
   const lines = useMemo(() => state.code.split('\n'), [state.code]);
@@ -126,7 +136,13 @@ export function CollaborativeCodepad({
       await navigator.clipboard.writeText(state.code);
       triggerHaptic('tap', hapticsEnabled);
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1800);
     } catch {
       // Ignore clipboard permission denial
     }
@@ -184,7 +200,7 @@ export function CollaborativeCodepad({
                 aria-pressed={active}
                 disabled={disabled}
                 onClick={() => handleLanguageChange(l)}
-                className={`min-h-[40px] sm:min-h-[32px] px-2.5 rounded-lg text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`min-h-[44px] sm:min-h-[32px] px-2.5 rounded-lg text-xs font-mono font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
                   active
                     ? 'bg-emerald-600 text-white shadow-xs'
                     : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white'

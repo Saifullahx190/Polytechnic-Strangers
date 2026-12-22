@@ -1272,9 +1272,28 @@ export default function App() {
     [finalizeE2eeKeyAgreement, flushPendingOutgoingE2ee, wipeE2eeSession],
   );
 
+  const clearRoomEphemeralLabsAndTimers = useCallback(() => {
+    setRoomGame(null);
+    setGameDrawerOpen(false);
+    setPomodoroState(null);
+    clearAllBurstParticles();
+    setSketchStrokes([]);
+    setSketchpadOpen(false);
+    if (codepadWsTimerRef.current !== null) {
+      window.clearTimeout(codepadWsTimerRef.current);
+      codepadWsTimerRef.current = null;
+    }
+    setCodepadOpen(false);
+    setCodepadState(INITIAL_CODEPAD_STATE);
+    setCodepadError(null);
+    setLogicLabOpen(false);
+    setLogicLabState(INITIAL_LOGIC_LAB_STATE);
+  }, [clearAllBurstParticles]);
+
   const resetActiveRoomState = useCallback(
     (nextMatchInfo: MatchInfo | null) => {
       wipeE2eeSession();
+      teardownP2pRef.current();
       clientSafetyStrikesRef.current = 0;
       const now = Date.now();
       sessionStartedAtRef.current = now;
@@ -1287,21 +1306,7 @@ export default function App() {
       setFriendRequestState('idle');
       setRevealState('idle');
       setCampusReveal(null);
-      setRoomGame(null);
-      setGameDrawerOpen(false);
-      setPomodoroState(null);
-      clearAllBurstParticles();
-      setSketchStrokes([]);
-      setSketchpadOpen(false);
-      if (codepadWsTimerRef.current !== null) {
-        window.clearTimeout(codepadWsTimerRef.current);
-        codepadWsTimerRef.current = null;
-      }
-      setCodepadOpen(false);
-      setCodepadState(INITIAL_CODEPAD_STATE);
-      setCodepadError(null);
-      setLogicLabOpen(false);
-      setLogicLabState(INITIAL_LOGIC_LAB_STATE);
+      clearRoomEphemeralLabsAndTimers();
       setChemistry(computeChemistryState(0));
       setSmartQuickReplies([]);
       setActionFeedback(null);
@@ -1312,7 +1317,7 @@ export default function App() {
       setSafetyWarning(null);
       setReportModalOpen(false);
     },
-    [clearAllBurstParticles, wipeE2eeSession],
+    [clearRoomEphemeralLabsAndTimers, wipeE2eeSession],
   );
 
   useEffect(() => {
@@ -2039,8 +2044,7 @@ export default function App() {
       (payload: { reason?: 'stranger_left' | 'reported' | 'blocked' }) => {
         setStrangerTyping(false);
         setStrangerDisconnected(true);
-        setPomodoroState(null);
-        clearAllBurstParticles();
+        clearRoomEphemeralLabsAndTimers();
         setFriendRequestState('idle');
         setRevealState((prev) => (prev === 'revealed' ? 'revealed' : 'idle'));
         wipeE2eeSession();
@@ -2117,6 +2121,11 @@ export default function App() {
 
     return () => {
       wipeE2eeSession();
+      teardownP2pRef.current();
+      if (codepadWsTimerRef.current !== null) {
+        window.clearTimeout(codepadWsTimerRef.current);
+        codepadWsTimerRef.current = null;
+      }
       for (const timerId of tongTypingTimersRef.current.values()) {
         window.clearTimeout(timerId);
       }
@@ -2127,6 +2136,7 @@ export default function App() {
     };
   }, [
     isAdminRoute,
+    clearRoomEphemeralLabsAndTimers,
     resetActiveRoomState,
     startE2eeHandshake,
     finalizeE2eeKeyAgreement,
@@ -3064,13 +3074,14 @@ export default function App() {
   const handleBlockStranger = useCallback(() => {
     wipeE2eeSession();
     teardownP2p();
+    clearRoomEphemeralLabsAndTimers();
     socketRef.current?.emit('chat:block');
     setStrangerTyping(false);
     setStrangerDisconnected(true);
     setDisconnectNotice(
       'Stranger blocked for this session. You will not be re-matched.',
     );
-  }, [teardownP2p, wipeE2eeSession]);
+  }, [clearRoomEphemeralLabsAndTimers, teardownP2p, wipeE2eeSession]);
 
   const handleSubmitReport = useCallback(
     (reason: ReportReason) => {
@@ -3092,7 +3103,7 @@ export default function App() {
       setReportModalOpen(false);
       enterMatchmaking();
     },
-    [enterMatchmaking, wipeE2eeSession],
+    [enterMatchmaking, teardownP2p, wipeE2eeSession],
   );
 
   const handleOpenToolkit = useCallback((tab: ToolkitTab = 'cgpa') => {

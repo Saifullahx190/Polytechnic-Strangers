@@ -326,13 +326,13 @@ export function LegalPageScreen({
             <section className="space-y-2">
               <h2 className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-50">
                 {lang === 'bn'
-                  ? '২. লোকাল ব্রাউজার স্টোরেজ (LocalStorage)'
-                  : '2. Local-Only Browser Storage'}
+                  ? '২. লোকাল ব্রাউজার স্টোরেজ (IndexedDB ও LocalStorage)'
+                  : '2. Local-Only On-Device Storage (IndexedDB & LocalStorage)'}
               </h2>
               <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
                 {lang === 'bn'
-                  ? 'তোমার ডার্ক/লাইট থিম, বাংলা/ইংরেজি ভাষা, BTEB CGPA ক্যালকুলেটরের ইনপুট, অ্যানোনিমাস ফ্রেন্ড টোকেন ও লোকাল সেভড চ্যাট কেবল তোমার নিজের ডিভাইসের ব্রাউজারে সংরক্ষিত থাকে। তুমি যেকোনো সময় ব্রাউজার ডেটা ক্লিয়ার করে এগুলো মুছে ফেলতে পারো।'
-                  : 'Preferences such as Dark/Light theme, English/Bangla language, BTEB CGPA inputs, anonymous friend tokens, and optional 24-hour saved chats are stored strictly in your own browser localStorage and never sold or synced to third-party trackers.'}
+                  ? 'তোমার ডার্ক/লাইট থিম, বাংলা/ইংরেজি ভাষা, BTEB টুলকিট হিস্ট্রি, অ্যানোনিমাস ফ্রেন্ড টোকেন, লোকাল আড্ডা পাসপোর্ট স্ট্রিক ও ২৪ ঘণ্টার সেভড চ্যাট কেবল তোমার নিজের ডিভাইসের ব্রাউজারে (IndexedDB / LocalStorage) সংরক্ষিত থাকে। তুমি যেকোনো সময় ব্রাউজার ডেটা ক্লিয়ার করে এগুলো মুছে ফেলতে পারো।'
+                  : 'Preferences such as Dark/Light theme, English/Bangla language, BTEB Toolkit history, local Adda Passport streaks, anonymous friend tokens, and optional 24-hour saved chats are stored strictly on your own device (IndexedDB with localStorage fallback) and never sold or synced to third-party trackers.'}
               </p>
             </section>
 

@@ -26,6 +26,14 @@ export function VoiceClipBubble({ clip, isYou, lang }: VoiceClipBubbleProps) {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const rafRef = useRef<number | null>(null);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const bars = sanitizeWaveformPeaks(clip.waveform);
 
@@ -138,10 +146,16 @@ export function VoiceClipBubble({ clip, isYou, lang }: VoiceClipBubbleProps) {
       if (AudioCtxCtor) {
         try {
           const resp = await fetch(clip.objectUrl);
+          if (!mountedRef.current) return;
           const arrayBuf = await resp.arrayBuffer();
+          if (!mountedRef.current) return;
           const ctx = new AudioCtxCtor();
           audioCtxRef.current = ctx;
           const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+          if (!mountedRef.current || audioCtxRef.current !== ctx) {
+            void ctx.close().catch(() => {});
+            return;
+          }
 
           const src = ctx.createBufferSource();
           src.buffer = decoded;

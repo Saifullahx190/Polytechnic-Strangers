@@ -840,7 +840,7 @@ export function ChatRoomScreen({
                       : 'Reveal Campus Info'
                 }
                 title="Reveal Campus Info (Mutual)"
-                className={`min-h-[38px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   revealState === 'received'
                     ? 'bg-emerald-600 hover:bg-emerald-500 border-transparent text-white'
                     : revealState === 'sent'
@@ -881,7 +881,7 @@ export function ChatRoomScreen({
                         ? 'Accept friend request'
                         : 'Add Friend'
                 }
-                className={`min-h-[38px] sm:min-h-[36px] px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 px-2.5 sm:px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   friendRequestState === 'accepted'
                     ? 'bg-emerald-600 text-white cursor-default'
                     : friendRequestState === 'sent'
@@ -916,7 +916,7 @@ export function ChatRoomScreen({
                 soundEnabled ? 'Mute chat sounds' : 'Unmute chat sounds'
               }
               aria-pressed={soundEnabled}
-              className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+              className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
             >
               {soundEnabled ? (
                 <Volume2 className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
@@ -932,7 +932,7 @@ export function ChatRoomScreen({
                 aria-label="Chat options menu"
                 aria-expanded={menuOpen}
                 aria-haspopup="menu"
-                className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-lg text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 <MoreVertical className="w-4 h-4 sm:w-[18px] sm:h-[18px]" />
               </button>

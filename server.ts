@@ -804,7 +804,14 @@ async function startServer() {
 
   app.use((req, res, next) => {
     if (req.method === 'POST' && req.path === '/api/admin/bteb-results') {
-      // Authenticate BEFORE accepting a larger result sheet payload to block unauthenticated memory floods
+      // Rate-limit & authenticate BEFORE accepting a larger result sheet payload to block unauthenticated memory floods
+      const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+      if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
+        res.status(429).json({ error: 'Too many admin API requests.' });
+        return;
+      }
       const auth = adminAuth.authenticateHeaders(req.headers);
       if (!auth.ok) {
         res.setHeader('Cache-Control', 'no-store, max-age=0');
@@ -1105,6 +1112,7 @@ async function startServer() {
     adminApiLimiter.prune(now);
     adminLoginLimiter.prune(now);
     transparencyApiLimiter.prune(now);
+    btebResultApiLimiter.prune(now);
     for (const limiter of allSocketLimiters) {
       limiter.prune(now);
     }
@@ -1149,20 +1157,20 @@ async function startServer() {
         now - room.createdAt >= MAX_ROOM_AGE_MS
       ) {
         roomsById.delete(roomId);
-        if (room.triviaAdvanceTimer) {
-          clearTimeout(room.triviaAdvanceTimer);
-          room.triviaAdvanceTimer = null;
-        }
-        if (room.typingFinishTimer) {
-          clearTimeout(room.typingFinishTimer);
-          room.typingFinishTimer = null;
-        }
+        clearRoomGameTimers(room);
         room.game = null;
+        room.pomodoro = null;
         room.strokes = [];
         room.chemistryPoints = 0;
         room.lastSpeakerSocketId = null;
         room.revealRequests.clear();
+        room.friendRequests.clear();
         room.usedIcebreakers.clear();
+        room.voiceOptIn.clear();
+        room.activeVoiceTransferBySocket = {};
+        room.e2eePublicKeys = {};
+        room.codepad = null;
+        room.logicLab = null;
         room.messages.clear();
         roomBySocketId.delete(sockA);
         roomBySocketId.delete(sockB);
@@ -1854,9 +1862,11 @@ async function startServer() {
     room.chemistryPoints = 0;
     room.lastSpeakerSocketId = null;
     room.revealRequests.clear();
+    room.friendRequests.clear();
     room.usedIcebreakers.clear();
     room.voiceOptIn.clear();
     room.activeVoiceTransferBySocket = {};
+    room.e2eePublicKeys = {};
     room.codepad = null;
     room.logicLab = null;
     room.messages.clear();
@@ -5003,6 +5013,15 @@ async function startServer() {
     res.setHeader('Pragma', 'no-cache');
   };
 
+  const safeDecodeParam = (raw: string | undefined): string | null => {
+    if (typeof raw !== 'string') return null;
+    try {
+      return decodeURIComponent(raw).trim();
+    } catch {
+      return null;
+    }
+  };
+
   app.use('/api/admin', (req, res, next) => {
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
     if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
@@ -5151,7 +5170,7 @@ async function startServer() {
       res.status(auth.status).json({ error: auth.error });
       return;
     }
-    const targetIp = decodeURIComponent(req.params.ip ?? '').trim();
+    const targetIp = safeDecodeParam(req.params.ip);
     if (!targetIp || net.isIP(targetIp) === 0) {
       res.status(400).json({ error: 'Invalid IP address.' });
       return;
@@ -5168,7 +5187,7 @@ async function startServer() {
       res.status(auth.status).json({ error: auth.error });
       return;
     }
-    const targetId = decodeURIComponent(req.params.id ?? '').trim();
+    const targetId = safeDecodeParam(req.params.id);
     if (!targetId || targetId.length > 64) {
       res.status(400).json({ error: 'Invalid confession ID.' });
       return;
@@ -5391,8 +5410,8 @@ async function startServer() {
       res.status(auth.status).json({ error: auth.error });
       return;
     }
-    const datasetId = decodeURIComponent(req.params.datasetId ?? '').trim();
-    if (!isValidDatasetId(datasetId)) {
+    const datasetId = safeDecodeParam(req.params.datasetId);
+    if (!datasetId || !isValidDatasetId(datasetId)) {
       res.status(400).json({ error: 'Invalid dataset ID.' });
       return;
     }
@@ -5508,14 +5527,7 @@ async function startServer() {
     }
     fallbackTimersBySocket.clear();
     for (const room of roomsById.values()) {
-      if (room.triviaAdvanceTimer) {
-        clearTimeout(room.triviaAdvanceTimer);
-        room.triviaAdvanceTimer = null;
-      }
-      if (room.typingFinishTimer) {
-        clearTimeout(room.typingFinishTimer);
-        room.typingFinishTimer = null;
-      }
+      clearRoomGameTimers(room);
     }
 
     const forceExitTimer = setTimeout(() => {

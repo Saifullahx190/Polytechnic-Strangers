@@ -80,7 +80,15 @@ export function WalkieTalkieComposer({
   const startedAtRef = useRef<number>(0);
   const sampledPeaksRef = useRef<number[]>([]);
   const isHoldingRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
   const voiceMaskRef = useRef<VoiceMaskMode>(voiceMask);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     voiceMaskRef.current = voiceMask;
@@ -146,6 +154,7 @@ export function WalkieTalkieComposer({
     window.addEventListener('blur', handleBlur);
     return () => {
       window.removeEventListener('blur', handleBlur);
+      isHoldingRef.current = false;
       const rec = recorderRef.current;
       recorderRef.current = null;
       if (rec && rec.state === 'recording') {
@@ -204,8 +213,8 @@ export function WalkieTalkieComposer({
       return;
     }
 
-    // If user released button while permission prompt was open, stop tracks immediately
-    if (!isHoldingRef.current) {
+    // If user released button or unmounted while permission prompt was open, stop tracks immediately
+    if (!isHoldingRef.current || !mountedRef.current) {
       for (const track of stream.getTracks()) {
         try {
           track.stop();
@@ -321,12 +330,23 @@ export function WalkieTalkieComposer({
         waveform,
       })
         .then((res) => {
-          if (!res.ok) {
+          if (mountedRef.current && !res.ok) {
             setStatusNotice(res.error);
           }
         })
+        .catch(() => {
+          if (mountedRef.current) {
+            setStatusNotice(
+              lang === 'bn'
+                ? 'ভয়েস ক্লিপ পাঠানো যায়নি।'
+                : 'Could not send voice clip.',
+            );
+          }
+        })
         .finally(() => {
-          setIsSending(false);
+          if (mountedRef.current) {
+            setIsSending(false);
+          }
         });
     };
 
