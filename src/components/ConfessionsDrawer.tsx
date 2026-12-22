@@ -31,6 +31,7 @@ import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
 import { TurnstileWidget } from './TurnstileWidget';
 import { InstituteSelector } from './InstituteSelector';
+import { AdSlot } from './AdSlot';
 
 const REACTIONS_STORAGE_KEY = 'ps_confession_reactions_v1';
 const REPORTED_STORAGE_KEY = 'ps_confession_reported_v1';
@@ -774,6 +775,9 @@ export function ConfessionsDrawer({
               })}
             </div>
           )}
+
+          {/* Optional Policy-Safe Zero-CLS Confessions Feed AdSlot (renders null when unset) */}
+          <AdSlot placement="confessions" lang={lang} className="mt-3" />
         </div>
       </div>
     </div>

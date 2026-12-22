@@ -184,7 +184,17 @@ const LazyAdminDashboard = lazy(() =>
     default: m.AdminDashboard,
   })),
 );
+const LazyLegalPageScreen = lazy(() =>
+  import('./components/LegalPageScreen').then((m) => ({
+    default: m.LegalPageScreen,
+  })),
+);
 import { isToolkitLocation } from './shared/btebToolkit';
+import {
+  LEGAL_PAGE_META,
+  parseLegalRoute,
+  type LegalPageSlug,
+} from './shared/legalRoutes';
 import {
   type TongChatMessage,
   type TongSeatNumber,
@@ -201,6 +211,7 @@ const TURNSTILE_SITE_KEY = (
 const SPONSOR_CONFIG = resolveSponsorConfig(
   import.meta.env.VITE_SPONSOR_NAME,
   import.meta.env.VITE_SPONSOR_URL,
+  import.meta.env.VITE_SPONSOR_TAGLINE,
 );
 
 interface SavedDailyPollVote {
@@ -317,17 +328,27 @@ export default function App() {
     [],
   );
 
+  const [legalSlug, setLegalSlug] = useState<LegalPageSlug>(
+    () =>
+      (typeof window !== 'undefined'
+        ? parseLegalRoute(window.location.pathname)
+        : null) ?? 'about',
+  );
+
   const [screen, setScreen] = useState<AppScreen>(() => {
-    if (
-      typeof window !== 'undefined' &&
-      window.location.pathname !== '/admin' &&
-      isToolkitLocation(
-        window.location.pathname,
-        window.location.search,
-        window.location.hash,
-      )
-    ) {
-      return 'toolkit';
+    if (typeof window !== 'undefined' && window.location.pathname !== '/admin') {
+      if (parseLegalRoute(window.location.pathname)) {
+        return 'legal';
+      }
+      if (
+        isToolkitLocation(
+          window.location.pathname,
+          window.location.search,
+          window.location.hash,
+        )
+      ) {
+        return 'toolkit';
+      }
     }
     return 'landing';
   });
@@ -359,6 +380,12 @@ export default function App() {
       const admin = window.location.pathname === '/admin';
       setIsAdminRoute(admin);
       if (admin) return;
+      const parsedLegal = parseLegalRoute(window.location.pathname);
+      if (parsedLegal) {
+        setLegalSlug(parsedLegal);
+        setScreen('legal');
+        return;
+      }
       if (
         isToolkitLocation(
           window.location.pathname,
@@ -368,7 +395,10 @@ export default function App() {
       ) {
         setToolkitInitialTab(resolveToolkitTabFromUrl());
         setScreen('toolkit');
-      } else if (screenRef.current === 'toolkit') {
+      } else if (
+        screenRef.current === 'toolkit' ||
+        screenRef.current === 'legal'
+      ) {
         setScreen('landing');
       }
     };
@@ -1783,23 +1813,37 @@ export default function App() {
     wipeE2eeSession,
   ]);
 
-  // Keep page <title> and canonical link aligned with SPA route
+  // Keep page <title>, meta description, and canonical link aligned with SPA route
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const isToolkit = !isAdminRoute && screen === 'toolkit';
+    const isLegal = !isAdminRoute && screen === 'legal';
+    const legalMeta = LEGAL_PAGE_META[legalSlug];
+
     document.title = isAdminRoute
       ? 'Moderation Admin — Polytechnic Strangers'
-      : isToolkit
-        ? 'BTEB CGPA Calculator (Probidhan 2022 & 2016) & Polytechnic ID Card — Polytechnic Strangers'
-        : 'Polytechnic Strangers — Anonymous Campus Chat, Tong Adda & BTEB CGPA Calculator';
+      : isLegal
+        ? legalMeta.documentTitle
+        : isToolkit
+          ? 'BTEB CGPA Calculator (Probidhan 2022 & 2016) & Polytechnic ID Card — Polytechnic Strangers'
+          : 'Polytechnic Strangers — Anonymous Campus Chat, Tong Adda & BTEB CGPA Calculator';
+
+    const metaDesc = document.querySelector<HTMLMetaElement>(
+      'meta[name="description"]',
+    );
+    if (metaDesc && isLegal) {
+      metaDesc.content = legalMeta.description;
+    }
 
     const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (canonical) {
-      canonical.href = isToolkit
-        ? 'https://polytechnicstrangers.bd/toolkit'
-        : 'https://polytechnicstrangers.bd/';
+      canonical.href = isLegal
+        ? legalMeta.canonicalUrl
+        : isToolkit
+          ? 'https://polytechnicstrangers.bd/toolkit'
+          : 'https://polytechnicstrangers.bd/';
     }
-  }, [isAdminRoute, screen]);
+  }, [isAdminRoute, screen, legalSlug]);
 
   const enterMatchmaking = useCallback(() => {
     resetActiveRoomState(null);
@@ -2428,6 +2472,36 @@ export default function App() {
     }
   }, []);
 
+  const handleOpenLegal = useCallback((slug: LegalPageSlug) => {
+    setLegalSlug(slug);
+    runViewTransition(() => setScreen('legal'));
+    if (typeof window !== 'undefined') {
+      const targetPath = LEGAL_PAGE_META[slug].path;
+      if (window.location.pathname !== targetPath) {
+        try {
+          window.history.pushState(null, '', targetPath);
+        } catch {
+          // Ignore history restrictions in sandboxed environments
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
+  const handleCloseLegal = useCallback(() => {
+    runViewTransition(() => setScreen('landing'));
+    if (
+      typeof window !== 'undefined' &&
+      parseLegalRoute(window.location.pathname)
+    ) {
+      try {
+        window.history.pushState(null, '', '/');
+      } catch {
+        // Ignore history restrictions in sandboxed environments
+      }
+    }
+  }, []);
+
   const handleLeaveToHome = useCallback(() => {
     socketRef.current?.emit('chat:leave');
     socketRef.current?.emit('queue:leave');
@@ -2674,6 +2748,7 @@ export default function App() {
           hapticsEnabled={hapticsEnabled}
           onToggleHaptics={handleToggleHaptics}
           sponsor={SPONSOR_CONFIG}
+          onOpenLegal={handleOpenLegal}
         />
       )}
 
@@ -2807,6 +2882,7 @@ export default function App() {
             onEndPomodoro={handleEndPomodoro}
             burstParticles={burstParticles}
             onSendReactionBurst={handleSendChatReactionBurst}
+            sponsor={SPONSOR_CONFIG}
           />
         </Suspense>
       )}
@@ -2912,6 +2988,29 @@ export default function App() {
             onLeaveToHome={handleLeaveTongToHome}
             burstParticles={burstParticles}
             onSendReactionBurst={handleSendTongReactionBurst}
+            sponsor={SPONSOR_CONFIG}
+          />
+        </Suspense>
+      )}
+
+      {screen === 'legal' && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Loading page…"
+            />
+          }
+        >
+          <LazyLegalPageScreen
+            slug={legalSlug}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            lang={lang}
+            onToggleLang={toggleLang}
+            onNavigateLegal={handleOpenLegal}
+            onBackToHome={handleCloseLegal}
+            onOpenToolkit={() => handleOpenToolkit('results')}
           />
         </Suspense>
       )}

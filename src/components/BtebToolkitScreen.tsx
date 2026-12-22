@@ -50,6 +50,8 @@ import { InstituteSelector } from './InstituteSelector';
 import { BtebResultFinderTab } from './toolkit/BtebResultFinderTab';
 import { BtebCalculatorsTab } from './toolkit/BtebCalculatorsTab';
 import { BtebFunToolsTab } from './toolkit/BtebFunToolsTab';
+import { BtebEducationalGuide } from './toolkit/BtebEducationalGuide';
+import { AdSlot } from './AdSlot';
 
 export type ToolkitTab = 'results' | 'cgpa' | 'calculators' | 'flex' | 'fun';
 
@@ -1248,6 +1250,12 @@ export function BtebToolkitScreen({
             onCardExported={(msg) => setExportFeedback(msg)}
           />
         )}
+
+        {/* High-Value Bilingual BTEB Academic Guide (Probidhan 2022 vs 2016, Grading Scale & Tips) */}
+        <BtebEducationalGuide lang={lang} />
+
+        {/* Optional Policy-Safe Zero-CLS Toolkit Footer AdSlot (renders null when unset) */}
+        <AdSlot placement="toolkit" lang={lang} />
       </main>
     </div>
   );

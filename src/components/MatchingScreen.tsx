@@ -6,6 +6,7 @@ import { ANY_INSTITUTE } from '../shared/institutes';
 import type { SponsorConfig } from '../shared/sponsor';
 import { getUiStrings, type UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
+import { AdSlot } from './AdSlot';
 
 interface MatchingScreenProps {
   onlineCount: number;
@@ -234,26 +235,35 @@ export function MatchingScreen({
             {sponsor && (
               <div
                 data-testid="sponsor-badge-waiting"
-                className="flex items-center justify-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400"
+                className="flex flex-col items-center justify-center gap-0.5 text-[11px] text-zinc-500 dark:text-zinc-400"
               >
-                <span>{s.poweredBy}</span>
-                {sponsor.url ? (
-                  <a
-                    href={sponsor.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 font-semibold text-teal-700 dark:text-teal-400 hover:underline underline-offset-2"
-                  >
-                    <span>{sponsor.name}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  </a>
-                ) : (
-                  <span className="font-semibold text-zinc-700 dark:text-zinc-200">
-                    {sponsor.name}
-                  </span>
+                <div className="flex items-center justify-center gap-1">
+                  <span>{s.poweredBy}</span>
+                  {sponsor.url ? (
+                    <a
+                      href={sponsor.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-0.5 font-semibold text-emerald-700 dark:text-emerald-400 hover:underline underline-offset-2"
+                    >
+                      <span>{sponsor.name}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
+                    </a>
+                  ) : (
+                    <span className="font-semibold text-zinc-700 dark:text-zinc-200">
+                      {sponsor.name}
+                    </span>
+                  )}
+                </div>
+                {sponsor.tagline && (
+                  <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    {sponsor.tagline}
+                  </p>
                 )}
               </div>
             )}
+
+            <AdSlot placement="waiting" lang={lang} className="mt-2" />
           </div>
         </div>
       </main>

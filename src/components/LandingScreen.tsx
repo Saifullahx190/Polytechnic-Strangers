@@ -49,6 +49,11 @@ import { DailyPollCard } from './DailyPollCard';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BlueprintLazyFallback } from './BlueprintLazyFallback';
 import { getDivisionMeta, type BangladeshDivisionId } from '../shared/divisions';
+import {
+  LEGAL_PAGE_META,
+  LEGAL_PAGE_SLUGS,
+  type LegalPageSlug,
+} from '../shared/legalRoutes';
 
 const LazyBangladeshPulseMap = lazy(() => import('./BangladeshPulseMap'));
 
@@ -107,6 +112,7 @@ interface LandingScreenProps {
   hapticsEnabled: boolean;
   onToggleHaptics: () => void;
   sponsor?: SponsorConfig | null;
+  onOpenLegal: (slug: LegalPageSlug) => void;
 }
 
 export function LandingScreen({
@@ -164,6 +170,7 @@ export function LandingScreen({
   hapticsEnabled,
   onToggleHaptics,
   sponsor = null,
+  onOpenLegal,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
@@ -1221,10 +1228,38 @@ export function LandingScreen({
             <button
               type="button"
               onClick={onOpenHelp}
-              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center font-medium text-teal-700 dark:text-teal-400 hover:underline underline-offset-2 cursor-pointer"
+              className="min-h-[44px] sm:min-h-[36px] inline-flex items-center font-medium text-emerald-700 dark:text-emerald-400 hover:underline underline-offset-2 cursor-pointer"
             >
               {s.needHelp}
             </button>
+            <span
+              className="hidden sm:inline text-zinc-300 dark:text-zinc-700"
+              aria-hidden="true"
+            >
+              |
+            </span>
+            <nav
+              aria-label={lang === 'bn' ? 'আইনি লিংক' : 'Legal links'}
+              className="flex flex-wrap items-center gap-x-3.5 gap-y-1"
+            >
+              {LEGAL_PAGE_SLUGS.map((slug) => {
+                const meta = LEGAL_PAGE_META[slug];
+                return (
+                  <a
+                    key={slug}
+                    href={meta.path}
+                    data-testid={`footer-link-${slug}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onOpenLegal(slug);
+                    }}
+                    className="min-h-[44px] sm:min-h-[36px] inline-flex items-center hover:text-zinc-900 dark:hover:text-zinc-200 underline-offset-2 hover:underline"
+                  >
+                    {lang === 'bn' ? meta.titleBn : meta.titleEn}
+                  </a>
+                );
+              })}
+            </nav>
           </div>
         </div>
       </footer>

@@ -255,15 +255,59 @@ test('shouldServeSpaFallback serves HTML only for SPA page routes and returns fa
   assert.equal(shouldServeSpaFallback('/toolkit'), true);
   assert.equal(shouldServeSpaFallback('/toolkit?view=flex'), true);
   assert.equal(shouldServeSpaFallback('/admin'), true);
+  assert.equal(shouldServeSpaFallback('/about'), true);
+  assert.equal(shouldServeSpaFallback('/privacy'), true);
+  assert.equal(shouldServeSpaFallback('/terms'), true);
+  assert.equal(shouldServeSpaFallback('/contact'), true);
 
   assert.equal(shouldServeSpaFallback('/assets/missing-chunk.js'), false);
   assert.equal(shouldServeSpaFallback('/assets/style.css'), false);
   assert.equal(shouldServeSpaFallback('/api/unknown'), false);
   assert.equal(shouldServeSpaFallback('/socket.io/'), false);
   assert.equal(shouldServeSpaFallback('/robots.txt'), false);
+  assert.equal(shouldServeSpaFallback('/ads.txt'), false);
   assert.equal(shouldServeSpaFallback('/sitemap.xml'), false);
   assert.equal(shouldServeSpaFallback('/sw.js'), false);
   assert.equal(shouldServeSpaFallback('/favicon.ico'), false);
+});
+
+test('buildSecurityHeaders gates Google AdSense CSP strictly behind enableAdsense and never weakens API/XSS rules', () => {
+  const defaultHtml = buildSecurityHeaders({ isApiRoute: false });
+  assert.equal(
+    defaultHtml['Content-Security-Policy'].includes('googlesyndication.com'),
+    false,
+  );
+
+  const adsenseHtml = buildSecurityHeaders({
+    isApiRoute: false,
+    enableAdsense: true,
+  });
+  assert.ok(
+    adsenseHtml['Content-Security-Policy'].includes(
+      'https://pagead2.googlesyndication.com',
+    ),
+  );
+  assert.ok(
+    adsenseHtml['Content-Security-Policy'].includes(
+      'https://googleads.g.doubleclick.net',
+    ),
+  );
+  assert.ok(adsenseHtml['Content-Security-Policy'].includes("object-src 'none'"));
+  assert.ok(adsenseHtml['Content-Security-Policy'].includes("base-uri 'self'"));
+  assert.equal(
+    adsenseHtml['Content-Security-Policy'].includes('unsafe-eval'),
+    false,
+  );
+
+  const adsenseApi = buildSecurityHeaders({
+    isApiRoute: true,
+    enableAdsense: true,
+  });
+  assert.equal(
+    adsenseApi['Content-Security-Policy'].includes('googlesyndication.com'),
+    false,
+  );
+  assert.equal(adsenseApi['X-Frame-Options'], 'DENY');
 });
 
 test('SEO release certification: robots.txt, sitemap.xml, and index.html JSON-LD WebApplication are valid', () => {
@@ -278,6 +322,10 @@ test('SEO release certification: robots.txt, sitemap.xml, and index.html JSON-LD
   const sitemap = fs.readFileSync(path.join(root, 'public/sitemap.xml'), 'utf8');
   assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/</loc>'));
   assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/toolkit</loc>'));
+  assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/about</loc>'));
+  assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/privacy</loc>'));
+  assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/terms</loc>'));
+  assert.ok(sitemap.includes('<loc>https://polytechnicstrangers.bd/contact</loc>'));
 
   const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
   assert.ok(html.includes('<link rel="canonical" href="https://polytechnicstrangers.bd/" />'));

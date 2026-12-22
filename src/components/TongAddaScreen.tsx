@@ -9,7 +9,6 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
-  Clock,
   Coffee,
   Eye,
   MoreVertical,
@@ -50,6 +49,8 @@ import {
   ReactionBurstBar,
   ReactionBurstOverlay,
 } from './ReactionBurstOverlay';
+import type { SponsorConfig } from '../shared/sponsor';
+import { CooldownPauseCard } from './CooldownPauseCard';
 
 interface TongAddaScreenProps {
   table: TongTableSnapshot;
@@ -72,6 +73,7 @@ interface TongAddaScreenProps {
   onLeaveToHome: () => void;
   burstParticles: readonly ReactionBurstParticle[];
   onSendReactionBurst: (emoji: ReactionBurstEmoji) => void;
+  sponsor?: SponsorConfig | null;
 }
 
 function formatMsgTime(ts: number): string {
@@ -130,6 +132,7 @@ export function TongAddaScreen({
   onLeaveToHome,
   burstParticles,
   onSendReactionBurst,
+  sponsor = null,
 }: TongAddaScreenProps) {
   const s = getUiStrings(lang);
   const topicMeta = getTongTopicMeta(table.topic);
@@ -734,18 +737,14 @@ export function TongAddaScreen({
       <footer className="shrink-0 z-30 border-t border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/95 backdrop-blur-md pb-[max(0.25rem,env(safe-area-inset-bottom))]">
         <div className="max-w-3xl mx-auto px-2.5 sm:px-5 py-2 space-y-2">
           {isCoolingDown && (
-            <div
-              role="alert"
-              className="flex items-center justify-between gap-2 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3 py-2 text-xs text-rose-800 dark:text-rose-200"
-            >
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <Clock className="w-4 h-4 shrink-0" />
-                <span className="truncate">Safety cooldown active</span>
-              </span>
-              <span className="font-mono font-semibold tabular-nums shrink-0">
-                {formatCountdown(cooldownRemainingMs)}
-              </span>
-            </div>
+            <CooldownPauseCard
+              remainingMs={cooldownRemainingMs}
+              reasonEn="Tong Adda sending paused for 5 minutes. Stay respectful once your timer finishes."
+              reasonBn="টং আড্ডায় ৫ মিনিটের জন্য মেসেজ পাঠানো বিরতিতে আছে। টাইমার শেষ হলে পুনরায় যোগ দিতে পারবে।"
+              lang={lang}
+              sponsor={sponsor}
+              testId="tong-cooldown-banner"
+            />
           )}
 
           {!isCoolingDown && safetyWarning && (

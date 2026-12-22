@@ -213,10 +213,19 @@ import {
   shouldServeSpaFallback,
 } from './server/ddosGuard.ts';
 
+import {
+  buildAdsTxtContent,
+  normalizeAdSensePublisherId,
+} from './src/shared/adsense.ts';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const TURNSTILE_SECRET_KEY = (process.env.TURNSTILE_SECRET_KEY ?? '').trim();
+const ADSENSE_PUBLISHER_ID = normalizeAdSensePublisherId(
+  process.env.ADSENSE_PUBLISHER_ID ?? process.env.VITE_ADSENSE_CLIENT,
+);
+const ADS_TXT_BODY = buildAdsTxtContent(process.env.ADSENSE_PUBLISHER_ID);
 const TURNSTILE_VERIFIED_TTL_MS = 10 * 60 * 1000; // 10 minutes per verified socket
 const MAX_CONNECTIONS_PER_IP = parseMaxConnectionsPerIp(
   process.env.MAX_CONNECTIONS_PER_IP,
@@ -678,11 +687,24 @@ async function startServer() {
     const headers = buildSecurityHeaders({
       isApiRoute,
       allowPreviewIframe,
+      enableAdsense: Boolean(ADSENSE_PUBLISHER_ID),
     });
     for (const [key, val] of Object.entries(headers)) {
       if (val) res.setHeader(key, val);
     }
     next();
+  });
+
+  // Dynamic IAB /ads.txt endpoint (serves publisher line when ADSENSE_PUBLISHER_ID is set, clean 404 when unset)
+  app.get('/ads.txt', (_req, res) => {
+    if (!ADS_TXT_BODY) {
+      res.setHeader('Cache-Control', 'no-cache');
+      res.status(404).type('text/plain; charset=utf-8').send('Not found\n');
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.status(200).send(ADS_TXT_BODY);
   });
 
   // Global connection circuit breaker for public /api/* under extreme flood (503 graceful shed)
@@ -5020,6 +5042,10 @@ async function startServer() {
           req.path === '/' ||
           req.path === '/toolkit' ||
           req.path === '/admin' ||
+          req.path === '/about' ||
+          req.path === '/privacy' ||
+          req.path === '/terms' ||
+          req.path === '/contact' ||
           req.path === '/index.html' ||
           req.path === '/manifest.webmanifest' ||
           req.path === '/sw.js'

@@ -7,7 +7,6 @@ import {
   Bookmark,
   Building2,
   Check,
-  Clock,
   CloudRain,
   Flag,
   Flame,
@@ -91,6 +90,8 @@ import type {
   ReactionBurstEmoji,
   ReactionBurstParticle,
 } from '../shared/reactionBursts';
+import type { SponsorConfig } from '../shared/sponsor';
+import { CooldownPauseCard } from './CooldownPauseCard';
 
 const LazyMiniGameDrawer = lazy(() =>
   import('./MiniGameDrawer').then((m) => ({
@@ -220,6 +221,7 @@ interface ChatRoomScreenProps {
   onEndPomodoro: () => void;
   burstParticles: readonly ReactionBurstParticle[];
   onSendReactionBurst: (emoji: ReactionBurstEmoji) => void;
+  sponsor?: SponsorConfig | null;
 }
 
 export function ChatRoomScreen({
@@ -320,6 +322,7 @@ export function ChatRoomScreen({
   onEndPomodoro,
   burstParticles,
   onSendReactionBurst,
+  sponsor = null,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
   const [draft, setDraft] = useState('');
@@ -1701,26 +1704,14 @@ export function ChatRoomScreen({
             </div>
           )}
 
-          {/* Temporary 5-Minute Cooldown Banner */}
+          {/* Upgraded Minor 5-Minute Cooldown Pause Card (Countdown Ring + Sponsor + Viva Practice + Policy-Safe AdSlot) */}
           {isCoolingDown && (
-            <div
-              role="alert"
-              data-testid="safety-cooldown-banner"
-              className="flex items-center justify-between gap-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-900 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200"
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="leading-snug">
-                  Sending paused for 5 minutes (Strike 2/3). A 3rd strike triggers an automatic 30-minute IP ban.
-                </span>
-              </div>
-              <span
-                data-testid="cooldown-timer"
-                className="font-mono font-semibold text-sm tabular-nums shrink-0"
-              >
-                {formatCountdown(cooldownRemainingMs)}
-              </span>
-            </div>
+            <CooldownPauseCard
+              remainingMs={cooldownRemainingMs}
+              lang={lang}
+              sponsor={sponsor}
+              testId="safety-cooldown-banner"
+            />
           )}
 
           {/* Gentle Inline Safety Warning Banner */}

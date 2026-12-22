@@ -126,21 +126,78 @@ export interface SecurityHeadersResult {
  * - Inline zero-flash dark-mode script & Tailwind/PWA styles
  * - WebSocket `ws:` / `wss:`
  * - Optional Cloudflare Turnstile (`https://challenges.cloudflare.com`)
+ * - Optional Google AdSense (ONLY when `enableAdsense` is explicitly true on non-API HTML routes)
  */
 export function buildSecurityHeaders(options: {
   isApiRoute: boolean;
   allowPreviewIframe?: boolean;
+  enableAdsense?: boolean;
 }): SecurityHeadersResult {
   const allowFrame = !options.isApiRoute && Boolean(options.allowPreviewIframe);
+  const allowAdsense = !options.isApiRoute && Boolean(options.enableAdsense);
+
+  const scriptSrc = [
+    "'self'",
+    "'unsafe-inline'",
+    'https://challenges.cloudflare.com',
+    ...(allowAdsense
+      ? [
+          'https://pagead2.googlesyndication.com',
+          'https://googleads.g.doubleclick.net',
+          'https://ep2.adtrafficquality.google',
+        ]
+      : []),
+  ].join(' ');
+
+  const imgSrc = [
+    "'self'",
+    'data:',
+    'blob:',
+    ...(allowAdsense
+      ? [
+          'https://pagead2.googlesyndication.com',
+          'https://googleads.g.doubleclick.net',
+          'https://tpc.googlesyndication.com',
+          'https://ep1.adtrafficquality.google',
+        ]
+      : []),
+  ].join(' ');
+
+  const connectSrc = [
+    "'self'",
+    'ws:',
+    'wss:',
+    'https://challenges.cloudflare.com',
+    ...(allowAdsense
+      ? [
+          'https://pagead2.googlesyndication.com',
+          'https://googleads.g.doubleclick.net',
+          'https://ep1.adtrafficquality.google',
+          'https://ep2.adtrafficquality.google',
+        ]
+      : []),
+  ].join(' ');
+
+  const frameSrc = [
+    'https://challenges.cloudflare.com',
+    ...(allowAdsense
+      ? [
+          'https://googleads.g.doubleclick.net',
+          'https://tpc.googlesyndication.com',
+          'https://www.google.com',
+          'https://ep2.adtrafficquality.google',
+        ]
+      : []),
+  ].join(' ');
 
   const cspDirectives = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+    `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com data:",
-    "img-src 'self' data: blob:",
-    "connect-src 'self' ws: wss: https://challenges.cloudflare.com",
-    'frame-src https://challenges.cloudflare.com',
+    `img-src ${imgSrc}`,
+    `connect-src ${connectSrc}`,
+    `frame-src ${frameSrc}`,
     "manifest-src 'self'",
     "worker-src 'self' blob:",
     "object-src 'none'",
