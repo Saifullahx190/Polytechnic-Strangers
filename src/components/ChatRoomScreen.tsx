@@ -8,6 +8,8 @@ import {
   Building2,
   Check,
   CloudRain,
+  Code2,
+  Cpu,
   Flag,
   Flame,
   ImageDown,
@@ -97,6 +99,12 @@ import {
   type VoiceMaskMode,
   type WalkieTalkieRoomState,
 } from '../shared/walkieTalkie';
+import {
+  INITIAL_CODEPAD_STATE,
+  INITIAL_LOGIC_LAB_STATE,
+  type CodepadState,
+  type LogicLabState,
+} from '../shared/engineeringLab';
 import { CooldownPauseCard } from './CooldownPauseCard';
 
 const LazyMiniGameDrawer = lazy(() =>
@@ -241,6 +249,17 @@ interface ChatRoomScreenProps {
     voiceMask: VoiceMaskMode;
     waveform: number[];
   }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  codepadOpen?: boolean;
+  codepadState?: CodepadState;
+  codepadError?: string | null;
+  onOpenCodepad?: () => void;
+  onCollapseCodepad?: () => void;
+  onChangeCodepad?: (next: CodepadState) => void;
+  logicLabOpen?: boolean;
+  logicLabState?: LogicLabState;
+  onOpenLogicLab?: () => void;
+  onCollapseLogicLab?: () => void;
+  onChangeLogicLab?: (next: LogicLabState) => void;
   sponsor?: SponsorConfig | null;
 }
 
@@ -345,6 +364,17 @@ export function ChatRoomScreen({
   walkieState = INITIAL_WALKIE_STATE,
   onToggleWalkieTalkie,
   onSendVoiceClip,
+  codepadOpen = false,
+  codepadState = INITIAL_CODEPAD_STATE,
+  codepadError = null,
+  onOpenCodepad,
+  onCollapseCodepad,
+  onChangeCodepad,
+  logicLabOpen = false,
+  logicLabState = INITIAL_LOGIC_LAB_STATE,
+  onOpenLogicLab,
+  onCollapseLogicLab,
+  onChangeLogicLab,
   sponsor = null,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
@@ -1516,6 +1546,11 @@ export function ChatRoomScreen({
             game={roomGame}
             sketchpadActive={sketchpadOpen && !strangerDisconnected}
             sketchStrokes={sketchStrokes}
+            codepadActive={codepadOpen && !strangerDisconnected}
+            codepadState={codepadState}
+            codepadError={codepadError}
+            logicLabActive={logicLabOpen && !strangerDisconnected}
+            logicLabState={logicLabState}
             isP2pActive={isP2pActive}
             remoteCursor={remoteCursor}
             disabled={strangerDisconnected}
@@ -1525,6 +1560,12 @@ export function ChatRoomScreen({
             onStartGame={onStartGame}
             onOpenSketchpad={onToggleSketchpad}
             onCloseSketchpad={onCollapseSketchpad}
+            onOpenCodepad={onOpenCodepad}
+            onCloseCodepad={onCollapseCodepad}
+            onChangeCodepad={onChangeCodepad}
+            onOpenLogicLab={onOpenLogicLab}
+            onCloseLogicLab={onCollapseLogicLab}
+            onChangeLogicLab={onChangeLogicLab}
             onEmitStroke={onEmitStroke}
             onEmitCursor={onEmitCursor}
             onClearSketchpad={onClearSketchpad}
@@ -1980,7 +2021,7 @@ export function ChatRoomScreen({
                   onToggleGameDrawer();
                 }}
                 className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  gameDrawerOpen || roomGame || sketchpadOpen
+                  gameDrawerOpen || roomGame || sketchpadOpen || codepadOpen || logicLabOpen
                     ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                     : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-800 dark:text-zinc-100'
                 }`}
@@ -1989,9 +2030,17 @@ export function ChatRoomScreen({
                   🎮
                 </span>
                 <span>
-                  {sketchpadOpen
-                    ? s.sketchpad
-                    : roomGame
+                  {codepadOpen
+                    ? lang === 'bn'
+                      ? 'কোডপ্যাড'
+                      : 'Codepad'
+                    : logicLabOpen
+                      ? lang === 'bn'
+                        ? 'লজিক ল্যাব'
+                        : 'Logic Lab'
+                      : sketchpadOpen
+                        ? s.sketchpad
+                        : roomGame
                       ? roomGame.type === 'viva'
                         ? lang === 'bn'
                           ? 'ভাইভা'
@@ -2023,6 +2072,8 @@ export function ChatRoomScreen({
                 </span>
                 {roomGame &&
                   !sketchpadOpen &&
+                  !codepadOpen &&
+                  !logicLabOpen &&
                   roomGame.type !== 'truth_or_dare' &&
                   roomGame.type !== 'vibe_check' &&
                   roomGame.type !== 'wyr' && (
@@ -2036,6 +2087,46 @@ export function ChatRoomScreen({
                     </span>
                   )}
               </button>
+
+              {(matchInfo.chatMode === 'study' || codepadOpen) && onOpenCodepad && (
+                <button
+                  type="button"
+                  data-testid="codepad-toolbar-btn"
+                  disabled={inputLocked}
+                  onClick={() => {
+                    triggerHaptic('tap', hapticsEnabled);
+                    onOpenCodepad();
+                  }}
+                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                    codepadOpen
+                      ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'কোডপ্যাড' : 'Codepad'}</span>
+                </button>
+              )}
+
+              {(matchInfo.chatMode === 'study' || logicLabOpen) && onOpenLogicLab && (
+                <button
+                  type="button"
+                  data-testid="logic-lab-toolbar-btn"
+                  disabled={inputLocked}
+                  onClick={() => {
+                    triggerHaptic('tap', hapticsEnabled);
+                    onOpenLogicLab();
+                  }}
+                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                    logicLabOpen
+                      ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
+                  }`}
+                >
+                  <Cpu className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'লজিক ল্যাব' : 'Logic Lab'}</span>
+                </button>
+              )}
 
               {(matchInfo.chatMode === 'study' || pomodoroState) && (
                 <button

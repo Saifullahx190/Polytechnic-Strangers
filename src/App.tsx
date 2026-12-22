@@ -80,6 +80,14 @@ import { useWakeLock } from './hooks/useWakeLock';
 import { useRtcDataChannel } from './hooks/useRtcDataChannel';
 import type { RtcSignalPayload } from './shared/webrtcSignaling';
 import {
+  INITIAL_CODEPAD_STATE,
+  INITIAL_LOGIC_LAB_STATE,
+  validateCodepadPayload,
+  validateLogicLabPayload,
+  type CodepadState,
+  type LogicLabState,
+} from './shared/engineeringLab';
+import {
   playLeaveSound,
   playMatchSound,
   playMessageSound,
@@ -619,8 +627,16 @@ export default function App() {
   const [smartQuickReplies, setSmartQuickReplies] = useState<string[]>([]);
   const [walkieState, setWalkieState] =
     useState<WalkieTalkieRoomState>(INITIAL_WALKIE_STATE);
+  const [codepadOpen, setCodepadOpen] = useState<boolean>(false);
+  const [codepadState, setCodepadState] =
+    useState<CodepadState>(INITIAL_CODEPAD_STATE);
+  const [codepadError, setCodepadError] = useState<string | null>(null);
+  const [logicLabOpen, setLogicLabOpen] = useState<boolean>(false);
+  const [logicLabState, setLogicLabState] =
+    useState<LogicLabState>(INITIAL_LOGIC_LAB_STATE);
 
   const socketRef = useRef<Socket | null>(null);
+  const codepadWsTimerRef = useRef<number | null>(null);
   const chatEngineRef = useRef<ChatEngineClient | null>(null);
   const quickReplySeqRef = useRef<number>(0);
   const chemistrySeqRef = useRef<number>(0);
@@ -1120,6 +1136,15 @@ export default function App() {
       clearAllBurstParticles();
       setSketchStrokes([]);
       setSketchpadOpen(false);
+      if (codepadWsTimerRef.current !== null) {
+        window.clearTimeout(codepadWsTimerRef.current);
+        codepadWsTimerRef.current = null;
+      }
+      setCodepadOpen(false);
+      setCodepadState(INITIAL_CODEPAD_STATE);
+      setCodepadError(null);
+      setLogicLabOpen(false);
+      setLogicLabState(INITIAL_LOGIC_LAB_STATE);
       setChemistry(computeChemistryState(0));
       setSmartQuickReplies([]);
       setActionFeedback(null);
@@ -1550,6 +1575,47 @@ export default function App() {
       setRemoteCursor(null);
     });
 
+    socket.on('codepad:opened', () => {
+      setSketchpadOpen(false);
+      setLogicLabOpen(false);
+      setCodepadOpen(true);
+      setGameDrawerOpen(true);
+    });
+
+    socket.on('codepad:sync', (raw: unknown) => {
+      const validated = validateCodepadPayload(raw);
+      if (!validated) return;
+      setCodepadState(validated);
+      setCodepadError(null);
+      setSketchpadOpen(false);
+      setLogicLabOpen(false);
+      setCodepadOpen(true);
+      setGameDrawerOpen(true);
+    });
+
+    socket.on('codepad:error', (payload: { message?: string }) => {
+      if (payload?.message) {
+        setCodepadError(payload.message);
+      }
+    });
+
+    socket.on('logic:opened', () => {
+      setSketchpadOpen(false);
+      setCodepadOpen(false);
+      setLogicLabOpen(true);
+      setGameDrawerOpen(true);
+    });
+
+    socket.on('logic:sync', (raw: unknown) => {
+      const validated = validateLogicLabPayload(raw);
+      if (!validated) return;
+      setLogicLabState(validated);
+      setSketchpadOpen(false);
+      setCodepadOpen(false);
+      setLogicLabOpen(true);
+      setGameDrawerOpen(true);
+    });
+
     socket.on('chat:counts', (counts: MessageCounts) => {
       if (
         counts &&
@@ -1709,6 +1775,8 @@ export default function App() {
       setRoomGame(state);
       if (hadNoGame || switchedType) {
         setSketchpadOpen(false);
+        setCodepadOpen(false);
+        setLogicLabOpen(false);
         setGameDrawerOpen(true);
       }
     });
@@ -2125,6 +2193,8 @@ export default function App() {
   const handleStartGame = useCallback(
     (gameType: RoomGameType) => {
       setSketchpadOpen(false);
+      setCodepadOpen(false);
+      setLogicLabOpen(false);
       setGameDrawerOpen(true);
       socketRef.current?.emit('game:start', { gameType });
     },
@@ -2462,6 +2532,23 @@ export default function App() {
     [handleIncomingVoiceChunk],
   );
 
+  const handleRemoteP2pCodepadSync = useCallback((state: CodepadState) => {
+    setCodepadState(state);
+    setCodepadError(null);
+    setSketchpadOpen(false);
+    setLogicLabOpen(false);
+    setCodepadOpen(true);
+    setGameDrawerOpen(true);
+  }, []);
+
+  const handleRemoteP2pLogicSync = useCallback((state: LogicLabState) => {
+    setLogicLabState(state);
+    setSketchpadOpen(false);
+    setCodepadOpen(false);
+    setLogicLabOpen(true);
+    setGameDrawerOpen(true);
+  }, []);
+
   const {
     isP2pActive,
     handleIncomingSignal: handleIncomingRtcSignal,
@@ -2469,6 +2556,8 @@ export default function App() {
     sendClearP2p,
     sendCursorP2p,
     sendVoiceChunkP2p,
+    sendCodepadSyncP2p,
+    sendLogicSyncP2p,
     teardownP2p,
   } = useRtcDataChannel({
     roomId: screen === 'chat' && matchInfo ? matchInfo.roomId : null,
@@ -2479,6 +2568,8 @@ export default function App() {
     onRemoteClear: handleRemoteP2pClear,
     onRemoteCursor: setRemoteCursor,
     onRemoteVoiceChunk: handleRemoteP2pVoiceChunk,
+    onRemoteCodepadSync: handleRemoteP2pCodepadSync,
+    onRemoteLogicSync: handleRemoteP2pLogicSync,
   });
 
   useEffect(() => {
@@ -2629,8 +2720,63 @@ export default function App() {
   );
 
   const handleToggleSketchpad = useCallback(() => {
+    setCodepadOpen(false);
+    setLogicLabOpen(false);
     setSketchpadOpen(true);
     setGameDrawerOpen(true);
+  }, []);
+
+  const handleOpenCodepad = useCallback(() => {
+    setSketchpadOpen(false);
+    setLogicLabOpen(false);
+    setCodepadOpen(true);
+    setGameDrawerOpen(true);
+    socketRef.current?.emit('codepad:open');
+  }, []);
+
+  const handleChangeCodepad = useCallback(
+    (next: CodepadState) => {
+      setCodepadState(next);
+      setCodepadError(null);
+      if (sendCodepadSyncP2p(next)) {
+        return;
+      }
+      if (codepadWsTimerRef.current !== null) {
+        window.clearTimeout(codepadWsTimerRef.current);
+      }
+      codepadWsTimerRef.current = window.setTimeout(() => {
+        codepadWsTimerRef.current = null;
+        socketRef.current?.emit('codepad:sync', next);
+      }, 140);
+    },
+    [sendCodepadSyncP2p],
+  );
+
+  const handleOpenLogicLab = useCallback(() => {
+    setSketchpadOpen(false);
+    setCodepadOpen(false);
+    setLogicLabOpen(true);
+    setGameDrawerOpen(true);
+    socketRef.current?.emit('logic:open');
+  }, []);
+
+  const handleChangeLogicLab = useCallback(
+    (next: LogicLabState) => {
+      setLogicLabState(next);
+      if (!sendLogicSyncP2p(next)) {
+        socketRef.current?.emit('logic:sync', next);
+      }
+    },
+    [sendLogicSyncP2p],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (codepadWsTimerRef.current !== null) {
+        window.clearTimeout(codepadWsTimerRef.current);
+        codepadWsTimerRef.current = null;
+      }
+    };
   }, []);
 
   const handleEmitStroke = useCallback(
@@ -3192,6 +3338,17 @@ export default function App() {
             walkieState={walkieState}
             onToggleWalkieTalkie={handleToggleWalkieTalkie}
             onSendVoiceClip={handleSendVoiceClip}
+            codepadOpen={codepadOpen}
+            codepadState={codepadState}
+            codepadError={codepadError}
+            onOpenCodepad={handleOpenCodepad}
+            onCollapseCodepad={() => setCodepadOpen(false)}
+            onChangeCodepad={handleChangeCodepad}
+            logicLabOpen={logicLabOpen}
+            logicLabState={logicLabState}
+            onOpenLogicLab={handleOpenLogicLab}
+            onCollapseLogicLab={() => setLogicLabOpen(false)}
+            onChangeLogicLab={handleChangeLogicLab}
             sponsor={SPONSOR_CONFIG}
           />
         </Suspense>

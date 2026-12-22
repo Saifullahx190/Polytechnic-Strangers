@@ -10,6 +10,7 @@ import {
   type RtcSignalPayload,
 } from '../shared/webrtcSignaling';
 import type { VoiceClipChunkPacket } from '../shared/walkieTalkie';
+import type { CodepadState, LogicLabState } from '../shared/engineeringLab';
 
 interface UseRtcDataChannelOptions {
   /** Active 1-on-1 room ID (null when not in an active matched chat). */
@@ -28,6 +29,10 @@ interface UseRtcDataChannelOptions {
   onRemoteCursor: (cursor: { x: number; y: number } | null) => void;
   /** Called when a validated ephemeral voice clip chunk arrives directly over P2P. */
   onRemoteVoiceChunk?: (chunk: VoiceClipChunkPacket) => void;
+  /** Called when a validated Codepad sync state arrives directly over P2P. */
+  onRemoteCodepadSync?: (state: CodepadState) => void;
+  /** Called when a validated Digital Logic-Gate sandbox state arrives directly over P2P. */
+  onRemoteLogicSync?: (state: LogicLabState) => void;
 }
 
 export interface UseRtcDataChannelResult {
@@ -43,6 +48,10 @@ export interface UseRtcDataChannelResult {
   sendCursorP2p: (cursor: { x: number; y: number } | null) => boolean;
   /** Attempts to send an encrypted voice clip chunk over P2P DataChannel. */
   sendVoiceChunkP2p: (chunk: VoiceClipChunkPacket) => boolean;
+  /** Attempts to send a Codepad snapshot over P2P DataChannel. */
+  sendCodepadSyncP2p: (state: CodepadState) => boolean;
+  /** Attempts to send a Digital Logic Lab state over P2P DataChannel. */
+  sendLogicSyncP2p: (state: LogicLabState) => boolean;
   /** Immediately closes RTCPeerConnection & RTCDataChannel with zero leaks. */
   teardownP2p: () => void;
 }
@@ -65,6 +74,8 @@ export function useRtcDataChannel({
   onRemoteClear,
   onRemoteCursor,
   onRemoteVoiceChunk,
+  onRemoteCodepadSync,
+  onRemoteLogicSync,
 }: UseRtcDataChannelOptions): UseRtcDataChannelResult {
   const [isP2pActive, setIsP2pActive] = useState(false);
 
@@ -81,6 +92,8 @@ export function useRtcDataChannel({
   const onRemoteClearRef = useRef(onRemoteClear);
   const onRemoteCursorRef = useRef(onRemoteCursor);
   const onRemoteVoiceChunkRef = useRef(onRemoteVoiceChunk);
+  const onRemoteCodepadSyncRef = useRef(onRemoteCodepadSync);
+  const onRemoteLogicSyncRef = useRef(onRemoteLogicSync);
 
   useEffect(() => {
     emitSignalRef.current = emitSignal;
@@ -97,6 +110,12 @@ export function useRtcDataChannel({
   useEffect(() => {
     onRemoteVoiceChunkRef.current = onRemoteVoiceChunk;
   }, [onRemoteVoiceChunk]);
+  useEffect(() => {
+    onRemoteCodepadSyncRef.current = onRemoteCodepadSync;
+  }, [onRemoteCodepadSync]);
+  useEffect(() => {
+    onRemoteLogicSyncRef.current = onRemoteLogicSync;
+  }, [onRemoteLogicSync]);
 
   const closeConnectionOnly = useCallback(() => {
     if (offerTimeoutRef.current !== null) {
@@ -187,6 +206,10 @@ export function useRtcDataChannel({
         onRemoteCursorRef.current(packet.active ? { x: packet.x, y: packet.y } : null);
       } else if (packet.kind === 'voice_chunk') {
         onRemoteVoiceChunkRef.current?.(packet.chunk);
+      } else if (packet.kind === 'codepad_sync') {
+        onRemoteCodepadSyncRef.current?.(packet.state);
+      } else if (packet.kind === 'logic_sync') {
+        onRemoteLogicSyncRef.current?.(packet.state);
       }
     };
 
@@ -414,6 +437,18 @@ export function useRtcDataChannel({
     [sendPacket],
   );
 
+  const sendCodepadSyncP2p = useCallback(
+    (state: CodepadState): boolean =>
+      sendPacket({ kind: 'codepad_sync', state }),
+    [sendPacket],
+  );
+
+  const sendLogicSyncP2p = useCallback(
+    (state: LogicLabState): boolean =>
+      sendPacket({ kind: 'logic_sync', state }),
+    [sendPacket],
+  );
+
   return {
     isP2pActive,
     handleIncomingSignal,
@@ -421,6 +456,8 @@ export function useRtcDataChannel({
     sendClearP2p,
     sendCursorP2p,
     sendVoiceChunkP2p,
+    sendCodepadSyncP2p,
+    sendLogicSyncP2p,
     teardownP2p,
   };
 }

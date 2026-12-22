@@ -177,6 +177,12 @@ import {
   type SketchStroke,
 } from './src/shared/sketchpad.ts';
 import {
+  validateCodepadPayload,
+  validateLogicLabPayload,
+  type CodepadState,
+  type LogicLabState,
+} from './src/shared/engineeringLab.ts';
+import {
   computeChemistryState,
   getVibeStamp,
   isValidVibeStampId,
@@ -308,6 +314,8 @@ interface EphemeralRoom {
     string,
     { clipId: string; totalChunks: number; seenChunks: Set<number> } | null
   >;
+  codepad: CodepadState | null;
+  logicLab: LogicLabState | null;
   messages: Map<string, StoredMessage>;
   createdAt: number;
 }
@@ -458,6 +466,8 @@ const rtcSignalLimiter = new SlidingWindowLimiter(15_000, 45);
 const flexShareLimiter = new SlidingWindowLimiter(60_000, 3);
 const voiceToggleLimiter = new SlidingWindowLimiter(15_000, 8);
 const voiceClipLimiter = new SlidingWindowLimiter(60_000, VOICE_CLIPS_PER_MINUTE);
+const codepadLimiter = new SlidingWindowLimiter(10_000, 24);
+const logicLabLimiter = new SlidingWindowLimiter(10_000, 32);
 
 // Zero-tolerance anti-harassment IP bans, 2-report tracker & private /admin auth
 const ipBanStore = new IpBanStore();
@@ -488,6 +498,8 @@ const allSocketLimiters = [
   flexShareLimiter,
   voiceToggleLimiter,
   voiceClipLimiter,
+  codepadLimiter,
+  logicLabLimiter,
   tongJoinLimiter,
   tongVoteLimiter,
 ];
@@ -1766,6 +1778,8 @@ async function startServer() {
       p2pActive: false,
       voiceOptIn: new Set(),
       activeVoiceTransferBySocket: {},
+      codepad: null,
+      logicLab: null,
       messages: new Map(),
       createdAt: Date.now(),
     };
@@ -1824,6 +1838,8 @@ async function startServer() {
     room.usedIcebreakers.clear();
     room.voiceOptIn.clear();
     room.activeVoiceTransferBySocket = {};
+    room.codepad = null;
+    room.logicLab = null;
     room.messages.clear();
 
     const peerSocket = io.sockets.sockets.get(peerId);
@@ -4382,6 +4398,94 @@ async function startServer() {
         bumpRoomChemistry(room, 4);
       }
 
+      wsLatencyBuffer.record(performance.now() - wsStartedAt);
+    });
+
+    // Live Synchronized Collaborative Codepad (strict 4 KB UTF-8 cap, zero execution)
+    socket.on('codepad:open', () => {
+      if (!allowWithShield(codepadLimiter, socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      if (room.codepad) {
+        socket.emit('codepad:sync', room.codepad);
+      }
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('codepad:opened');
+    });
+
+    socket.on('codepad:sync', (payload: unknown) => {
+      const wsStartedAt = performance.now();
+      const now = Date.now();
+      if (!allowWithShield(codepadLimiter, socket.id, now)) {
+        socket.emit('codepad:error', {
+          message: 'Codepad sync rate limit reached — pause a moment.',
+        });
+        return;
+      }
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const validated = validateCodepadPayload(payload);
+      if (!validated) {
+        highShield.recordSignal('malformed_payload', 1, now);
+        socket.emit('codepad:error', {
+          message: 'Code snippet exceeds the 4 KB safety limit or is invalid.',
+        });
+        return;
+      }
+
+      const isFirstCodepadEdit = room.codepad === null;
+      room.codepad = validated;
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('codepad:sync', validated);
+      if (isFirstCodepadEdit) {
+        bumpRoomChemistry(room, 4);
+      }
+      wsLatencyBuffer.record(performance.now() - wsStartedAt);
+    });
+
+    // Interactive Digital Logic-Gate Circuit Sandbox (strict 7-gate boolean state sync)
+    socket.on('logic:open', () => {
+      if (!allowWithShield(logicLabLimiter, socket.id)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      if (room.logicLab) {
+        socket.emit('logic:sync', room.logicLab);
+      }
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('logic:opened');
+    });
+
+    socket.on('logic:sync', (payload: unknown) => {
+      const wsStartedAt = performance.now();
+      const now = Date.now();
+      if (!allowWithShield(logicLabLimiter, socket.id, now)) return;
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+
+      const validated = validateLogicLabPayload(payload);
+      if (!validated) {
+        highShield.recordSignal('malformed_payload', 1, now);
+        return;
+      }
+
+      const isFirstLogicToggle = room.logicLab === null;
+      room.logicLab = validated;
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('logic:sync', validated);
+      if (isFirstLogicToggle) {
+        bumpRoomChemistry(room, 4);
+      }
       wsLatencyBuffer.record(performance.now() - wsStartedAt);
     });
 

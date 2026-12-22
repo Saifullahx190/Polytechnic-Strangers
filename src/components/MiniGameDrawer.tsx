@@ -23,6 +23,12 @@ import type {
   WyrPick,
 } from '../shared/miniGames';
 import type { SketchStroke } from '../shared/sketchpad';
+import {
+  INITIAL_CODEPAD_STATE,
+  INITIAL_LOGIC_LAB_STATE,
+  type CodepadState,
+  type LogicLabState,
+} from '../shared/engineeringLab';
 import type { UiLanguage } from '../shared/i18n';
 import { BlueprintLazyFallback } from './BlueprintLazyFallback';
 
@@ -48,11 +54,28 @@ const LazyBlueprintSketchpad = lazy(() =>
   })),
 );
 
+const LazyCollaborativeCodepad = lazy(() =>
+  import('./CollaborativeCodepad').then((m) => ({
+    default: m.CollaborativeCodepad,
+  })),
+);
+
+const LazyDigitalLogicLab = lazy(() =>
+  import('./DigitalLogicLab').then((m) => ({
+    default: m.DigitalLogicLab,
+  })),
+);
+
 interface MiniGameDrawerProps {
   open: boolean;
   game: RoomGameClientView | null;
   sketchpadActive: boolean;
   sketchStrokes: SketchStroke[];
+  codepadActive?: boolean;
+  codepadState?: CodepadState;
+  codepadError?: string | null;
+  logicLabActive?: boolean;
+  logicLabState?: LogicLabState;
   isP2pActive: boolean;
   remoteCursor: { x: number; y: number } | null;
   disabled: boolean;
@@ -62,6 +85,12 @@ interface MiniGameDrawerProps {
   onStartGame: (gameType: RoomGameType) => void;
   onOpenSketchpad: () => void;
   onCloseSketchpad: () => void;
+  onOpenCodepad?: () => void;
+  onCloseCodepad?: () => void;
+  onChangeCodepad?: (next: CodepadState) => void;
+  onOpenLogicLab?: () => void;
+  onCloseLogicLab?: () => void;
+  onChangeLogicLab?: (next: LogicLabState) => void;
   onEmitStroke: (stroke: SketchStroke) => void;
   onEmitCursor: (cursor: { x: number; y: number } | null) => void;
   onClearSketchpad: () => void;
@@ -92,7 +121,7 @@ interface MiniGameDrawerProps {
 }
 
 interface ArcadeGameCard {
-  id: RoomGameType | 'sketchpad';
+  id: RoomGameType | 'sketchpad' | 'codepad' | 'logic_lab';
   emoji: string;
   titleEn: string;
   titleBn: string;
@@ -104,13 +133,32 @@ interface ArcadeGameCard {
 
 const ARCADE_CATALOG: readonly ArcadeGameCard[] = [
   {
+    id: 'codepad',
+    emoji: '💻',
+    titleEn: 'Live Codepad',
+    titleBn: 'লাইভ কোডপ্যাড',
+    subEn: 'C, Python, JS & HTML · P2P',
+    subBn: 'C, Python, JS ও HTML সিঙ্ক',
+    isNew: true,
+    accentBorder: 'hover:border-emerald-500/70',
+  },
+  {
+    id: 'logic_lab',
+    emoji: '🔌',
+    titleEn: 'Digital Logic Lab',
+    titleBn: 'ডিজিটাল লজিক ল্যাব',
+    subEn: '7 Gates · SVG Circuit & Table',
+    subBn: '৭ গেট · লাইভ সার্কিট ও টেবিল',
+    isNew: true,
+    accentBorder: 'hover:border-emerald-500/70',
+  },
+  {
     id: 'viva',
     emoji: '⚡',
     titleEn: 'BTEB Viva Duel',
     titleBn: 'BTEB ভাইভা ডুয়েল',
     subEn: '5×10s Dept rapid-fire battle',
     subBn: '৫×১০ সে. ডিপার্টমেন্ট ভাইভা',
-    isNew: true,
     accentBorder: 'hover:border-amber-500/70',
   },
   {
@@ -217,13 +265,21 @@ const ARCADE_CATALOG: readonly ArcadeGameCard[] = [
 function getActiveExperienceTitle(
   game: RoomGameClientView | null,
   sketchpadActive: boolean,
+  codepadActive: boolean,
+  logicLabActive: boolean,
   lang: UiLanguage,
 ): string {
+  if (codepadActive) {
+    return lang === 'bn' ? '💻 লাইভ কোডপ্যাড' : '💻 Live Codepad';
+  }
+  if (logicLabActive) {
+    return lang === 'bn' ? '🔌 ডিজিটাল লজিক ল্যাব' : '🔌 Digital Logic Lab';
+  }
   if (sketchpadActive) {
     return lang === 'bn' ? '📐 ব্লুপ্রিন্ট স্কেচপ্যাড' : '📐 Blueprint Sketchpad';
   }
   if (!game) {
-    return lang === 'bn' ? '🎮 পলিটেকনিক আর্কেড' : '🎮 Polytechnic Arcade';
+    return lang === 'bn' ? '🎮 পলিটেকনিক আর্কেড ও ল্যাব' : '🎮 Polytechnic Arcade & Lab';
   }
   const found = ARCADE_CATALOG.find((c) => c.id === game.type);
   if (!found) return '🎮 Polytechnic Arcade';
@@ -235,6 +291,11 @@ export function MiniGameDrawer({
   game,
   sketchpadActive,
   sketchStrokes,
+  codepadActive = false,
+  codepadState = INITIAL_CODEPAD_STATE,
+  codepadError = null,
+  logicLabActive = false,
+  logicLabState = INITIAL_LOGIC_LAB_STATE,
   isP2pActive,
   remoteCursor,
   disabled,
@@ -244,6 +305,12 @@ export function MiniGameDrawer({
   onStartGame,
   onOpenSketchpad,
   onCloseSketchpad,
+  onOpenCodepad,
+  onCloseCodepad,
+  onChangeCodepad,
+  onOpenLogicLab,
+  onCloseLogicLab,
+  onChangeLogicLab,
   onEmitStroke,
   onEmitCursor,
   onClearSketchpad,
@@ -272,13 +339,20 @@ export function MiniGameDrawer({
   const [showLobbyOverride, setShowLobbyOverride] = useState(false);
   const typingInputRef = useRef<HTMLInputElement | null>(null);
   const prevGameKeyRef = useRef<string | null>(null);
-  const prevSketchpadRef = useRef<boolean>(false);
+  const prevToolKeyRef = useRef<string>('');
 
   const typingRoundKey =
     game?.type === 'typing' ? `${game.round}:${game.startedAt}` : '';
   const isTypingActive = game?.type === 'typing' && !game.finished;
+  const activeToolKey = codepadActive
+    ? 'codepad'
+    : logicLabActive
+      ? 'logic_lab'
+      : sketchpadActive
+        ? 'sketchpad'
+        : '';
 
-  // Automatically jump into newly started/switched game or newly opened sketchpad
+  // Automatically jump into newly started/switched game or newly opened engineering tool
   useEffect(() => {
     const nextGameKey = game
       ? `${game.type}:${'round' in game ? game.round : game.matchNumber}`
@@ -288,23 +362,23 @@ export function MiniGameDrawer({
     }
     prevGameKeyRef.current = nextGameKey;
 
-    if (sketchpadActive && !prevSketchpadRef.current) {
+    if (activeToolKey && activeToolKey !== prevToolKeyRef.current) {
       setShowLobbyOverride(false);
     }
-    prevSketchpadRef.current = sketchpadActive;
-  }, [game, sketchpadActive]);
+    prevToolKeyRef.current = activeToolKey;
+  }, [game, activeToolKey]);
 
   useEffect(() => {
     setTypedInput('');
     setNowMs(Date.now());
-    if (typingRoundKey && open && !showLobbyOverride && !sketchpadActive) {
+    if (typingRoundKey && open && !showLobbyOverride && !activeToolKey) {
       const focusTimer = window.setTimeout(
         () => typingInputRef.current?.focus(),
         40,
       );
       return () => window.clearTimeout(focusTimer);
     }
-  }, [typingRoundKey, open, showLobbyOverride, sketchpadActive]);
+  }, [typingRoundKey, open, showLobbyOverride, activeToolKey]);
 
   useEffect(() => {
     if (!isTypingActive) return;
@@ -326,10 +400,11 @@ export function MiniGameDrawer({
 
   if (!open) return null;
 
-  const isViewingLobby = showLobbyOverride || (!game && !sketchpadActive);
+  const hasActiveTool = sketchpadActive || codepadActive || logicLabActive;
+  const isViewingLobby = showLobbyOverride || (!game && !hasActiveTool);
   const showScorePill =
     !isViewingLobby &&
-    !sketchpadActive &&
+    !hasActiveTool &&
     game &&
     game.type !== 'truth_or_dare' &&
     game.type !== 'vibe_check' &&
@@ -369,13 +444,15 @@ export function MiniGameDrawer({
                 data-testid="arcade-back-lobby-btn"
                 onClick={() => {
                   if (sketchpadActive) onCloseSketchpad();
+                  if (codepadActive) onCloseCodepad?.();
+                  if (logicLabActive) onCloseLogicLab?.();
                   setShowLobbyOverride(true);
                 }}
                 className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-xl border border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 hover:border-teal-500/50 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1 shrink-0 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                 <span className="hidden min-[360px]:inline">
-                  {lang === 'bn' ? 'সব গেম' : 'Arcade'}
+                  {lang === 'bn' ? 'সব টুল' : 'Arcade'}
                 </span>
               </button>
             ) : (
@@ -388,15 +465,21 @@ export function MiniGameDrawer({
               <h2 className="text-sm sm:text-base font-display font-bold text-zinc-900 dark:text-zinc-50 truncate">
                 {isViewingLobby
                   ? lang === 'bn'
-                    ? 'পলিটেকনিক আর্কেড'
-                    : 'Polytechnic Arcade'
-                  : getActiveExperienceTitle(game, sketchpadActive, lang)}
+                    ? 'পলিটেকনিক আর্কেড ও ল্যাব'
+                    : 'Polytechnic Arcade & Lab'
+                  : getActiveExperienceTitle(
+                      game,
+                      sketchpadActive,
+                      codepadActive,
+                      logicLabActive,
+                      lang,
+                    )}
               </h2>
               {isViewingLobby && (
                 <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
                   {lang === 'bn'
-                    ? '১২টি লাইভ ২-প্লেয়ার মিনি-গেম ও P2P স্কেচপ্যাড'
-                    : '12 live 2-player mini-games & P2P whiteboard'}
+                    ? 'লাইভ কোডপ্যাড, লজিক ল্যাব ও ১২টি ২-প্লেয়ার গেম'
+                    : 'Live Codepad, Logic Lab & 12 synced 2-player games'}
                 </p>
               )}
             </div>
@@ -425,12 +508,16 @@ export function MiniGameDrawer({
               <ChevronDown className="w-5 h-5" />
             </button>
 
-            {(game || sketchpadActive) && !disabled && !isViewingLobby && (
+            {(game || hasActiveTool) && !disabled && !isViewingLobby && (
               <button
                 type="button"
                 data-testid="arcade-end-game-btn"
                 onClick={() => {
-                  if (sketchpadActive) {
+                  if (codepadActive) {
+                    onCloseCodepad?.();
+                  } else if (logicLabActive) {
+                    onCloseLogicLab?.();
+                  } else if (sketchpadActive) {
                     onCloseSketchpad();
                   } else {
                     onCloseGameForRoom();
@@ -438,8 +525,8 @@ export function MiniGameDrawer({
                   setShowLobbyOverride(false);
                   onCollapse();
                 }}
-                aria-label="End game for both players"
-                title="End game"
+                aria-label="Close active tool or end game"
+                title="Close"
                 className="min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-zinc-500 hover:text-rose-600 hover:bg-rose-50 dark:text-zinc-400 dark:hover:text-rose-400 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -462,7 +549,7 @@ export function MiniGameDrawer({
                 >
                   <span>
                     {lang === 'bn' ? 'চলমান গেমে ফিরে যাও:' : 'Resume active game:'}{' '}
-                    {getActiveExperienceTitle(game, false, lang)}
+                    {getActiveExperienceTitle(game, false, false, false, lang)}
                   </span>
                   <span className="font-mono text-[11px] underline">
                     {lang === 'bn' ? 'খোলো →' : 'Open →'}
@@ -476,9 +563,13 @@ export function MiniGameDrawer({
               >
                 {ARCADE_CATALOG.map((item) => {
                   const isActive =
-                    item.id === 'sketchpad'
-                      ? sketchpadActive
-                      : game?.type === item.id;
+                    item.id === 'codepad'
+                      ? codepadActive
+                      : item.id === 'logic_lab'
+                        ? logicLabActive
+                        : item.id === 'sketchpad'
+                          ? sketchpadActive
+                          : game?.type === item.id;
                   return (
                     <button
                       key={item.id}
@@ -487,10 +578,22 @@ export function MiniGameDrawer({
                       disabled={disabled}
                       onClick={() => {
                         setShowLobbyOverride(false);
-                        if (item.id === 'sketchpad') {
+                        if (item.id === 'codepad') {
+                          if (sketchpadActive) onCloseSketchpad();
+                          if (logicLabActive) onCloseLogicLab?.();
+                          onOpenCodepad?.();
+                        } else if (item.id === 'logic_lab') {
+                          if (sketchpadActive) onCloseSketchpad();
+                          if (codepadActive) onCloseCodepad?.();
+                          onOpenLogicLab?.();
+                        } else if (item.id === 'sketchpad') {
+                          if (codepadActive) onCloseCodepad?.();
+                          if (logicLabActive) onCloseLogicLab?.();
                           onOpenSketchpad();
                         } else {
                           if (sketchpadActive) onCloseSketchpad();
+                          if (codepadActive) onCloseCodepad?.();
+                          if (logicLabActive) onCloseLogicLab?.();
                           onStartGame(item.id);
                         }
                       }}
@@ -527,8 +630,51 @@ export function MiniGameDrawer({
             </div>
           )}
 
+          {/* Lazy-Loaded Live Collaborative Codepad */}
+          {!isViewingLobby && codepadActive && onChangeCodepad && (
+            <Suspense
+              fallback={
+                <BlueprintLazyFallback
+                  variant="inline"
+                  label="Loading Live Codepad…"
+                />
+              }
+            >
+              <LazyCollaborativeCodepad
+                state={codepadState}
+                disabled={disabled || !isSocketConnected}
+                isP2pActive={isP2pActive}
+                lang={lang}
+                hapticsEnabled={hapticsEnabled}
+                errorMessage={codepadError}
+                onChangeState={onChangeCodepad}
+              />
+            </Suspense>
+          )}
+
+          {/* Lazy-Loaded Interactive Digital Logic-Gate Circuit Sandbox */}
+          {!isViewingLobby && !codepadActive && logicLabActive && onChangeLogicLab && (
+            <Suspense
+              fallback={
+                <BlueprintLazyFallback
+                  variant="inline"
+                  label="Loading Digital Logic Lab…"
+                />
+              }
+            >
+              <LazyDigitalLogicLab
+                state={logicLabState}
+                disabled={disabled || !isSocketConnected}
+                isP2pActive={isP2pActive}
+                lang={lang}
+                hapticsEnabled={hapticsEnabled}
+                onChangeState={onChangeLogicLab}
+              />
+            </Suspense>
+          )}
+
           {/* Blueprint Sketchpad (integrated inside Arcade Drawer, P2P enabled) */}
-          {!isViewingLobby && sketchpadActive && (
+          {!isViewingLobby && !codepadActive && !logicLabActive && sketchpadActive && (
             <Suspense
               fallback={
                 <BlueprintLazyFallback
@@ -555,7 +701,7 @@ export function MiniGameDrawer({
           )}
 
           {/* Lazy-Loaded BTEB Viva Rapid-Fire Duel */}
-          {!isViewingLobby && !sketchpadActive && game && game.type === 'viva' && (
+          {!isViewingLobby && !hasActiveTool && game && game.type === 'viva' && (
             <Suspense
               fallback={
                 <BlueprintLazyFallback
@@ -578,7 +724,7 @@ export function MiniGameDrawer({
 
           {/* 2 Lazy-Loaded Creative/Brain Games (Sketch & Guess Pictionary + Campus Word Guess Hangman) */}
           {!isViewingLobby &&
-            !sketchpadActive &&
+            !hasActiveTool &&
             game &&
             (game.type === 'pictionary' || game.type === 'hangman') && (
               <Suspense
@@ -612,7 +758,7 @@ export function MiniGameDrawer({
 
           {/* 3 Synchronized Arcade Games (RPS, Reflex Tap Duel, Would You Rather) */}
           {!isViewingLobby &&
-            !sketchpadActive &&
+            !hasActiveTool &&
             game &&
             (game.type === 'rps' ||
               game.type === 'reflex' ||
@@ -641,7 +787,7 @@ export function MiniGameDrawer({
             )}
 
           {/* Existing 5 Games (only rendered when not in lobby & not sketchpad) */}
-          {!isViewingLobby && !sketchpadActive && game && (
+          {!isViewingLobby && !hasActiveTool && game && (
             <>
 
         {/* Tic-Tac-Toe Live Board */}

@@ -13,6 +13,12 @@ import {
   validateVoiceClipChunk,
   type VoiceClipChunkPacket,
 } from './walkieTalkie.ts';
+import {
+  validateCodepadPayload,
+  validateLogicLabPayload,
+  type CodepadState,
+  type LogicLabState,
+} from './engineeringLab.ts';
 
 export const RTC_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -60,6 +66,14 @@ export type P2pDataPacket =
   | {
       kind: 'voice_chunk';
       chunk: VoiceClipChunkPacket;
+    }
+  | {
+      kind: 'codepad_sync';
+      state: CodepadState;
+    }
+  | {
+      kind: 'logic_sync';
+      state: LogicLabState;
     };
 
 /**
@@ -173,6 +187,18 @@ export function parseP2pDataPacket(raw: unknown): P2pDataPacket | null {
     const chunk = validateVoiceClipChunk(obj.chunk);
     if (!chunk) return null;
     return { kind: 'voice_chunk', chunk };
+  }
+
+  if (obj.kind === 'codepad_sync') {
+    const state = validateCodepadPayload(obj.state);
+    if (!state) return null;
+    return { kind: 'codepad_sync', state };
+  }
+
+  if (obj.kind === 'logic_sync') {
+    const state = validateLogicLabPayload(obj.state);
+    if (!state) return null;
+    return { kind: 'logic_sync', state };
   }
 
   return null;
