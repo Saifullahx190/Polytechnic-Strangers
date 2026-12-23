@@ -83,6 +83,11 @@ export type TabSyncMessage =
       type: 'rescue_state_updated';
       senderId: string;
       sentAt: number;
+    }
+  | {
+      type: 'bteb_favorites_updated';
+      senderId: string;
+      sentAt: number;
     };
 
 export interface BroadcastChannelLike {
@@ -171,6 +176,9 @@ export function parseTabSyncMessage(raw: unknown): TabSyncMessage | null {
 
     case 'rescue_state_updated':
       return { type: 'rescue_state_updated', senderId: obj.senderId, sentAt };
+
+    case 'bteb_favorites_updated':
+      return { type: 'bteb_favorites_updated', senderId: obj.senderId, sentAt };
 
     default:
       return null;
@@ -315,6 +323,14 @@ export class TabSyncClient {
   broadcastRescueStateUpdated(): boolean {
     return this.post({
       type: 'rescue_state_updated',
+      senderId: this.tabId,
+      sentAt: Date.now(),
+    });
+  }
+
+  broadcastBtebFavoritesUpdated(): boolean {
+    return this.post({
+      type: 'bteb_favorites_updated',
       senderId: this.tabId,
       sentAt: Date.now(),
     });

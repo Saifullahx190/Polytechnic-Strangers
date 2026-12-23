@@ -263,6 +263,7 @@ const LazyDepartmentLandingScreen = lazy(
   () => import('./components/DepartmentLandingScreen'),
 );
 const LazyNotFoundScreen = lazy(() => import('./components/NotFoundScreen'));
+const LazyBtebGuidesScreen = lazy(() => import('./components/BtebGuidesScreen'));
 import {
   canEnterMatchmaking,
   evaluateChatMatchedEvent,
@@ -273,6 +274,10 @@ import {
   type BangladeshDivisionId,
 } from './shared/divisions';
 import { isToolkitLocation } from './shared/btebToolkit';
+import {
+  parseGuidesRoute,
+  type BtebGuideArticle,
+} from './shared/btebGuides';
 import {
   LEGAL_PAGE_META,
   parseLegalRoute,
@@ -457,6 +462,13 @@ export default function App() {
       return parsed?.kind === 'department' ? parsed.page : null;
     });
 
+  const [activeGuideArticle, setActiveGuideArticle] =
+    useState<BtebGuideArticle | null>(() => {
+      if (typeof window === 'undefined') return null;
+      const parsed = parseGuidesRoute(window.location.pathname);
+      return parsed?.kind === 'article' ? parsed.guide : null;
+    });
+
   const [notFoundPath, setNotFoundPath] = useState<string>(() =>
     typeof window !== 'undefined' ? window.location.pathname : '/',
   );
@@ -477,6 +489,13 @@ export default function App() {
         isToolkitLocation(pathname, window.location.search, window.location.hash)
       ) {
         return 'toolkit';
+      }
+      const guideRoute = parseGuidesRoute(pathname);
+      if (guideRoute) {
+        if (guideRoute.kind === 'hub' || guideRoute.kind === 'article') {
+          return 'guides';
+        }
+        return 'not_found';
       }
       const prog = parseProgrammaticRoute(pathname);
       if (prog) {
@@ -504,6 +523,8 @@ export default function App() {
       ''
     ).toLowerCase();
     if (tab === 'results' || tab === 'result') return 'results';
+    if (tab === 'point-results' || tab === 'point' || tab === 'merit')
+      return 'point-results';
     if (tab === 'rescue' || tab === 'pass-rescue' || tab === 'referred')
       return 'rescue';
     if (tab === 'institutes' || tab === 'institute') return 'institutes';
@@ -547,6 +568,23 @@ export default function App() {
         setScreen('toolkit');
         return;
       }
+      const guideRoute = parseGuidesRoute(pathname);
+      if (guideRoute) {
+        if (guideRoute.kind === 'hub') {
+          setActiveGuideArticle(null);
+          setScreen('guides');
+          return;
+        }
+        if (guideRoute.kind === 'article') {
+          setActiveGuideArticle(guideRoute.guide);
+          setScreen('guides');
+          return;
+        }
+        setActiveGuideArticle(null);
+        setNotFoundPath(pathname);
+        setScreen('not_found');
+        return;
+      }
       const prog = parseProgrammaticRoute(pathname);
       if (prog) {
         if (prog.kind === 'polytechnic') {
@@ -577,6 +615,7 @@ export default function App() {
         screenRef.current === 'legal' ||
         screenRef.current === 'polytechnic' ||
         screenRef.current === 'department' ||
+        screenRef.current === 'guides' ||
         screenRef.current === 'not_found'
       ) {
         setScreen('landing');
@@ -2564,8 +2603,8 @@ export default function App() {
   // Keep page <title>, meta description, and canonical link aligned with SPA route
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    if (screen === 'polytechnic' || screen === 'department') {
-      // Dedicated programmatic screens sync title, canonical & structured JSON-LD themselves.
+    if (screen === 'polytechnic' || screen === 'department' || screen === 'guides') {
+      // Dedicated programmatic & guide screens sync title, canonical & structured JSON-LD themselves.
       return;
     }
 
@@ -3768,6 +3807,31 @@ export default function App() {
     [],
   );
 
+  const handleNavigateGuidePath = useCallback((path: string) => {
+    const parsed = parseGuidesRoute(path);
+    if (parsed?.kind === 'hub') {
+      setActiveGuideArticle(null);
+      runViewTransition(() => setScreen('guides'));
+    } else if (parsed?.kind === 'article') {
+      setActiveGuideArticle(parsed.guide);
+      runViewTransition(() => setScreen('guides'));
+    } else {
+      setActiveGuideArticle(null);
+      setNotFoundPath(path);
+      runViewTransition(() => setScreen('not_found'));
+    }
+    if (typeof window !== 'undefined') {
+      if (window.location.pathname !== path) {
+        try {
+          window.history.pushState(null, '', path);
+        } catch {
+          // Ignore history restrictions in sandboxed environments
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, []);
+
   const handleCheckInstituteResultsFromLanding = useCallback(
     (instituteName: string) => {
       const cleanName = instituteName.trim();
@@ -4632,12 +4696,35 @@ export default function App() {
             initialTab={toolkitInitialTab}
             initialInstituteQuery={toolkitInstituteQuery}
             onBackToHome={handleCloseToolkit}
+            onOpenGuidePath={handleNavigateGuidePath}
             onStudyWithPeer={handleStudyWithPeerFromToolkit}
             onFlexCardExported={(inst) => {
               socketRef.current?.emit('championship:flex_share', {
                 institute: inst,
               });
             }}
+          />
+        </Suspense>
+      )}
+
+      {screen === 'guides' && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Loading BTEB Guides…"
+            />
+          }
+        >
+          <LazyBtebGuidesScreen
+            activeGuide={activeGuideArticle}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            lang={lang}
+            onToggleLang={toggleLang}
+            onNavigateGuidePath={handleNavigateGuidePath}
+            onOpenToolkitTab={handleOpenToolkit}
+            onBackToHome={handleCloseLegal}
           />
         </Suspense>
       )}

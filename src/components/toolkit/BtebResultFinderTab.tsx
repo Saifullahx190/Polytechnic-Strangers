@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Bookmark,
+  BookmarkCheck,
   Building2,
   CheckCircle2,
   Download,
@@ -12,7 +14,10 @@ import {
   Search,
   Share2,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
   Users,
+  X,
 } from 'lucide-react';
 import {
   BTEB_EXAMS,
@@ -25,6 +30,7 @@ import {
   normalizeReferredSubjects,
   parseBatchRollsInput,
   parseReferredSubjectBadge,
+  type BtebAutoLookupMatch,
   type BtebAutoLookupOutcome,
   type BtebBatchCheckOutcome,
   type BtebDatasetSummary,
@@ -35,6 +41,7 @@ import {
   type BtebResultStatus,
   type BtebSemester,
 } from '../../shared/btebResults';
+import { buildRollAcademicTimeline } from '../../shared/btebRollTimeline';
 import { decodeBtebSubjectCode } from '../../shared/btebSubjectCodes';
 import {
   SEMESTER_ORDINALS_BN,
@@ -43,8 +50,10 @@ import {
 import type { UiLanguage } from '../../shared/i18n';
 import {
   localVault,
+  type BtebFavoriteItem,
   type ToolkitResultLookupEntry,
 } from '../../utils/localVault';
+import { TabSyncClient } from '../../utils/tabSync';
 
 interface BtebResultFinderTabProps {
   lang: UiLanguage;
@@ -97,12 +106,28 @@ export function BtebResultFinderTab({
   const [recentLookups, setRecentLookups] = useState<
     ToolkitResultLookupEntry[]
   >([]);
+  const [favorites, setFavorites] = useState<BtebFavoriteItem[]>([]);
+  const tabSyncRef = useRef<TabSyncClient | null>(null);
 
   useEffect(() => {
     let active = true;
     void localVault.loadToolkitHistory().then((history) => {
       if (active && history.recentResults.length > 0) {
         setRecentLookups(history.recentResults);
+      }
+    });
+    void localVault.loadBtebFavorites().then((savedFavs) => {
+      if (active) {
+        setFavorites(savedFavs);
+      }
+    });
+    const sync = new TabSyncClient();
+    tabSyncRef.current = sync;
+    const unsubscribe = sync.subscribe((msg) => {
+      if (msg.type === 'bteb_favorites_updated') {
+        void localVault.loadBtebFavorites().then((savedFavs) => {
+          if (active) setFavorites(savedFavs);
+        });
       }
     });
     fetch('/api/bteb-results/datasets', { cache: 'no-cache' })
@@ -115,6 +140,9 @@ export function BtebResultFinderTab({
       .catch(() => {});
     return () => {
       active = false;
+      unsubscribe();
+      sync.dispose();
+      tabSyncRef.current = null;
     };
   }, []);
 
@@ -134,9 +162,12 @@ export function BtebResultFinderTab({
     return new Set(rawTokens).size > BTEB_MAX_BATCH_CHECK_ROLLS;
   }, [batchInput]);
 
-  const handleLookup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!isValidBtebRoll(normalizedRoll)) {
+  const executeRollLookup = async (
+    targetRoll: string,
+    forceAutoDetect = autoDetect,
+  ) => {
+    const clean = normalizeBtebRollInput(targetRoll);
+    if (!isValidBtebRoll(clean)) {
       setErrorMsg(
         lang === 'bn'
           ? 'সঠিক ৬-ডিজিটের বিটিইবি রোল নম্বর লিখো (যেমন: 654321)।'
@@ -149,8 +180,8 @@ export function BtebResultFinderTab({
     setErrorMsg(null);
     setManualMode(false);
     try {
-      if (autoDetect) {
-        const qs = new URLSearchParams({ roll: normalizedRoll });
+      if (forceAutoDetect) {
+        const qs = new URLSearchParams({ roll: clean });
         const res = await fetch(`/api/bteb-results/auto?${qs.toString()}`, {
           cache: 'no-store',
         });
@@ -167,7 +198,7 @@ export function BtebResultFinderTab({
           return;
         }
         const autoData = body as BtebAutoLookupOutcome;
-        setQueriedRoll(normalizedRoll);
+        setQueriedRoll(clean);
         setOutcome(null);
         setAutoOutcome(autoData);
         setSelectedAutoIdx(0);
@@ -176,7 +207,7 @@ export function BtebResultFinderTab({
           const top = autoData.matches[0];
           void localVault
             .appendToolkitResultHistory({
-              roll: normalizedRoll,
+              roll: clean,
               exam: top.dataset.exam,
               semester: top.dataset.semester,
               regulation: top.dataset.regulation,
@@ -191,7 +222,7 @@ export function BtebResultFinderTab({
         }
       } else {
         const qs = new URLSearchParams({
-          roll: normalizedRoll,
+          roll: clean,
           exam,
           semester: String(semester),
           regulation,
@@ -211,7 +242,7 @@ export function BtebResultFinderTab({
           );
           return;
         }
-        setQueriedRoll(normalizedRoll);
+        setQueriedRoll(clean);
         setAutoOutcome(null);
         setOutcome(body);
 
@@ -227,7 +258,7 @@ export function BtebResultFinderTab({
             : null;
         void localVault
           .appendToolkitResultHistory({
-            roll: normalizedRoll,
+            roll: clean,
             exam,
             semester,
             regulation,
@@ -248,9 +279,13 @@ export function BtebResultFinderTab({
     }
   };
 
-  const handleBatchLookup = async (e: React.FormEvent) => {
+  const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (parsedBatchRolls.length === 0) {
+    await executeRollLookup(normalizedRoll, autoDetect);
+  };
+
+  const executeBatchLookup = async (rolls: string[]) => {
+    if (rolls.length === 0) {
       setBatchError(
         lang === 'bn'
           ? 'কমপক্ষে একটি সঠিক ৬-ডিজিটের রোল নম্বর লিখো (কমা বা নতুন লাইনে)।'
@@ -268,9 +303,9 @@ export function BtebResultFinderTab({
         cache: 'no-store',
         body: JSON.stringify(
           autoDetect
-            ? { rolls: parsedBatchRolls, autoDetect: true }
+            ? { rolls, autoDetect: true }
             : {
-                rolls: parsedBatchRolls,
+                rolls,
                 autoDetect: false,
                 exam,
                 semester,
@@ -300,6 +335,11 @@ export function BtebResultFinderTab({
     } finally {
       setBatchSearching(false);
     }
+  };
+
+  const handleBatchLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeBatchLookup(parsedBatchRolls);
   };
 
   const parsedManualGpa = Number.parseFloat(manualGpa);
@@ -467,6 +507,120 @@ export function BtebResultFinderTab({
     }
   };
 
+  const rollTimeline = useMemo(() => {
+    if (manualMode) return null;
+    if (autoOutcome?.status === 'found' && autoOutcome.matches.length > 0) {
+      return buildRollAcademicTimeline(
+        queriedRoll || autoOutcome.matches[0].entry.roll,
+        autoOutcome.matches,
+      );
+    }
+    if (outcome?.status === 'found') {
+      const singleMatch: BtebAutoLookupMatch = {
+        dataset: outcome.dataset,
+        entry: outcome.entry,
+        instituteSnapshot: outcome.instituteSnapshot,
+      };
+      return buildRollAcademicTimeline(outcome.entry.roll, [singleMatch]);
+    }
+    return null;
+  }, [manualMode, autoOutcome, outcome, queriedRoll]);
+
+  const rollOrSquadFavorites = useMemo(
+    () => favorites.filter((f) => f.kind === 'roll' || f.kind === 'squad'),
+    [favorites],
+  );
+
+  const activeRollFavId = activeCardData && !activeCardData.isManual
+    ? `roll:${activeCardData.roll}`
+    : null;
+  const isActiveRollPinned = Boolean(
+    activeRollFavId && favorites.some((f) => f.id === activeRollFavId),
+  );
+
+  const activeSquadRolls = useMemo(
+    () => (batchOutcome ? batchOutcome.results.map((r) => r.roll) : []),
+    [batchOutcome],
+  );
+  const activeSquadFavId =
+    activeSquadRolls.length > 0
+      ? `squad:${[...activeSquadRolls].sort().join(',')}`
+      : null;
+  const isActiveSquadPinned = Boolean(
+    activeSquadFavId && favorites.some((f) => f.id === activeSquadFavId),
+  );
+
+  const handleTogglePinRoll = async () => {
+    if (!activeCardData || activeCardData.isManual || !activeRollFavId) return;
+    const { favorites: next, pinned } = await localVault.toggleBtebFavorite({
+      id: activeRollFavId,
+      kind: 'roll',
+      label: `Roll ${activeCardData.roll}`,
+      value: activeCardData.roll,
+      subtitle:
+        rollTimeline?.runningCgpa !== null && rollTimeline
+          ? `CGPA ${rollTimeline.runningCgpaFormatted} · ${activeCardData.instituteName ?? `Probidhan ${activeCardData.regulation}`}`
+          : activeCardData.instituteName ?? `Sem ${activeCardData.semester}`,
+    });
+    setFavorites(next);
+    tabSyncRef.current?.broadcastBtebFavoritesUpdated();
+    onCardExported(
+      pinned
+        ? lang === 'bn'
+          ? `রোল ${activeCardData.roll} ফেভারিটে পিন করা হয়েছে (অফলাইন ডিভাইসে)।`
+          : `Roll ${activeCardData.roll} pinned to Favorites on this device.`
+        : lang === 'bn'
+          ? `রোল ${activeCardData.roll} ফেভারিট থেকে সরানো হয়েছে।`
+          : `Roll ${activeCardData.roll} removed from Favorites.`,
+    );
+  };
+
+  const handleTogglePinSquad = async () => {
+    if (!activeSquadFavId || activeSquadRolls.length === 0) return;
+    const { favorites: next, pinned } = await localVault.toggleBtebFavorite({
+      id: activeSquadFavId,
+      kind: 'squad',
+      label:
+        lang === 'bn'
+          ? `স্কোয়াড (${activeSquadRolls.length} রোল)`
+          : `Squad (${activeSquadRolls.length} rolls)`,
+      value: activeSquadRolls.join(', '),
+      subtitle: activeSquadRolls.slice(0, 3).join(', '),
+    });
+    setFavorites(next);
+    tabSyncRef.current?.broadcastBtebFavoritesUpdated();
+    onCardExported(
+      pinned
+        ? lang === 'bn'
+          ? 'স্কোয়াড রোল লিস্ট ফেভারিটে পিন করা হয়েছে।'
+          : 'Squad roll list pinned to Favorites.'
+        : lang === 'bn'
+          ? 'স্কোয়াড রোল লিস্ট ফেভারিট থেকে সরানো হয়েছে।'
+          : 'Squad roll list removed from Favorites.',
+    );
+  };
+
+  const handleRemoveFavorite = async (id: string) => {
+    const next = await localVault.removeBtebFavorite(id);
+    setFavorites(next);
+    tabSyncRef.current?.broadcastBtebFavoritesUpdated();
+  };
+
+  const handleActivateFavorite = (fav: BtebFavoriteItem) => {
+    if (fav.kind === 'roll') {
+      setSubMode('single');
+      setAutoDetect(true);
+      setRollInput(fav.value);
+      void executeRollLookup(fav.value, true);
+    } else if (fav.kind === 'squad') {
+      const rolls = parseBatchRollsInput(fav.value);
+      setSubMode('batch');
+      setManualMode(false);
+      setBatchInput(fav.value);
+      void executeBatchLookup(rolls);
+    }
+  };
+
   const displaySemester = activeCardData?.semester ?? semester;
   const displayRegulation = activeCardData?.regulation ?? regulation;
   const displayExam = activeCardData?.exam ?? exam;
@@ -606,6 +760,47 @@ export function BtebResultFinderTab({
             />
           </button>
         </div>
+
+        {/* On-device IndexedDB Pinned Favorites Bar (Roll & Squad) */}
+        {rollOrSquadFavorites.length > 0 && (
+          <div
+            data-testid="bteb-pinned-favorites-bar"
+            className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] dark:bg-[#0b0e14] px-3 py-2.5 space-y-2"
+          >
+            <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5">
+              <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {lang === 'bn'
+                  ? 'পিন করা ফেভারিট (১-ট্যাপে আবার চেক করো)'
+                  : 'Pinned Favorites (1-tap re-check, stored on-device)'}
+              </span>
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {rollOrSquadFavorites.slice(0, 8).map((fav) => (
+                <div
+                  key={fav.id}
+                  className="inline-flex items-center rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#191e2a] overflow-hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleActivateFavorite(fav)}
+                    className="min-h-[34px] px-2.5 text-xs font-mono font-semibold tabular-nums text-zinc-800 dark:text-zinc-100 hover:text-emerald-600 dark:hover:text-emerald-400 inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span>{fav.kind === 'roll' ? fav.value : fav.label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Unpin ${fav.label}`}
+                    onClick={() => void handleRemoveFavorite(fav.id)}
+                    className="min-h-[34px] px-1.5 text-zinc-400 hover:text-rose-500 border-l border-zinc-200/80 dark:border-white/[0.06] cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {subMode === 'single' ? (
           <>
@@ -1016,10 +1211,35 @@ export function BtebResultFinderTab({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    data-testid="pin-squad-favorite-btn"
+                    onClick={() => void handleTogglePinSquad()}
+                    className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                      isActiveSquadPinned
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'border-zinc-200 dark:border-white/[0.1] bg-stone-50 dark:bg-[#191e2a] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/40'
+                    }`}
+                  >
+                    {isActiveSquadPinned ? (
+                      <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>
+                      {isActiveSquadPinned
+                        ? lang === 'bn'
+                          ? 'পিন করা'
+                          : 'Pinned'
+                        : lang === 'bn'
+                          ? 'পিন করো'
+                          : 'Pin Squad'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     disabled={exporting}
                     data-testid="export-squad-card-btn"
                     onClick={() => void handleExportSquadCard(false)}
-                    className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                    className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>
@@ -1375,6 +1595,34 @@ export function BtebResultFinderTab({
               )}
 
               <div className="flex flex-wrap gap-2 pt-1">
+                {!activeCardData.isManual && (
+                  <button
+                    type="button"
+                    data-testid="pin-roll-favorite-btn"
+                    onClick={() => void handleTogglePinRoll()}
+                    className={`min-h-[44px] px-3.5 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                      isActiveRollPinned
+                        ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                        : 'border-white/[0.12] bg-[#191e2a] hover:bg-zinc-800 text-zinc-100'
+                    }`}
+                  >
+                    {isActiveRollPinned ? (
+                      <BookmarkCheck className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <Bookmark className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>
+                      {isActiveRollPinned
+                        ? lang === 'bn'
+                          ? 'পিন করা'
+                          : 'Pinned'
+                        : lang === 'bn'
+                          ? 'ফেভারিটে পিন'
+                          : 'Pin to Favorites'}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={exporting}
@@ -1404,47 +1652,284 @@ export function BtebResultFinderTab({
               </div>
             </div>
 
-            {/* Seamless 1-Tap Zero-Shame Bridge to Referred Rescue & Pass Engine */}
-            {activeCardData.status === 'REFERRED' && onLaunchPassRescue && (
+            {/* Complete Multi-Semester Academic Progress Timeline & Pending/Cleared Referred Tracker */}
+            {rollTimeline && rollTimeline.semesters.length > 0 && (
               <div
-                data-testid="referred-rescue-cta-card"
-                className="rounded-2xl border border-emerald-500/35 bg-emerald-50/90 dark:bg-emerald-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                data-testid="bteb-roll-academic-timeline"
+                className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-4 sm:p-5 space-y-4"
               >
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <HeartHandshake
-                    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                    aria-hidden="true"
-                  />
-                  <div className="space-y-0.5 min-w-0">
-                    <p className="text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">
                       {lang === 'bn'
-                        ? 'টেনশন নেই — স্মার্ট প্ল্যানে সহজেই পাস করবে'
-                        : 'No stress — turn this around with a calm 25-min daily plan'}
+                        ? 'একাডেমিক প্রোগ্রেস টাইমলাইন (১ম → ৮ম সেমিস্টার)'
+                        : 'Academic Progress Timeline (1st → 8th Sem)'}
+                    </h3>
+                    <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      Roll {rollTimeline.roll} · Probidhan {rollTimeline.probidhan} ·{' '}
+                      {rollTimeline.semesters.length}{' '}
+                      {lang === 'bn' ? 'টি সেমিস্টার রেকর্ড' : 'semester record'}
+                      {rollTimeline.semesters.length === 1 || lang === 'bn'
+                        ? ''
+                        : 's'}
                     </p>
-                    <p className="text-[11px] sm:text-xs text-emerald-800/90 dark:text-emerald-300/85">
-                      {lang === 'bn'
-                        ? 'তোমার রেফার্ড কোডগুলো অটো-সিলেক্ট করে SM-2 ফ্ল্যাশকার্ড ও ৪০% পাস-মার্ক স্ট্র্যাটেজি খুলে যাবে।'
-                        : 'Pre-loads your referred subjects into SM-2 flashcards, 40% pass-mark strategist & 14-day checklist.'}
+                  </div>
+                  {rollTimeline.trendDelta !== null && (
+                    <span
+                      className={`inline-flex items-center gap-1 font-mono text-xs font-bold tabular-nums ${
+                        rollTimeline.trendDelta >= 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {rollTimeline.trendDelta >= 0 ? (
+                        <TrendingUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <TrendingDown className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {rollTimeline.trendDelta >= 0 ? '+' : ''}
+                        {rollTimeline.trendDelta.toFixed(2)}
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Live Running CGPA & Summary KPI Row */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50 dark:bg-[#0b0e14] p-3">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {lang === 'bn' ? 'চলমান সিজিপিএ' : 'Running CGPA'}
+                    </p>
+                    <p
+                      data-testid="timeline-running-cgpa"
+                      className="font-mono text-lg sm:text-xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 mt-0.5"
+                    >
+                      {rollTimeline.runningCgpaFormatted}
+                    </p>
+                    <p className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {rollTimeline.gradeInfo.letter} · {rollTimeline.coveredWeightPct}% wt
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50 dark:bg-[#0b0e14] p-3">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {lang === 'bn' ? 'পাস সেমিস্টার' : 'Passed Semesters'}
+                    </p>
+                    <p className="font-mono text-lg sm:text-xl font-extrabold tabular-nums text-zinc-900 dark:text-zinc-50 mt-0.5">
+                      {rollTimeline.passedSemestersCount}
+                    </p>
+                    <p className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {rollTimeline.bestSemester
+                        ? `Best ${rollTimeline.bestSemester.gpa.toFixed(2)} (${rollTimeline.bestSemester.semester}S)`
+                        : '—'}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50 dark:bg-[#0b0e14] p-3">
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      {lang === 'bn' ? 'পেন্ডিং রেফার্ড' : 'Pending Referred'}
+                    </p>
+                    <p
+                      data-testid="timeline-pending-referred-count"
+                      className={`font-mono text-lg sm:text-xl font-extrabold tabular-nums mt-0.5 ${
+                        rollTimeline.pendingReferred.length === 0
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {rollTimeline.pendingReferred.length}
+                    </p>
+                    <p className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      {rollTimeline.clearedReferred.length > 0
+                        ? `${rollTimeline.clearedReferred.length} cleared`
+                        : rollTimeline.pendingReferred.length === 0
+                          ? lang === 'bn'
+                            ? 'সব ক্লিয়ার'
+                            : 'All Clear'
+                          : lang === 'bn'
+                            ? 'বাকি আছে'
+                            : 'Active'}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  data-testid="launch-pass-rescue-btn"
-                  onClick={() =>
-                    onLaunchPassRescue(activeCardData.referredSubjects)
-                  }
-                  className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
-                >
-                  <span>
-                    {lang === 'bn'
-                      ? '১৪ দিনের পাস রেসকিউ প্ল্যান বানাও'
-                      : 'Build 14-Day Pass Rescue Plan'}
-                  </span>
-                  <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-                </button>
+
+                {/* Chronological 1st -> 8th Semester Timeline Rows */}
+                <ol className="divide-y divide-zinc-200/70 dark:divide-white/[0.06] border-t border-zinc-200/70 dark:border-white/[0.06]">
+                  {rollTimeline.semesters.map((rec) => {
+                    const matchIdx =
+                      autoOutcome?.status === 'found'
+                        ? autoOutcome.matches.findIndex(
+                            (m) =>
+                              m.dataset.semester === rec.semester &&
+                              m.dataset.uploadedAt === rec.uploadedAt,
+                          )
+                        : -1;
+                    const isSelected =
+                      matchIdx >= 0 && matchIdx === selectedAutoIdx;
+                    const rowSemLabel =
+                      lang === 'bn'
+                        ? `${SEMESTER_ORDINALS_BN[rec.semester - 1]} সেমিস্টার`
+                        : `${SEMESTER_ORDINALS_EN[rec.semester - 1]} Sem`;
+
+                    return (
+                      <li key={`${rec.semester}-${rec.source}`} className="py-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                              {matchIdx >= 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedAutoIdx(matchIdx)}
+                                  className={`text-xs sm:text-sm font-semibold cursor-pointer hover:underline ${
+                                    isSelected
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-zinc-900 dark:text-zinc-100'
+                                  }`}
+                                >
+                                  {rowSemLabel}
+                                </button>
+                              ) : (
+                                <span className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                                  {rowSemLabel}
+                                </span>
+                              )}
+                              <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                                {rec.weightPct}% wt
+                                {rec.examYear ? ` · ${rec.examYear}` : ''}
+                                {rec.clearedPreviousReferral
+                                  ? lang === 'bn'
+                                    ? ' · রেফার্ড ক্লিয়ার্ড'
+                                    : ' · Cleared'
+                                  : ''}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="shrink-0 text-right font-mono tabular-nums">
+                            {rec.status === 'PASSED' ? (
+                              <span className="text-xs sm:text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                                {rec.gpa !== null ? rec.gpa.toFixed(2) : 'PASS'}
+                              </span>
+                            ) : (
+                              <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                                {rec.referredSubjects.length}{' '}
+                                {lang === 'bn' ? 'রেফার্ড' : 'Ref'}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+
+                {/* Pending & Cleared Referred Subject Tracker */}
+                {rollTimeline.allTrackedReferred.length > 0 && (
+                  <div
+                    data-testid="bteb-referred-tracker"
+                    className="pt-3 border-t border-zinc-200/80 dark:border-white/[0.08] space-y-2"
+                  >
+                    <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                      {lang === 'bn'
+                        ? 'রেফার্ড সাবজেক্ট ট্র্যাকার (পেন্ডিং বনাম ক্লিয়ার্ড)'
+                        : 'Referred Subject Tracker (Pending vs. Cleared)'}
+                    </p>
+                    <div className="space-y-1.5">
+                      {rollTimeline.allTrackedReferred.map((item) => (
+                        <div
+                          key={`${item.semester}-${item.code}`}
+                          className={`rounded-xl border px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            item.status === 'cleared'
+                              ? 'border-emerald-500/25 bg-emerald-500/[0.05] text-zinc-600 dark:text-zinc-300'
+                              : 'border-amber-500/30 bg-amber-500/[0.06] text-zinc-800 dark:text-zinc-100'
+                          }`}
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span
+                              className={`font-mono font-bold tabular-nums shrink-0 ${
+                                item.status === 'cleared' ? 'line-through opacity-75' : ''
+                              }`}
+                            >
+                              {item.code}
+                              {item.tags.length > 0 ? `(${item.tags.join(',')})` : ''}
+                            </span>
+                            <span
+                              className={`truncate ${
+                                item.status === 'cleared' ? 'line-through opacity-75' : 'font-medium'
+                              }`}
+                            >
+                              {lang === 'bn' && item.subjectNameBn
+                                ? `${item.subjectName} (${item.subjectNameBn})`
+                                : item.subjectName}
+                            </span>
+                          </div>
+                          <span
+                            className={`font-mono text-[11px] font-bold shrink-0 ${
+                              item.status === 'cleared'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {item.status === 'cleared'
+                              ? `Cleared${typeof item.clearedGpa === 'number' ? ` · ${item.clearedGpa.toFixed(2)}` : ''}`
+                              : `Pending · ${item.semester}S`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
+
+            {/* Seamless 1-Tap Zero-Shame Bridge to Referred Rescue & Pass Engine */}
+            {(activeCardData.status === 'REFERRED' ||
+              (rollTimeline && rollTimeline.pendingReferred.length > 0)) &&
+              onLaunchPassRescue && (
+                <div
+                  data-testid="referred-rescue-cta-card"
+                  className="rounded-2xl border border-emerald-500/35 bg-emerald-50/90 dark:bg-emerald-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <HeartHandshake
+                      className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                        {lang === 'bn'
+                          ? 'টেনশন নেই — স্মার্ট প্ল্যানে সহজেই পাস করবে'
+                          : 'No stress — turn this around with a calm 25-min daily plan'}
+                      </p>
+                      <p className="text-[11px] sm:text-xs text-emerald-800/90 dark:text-emerald-300/85">
+                        {lang === 'bn'
+                          ? 'তোমার রেফার্ড কোডগুলো অটো-সিলেক্ট করে SM-2 ফ্ল্যাশকার্ড ও ৪০% পাস-মার্ক স্ট্র্যাটেজি খুলে যাবে।'
+                          : 'Pre-loads your referred subjects into SM-2 flashcards, 40% pass-mark strategist & 14-day checklist.'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="launch-pass-rescue-btn"
+                    onClick={() => {
+                      const pendingCodes =
+                        rollTimeline && rollTimeline.pendingReferred.length > 0
+                          ? rollTimeline.pendingReferred.map((r) => r.raw)
+                          : activeCardData.referredSubjects;
+                      onLaunchPassRescue(pendingCodes);
+                    }}
+                    className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                  >
+                    <span>
+                      {lang === 'bn'
+                        ? '১৪ দিনের পাস রেসকিউ প্ল্যান বানাও'
+                        : 'Build 14-Day Pass Rescue Plan'}
+                    </span>
+                    <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
           </div>
         ) : noSheetsUploaded ? (
           <div

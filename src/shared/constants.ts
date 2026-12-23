@@ -200,4 +200,5 @@ export type AppScreen =
   | 'legal'
   | 'polytechnic'
   | 'department'
+  | 'guides'
   | 'not_found';

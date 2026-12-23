@@ -56,6 +56,7 @@ import { BtebResultFinderTab } from './toolkit/BtebResultFinderTab';
 import { BtebCalculatorsTab } from './toolkit/BtebCalculatorsTab';
 import { BtebFunToolsTab } from './toolkit/BtebFunToolsTab';
 import { BtebEducationalGuide } from './toolkit/BtebEducationalGuide';
+import { ToolSeoGuideAccordion } from './toolkit/ToolSeoGuideAccordion';
 import { CareerCompassCard } from './toolkit/CareerCompassCard';
 import { AdSlot } from './AdSlot';
 import { SponsorFooterStrip } from './SponsorFooterStrip';
@@ -70,6 +71,9 @@ const LazyBtebNoticesTab = lazy(() => import('./toolkit/BtebNoticesTab'));
 const LazyBtebInstituteResultsTab = lazy(
   () => import('./toolkit/BtebInstituteResultsTab'),
 );
+const LazyBtebPointResultsTab = lazy(
+  () => import('./toolkit/BtebPointResultsTab'),
+);
 const LazyBtebFormFillupFeeTab = lazy(
   () => import('./toolkit/BtebFormFillupFeeTab'),
 );
@@ -79,6 +83,7 @@ const LazyBtebPassRescueTab = lazy(
 
 export type ToolkitTab =
   | 'results'
+  | 'point-results'
   | 'rescue'
   | 'institutes'
   | 'cgpa'
@@ -100,6 +105,7 @@ interface BtebToolkitScreenProps {
   initialTab?: ToolkitTab;
   initialInstituteQuery?: string;
   onBackToHome: () => void;
+  onOpenGuidePath?: (path: string) => void;
   onFlexCardExported?: (institute?: string) => void;
   onStudyWithPeer?: (department: Department, topicHint?: string) => void;
 }
@@ -127,6 +133,7 @@ export function BtebToolkitScreen({
   initialTab = 'cgpa',
   initialInstituteQuery,
   onBackToHome,
+  onOpenGuidePath,
   onFlexCardExported,
   onStudyWithPeer,
 }: BtebToolkitScreenProps) {
@@ -482,6 +489,17 @@ export function BtebToolkitScreen({
                 {s.toolkitSubtitle}
               </p>
             </div>
+            {onOpenGuidePath && (
+              <button
+                type="button"
+                data-testid="toolkit-open-guides-btn"
+                onClick={() => onOpenGuidePath('/guides')}
+                className="self-start sm:self-end min-h-[40px] px-3.5 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white dark:bg-[#12161f] hover:border-emerald-500/45 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>{lang === 'bn' ? 'বিটিইবি গাইডস' : 'BTEB Guides'}</span>
+              </button>
+            )}
           </div>
 
           {/* 9-Tab Studio Segmented Strip (scroll-clean no-scrollbar on mobile) */}
@@ -497,6 +515,12 @@ export function BtebToolkitScreen({
                   testId: 'toolkit-tab-results',
                   icon: FileSearch,
                   label: lang === 'bn' ? 'বিটিইবি রেজাল্ট' : 'BTEB Result',
+                },
+                {
+                  id: 'point-results' as const,
+                  testId: 'toolkit-tab-point-results',
+                  icon: Award,
+                  label: lang === 'bn' ? 'পয়েন্ট রেজাল্ট' : 'Point Results',
                 },
                 {
                   id: 'rescue' as const,
@@ -606,6 +630,23 @@ export function BtebToolkitScreen({
               }
             }}
           />
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 0A: LAZY POINT RESULTS / GPA MERIT DISTRIBUTION EXPLORER     */}
+        {/* ================================================================ */}
+        {activeTab === 'point-results' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'জিপিএ পয়েন্ট ও মেরিট ডিস্ট্রিবিউশন লোড হচ্ছে…'
+                  : 'Loading GPA Point & Merit Distribution…'}
+              </div>
+            }
+          >
+            <LazyBtebPointResultsTab lang={lang} />
+          </Suspense>
         )}
 
         {/* ================================================================ */}
@@ -1566,6 +1607,20 @@ export function BtebToolkitScreen({
             lang={lang}
             defaultDepartment={defaultDepartment}
             onCardExported={(msg) => setExportFeedback(msg)}
+          />
+        )}
+
+        {/* Concise Collapsible Bilingual Tool SEO Guide + FAQ Accordion */}
+        {(activeTab === 'results' ||
+          activeTab === 'point-results' ||
+          activeTab === 'institutes' ||
+          activeTab === 'cgpa' ||
+          activeTab === 'booklist' ||
+          activeTab === 'fee') && (
+          <ToolSeoGuideAccordion
+            toolKey={activeTab}
+            lang={lang}
+            onOpenGuidePath={onOpenGuidePath}
           />
         )}
 

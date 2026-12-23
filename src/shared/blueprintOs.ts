@@ -13,6 +13,7 @@ export type BlueprintScreen =
   | 'contact'
   | 'polytechnic'
   | 'department'
+  | 'guides'
   | 'not_found';
 
 export type CommandActionId =

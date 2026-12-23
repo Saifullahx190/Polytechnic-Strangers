@@ -17,6 +17,7 @@ import {
   resolveSeoRouteMeta,
   serializeSafeJsonLd,
 } from './seoRoutes.ts';
+import { BTEB_GUIDES } from './btebGuides.ts';
 import {
   ASSETS_IMMUTABLE_CACHE_CONTROL,
   HTML_REVALIDATE_CACHE_CONTROL,
@@ -186,9 +187,13 @@ test('buildSitemapXml emits valid XML covering all core, 127+ Polytechnic, and 8
   const health = getSeoSitemapHealthSummary(origin);
 
   const expectedTotal =
-    SEO_ROUTES.length + POLYTECHNIC_SEO_PAGES.length + DEPARTMENT_SEO_PAGES.length;
+    SEO_ROUTES.length +
+    POLYTECHNIC_SEO_PAGES.length +
+    DEPARTMENT_SEO_PAGES.length +
+    BTEB_GUIDES.length;
   assert.equal(health.totalUrls, expectedTotal);
-  assert.ok(expectedTotal > 140);
+  assert.equal(health.guidesCount, BTEB_GUIDES.length);
+  assert.ok(expectedTotal > 145);
 
   assert.ok(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
   assert.ok(xml.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'));

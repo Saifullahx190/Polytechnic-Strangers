@@ -125,6 +125,11 @@ import {
 import { DailyPollStore } from './src/shared/dailyPoll.ts';
 import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
+  BTEB_MAX_POINT_PAGE_SIZE,
+  computePointDistributionAndPage,
+  parseGpaPointTierFilter,
+} from './src/shared/btebPointResults.ts';
+import {
   BTEB_MAX_BATCH_CHECK_ROLLS,
   BTEB_MAX_INSTITUTE_PAGE_SIZE,
   BtebBatchUploadManager,
@@ -5820,6 +5825,78 @@ async function startServer() {
 
     res.setHeader('Cache-Control', 'no-cache');
     res.json(pageResult);
+  });
+
+  // Point Results / GPA Merit Distribution Explorer (zero-PII, strictly max 100 rolls/page, IP rate-limited)
+  app.get('/api/bteb-results/point-results', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(btebResultApiLimiter, clientIp)) {
+      res.setHeader('Retry-After', '15');
+      res.status(429).json({
+        error: 'Too many requests. Please wait a few seconds and try again.',
+      });
+      return;
+    }
+
+    const datasets = btebResultStore.listDatasetSummaries();
+    const requestedId =
+      typeof req.query.datasetId === 'string' ? req.query.datasetId.trim() : '';
+    const targetId = requestedId || datasets[0]?.id || '';
+
+    if (!targetId) {
+      res.setHeader('Cache-Control', 'public, max-age=30');
+      res.json({ datasets, result: null });
+      return;
+    }
+
+    if (!isValidDatasetId(targetId)) {
+      res.status(400).json({ error: 'Invalid dataset ID.' });
+      return;
+    }
+
+    const compact = btebResultStore.getCompactDataset(targetId);
+    if (!compact) {
+      res.status(404).json({ error: 'Selected BTEB result sheet was not found.' });
+      return;
+    }
+
+    let instituteIndex: number | null = null;
+    const rawInstIdx =
+      typeof req.query.instIdx === 'string' ? req.query.instIdx.trim() : '';
+    if (rawInstIdx !== '' && rawInstIdx !== 'all') {
+      if (!/^\d{1,4}$/.test(rawInstIdx)) {
+        res.status(400).json({ error: 'Invalid institute index.' });
+        return;
+      }
+      instituteIndex = Number.parseInt(rawInstIdx, 10);
+    }
+
+    const tier = parseGpaPointTierFilter(req.query.tier);
+    const rawPage =
+      typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const rawPageSize =
+      typeof req.query.pageSize === 'string'
+        ? Number.parseInt(req.query.pageSize, 10)
+        : 50;
+    const safePageSize = Math.max(
+      1,
+      Math.min(
+        BTEB_MAX_POINT_PAGE_SIZE,
+        Number.isFinite(rawPageSize) ? rawPageSize : 50,
+      ),
+    );
+    const rollQuery = typeof req.query.q === 'string' ? req.query.q : '';
+
+    const result = computePointDistributionAndPage(compact, {
+      instituteIndex,
+      tier,
+      page: Number.isFinite(rawPage) ? rawPage : 1,
+      pageSize: safePageSize,
+      rollQuery,
+    });
+
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json({ datasets, result });
   });
 
   // Public BTEB Exam Routine & Official Notice Board (zero PII, SWR cached + weak ETag)

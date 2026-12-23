@@ -9,6 +9,11 @@
  */
 
 import {
+  BTEB_GUIDES,
+  parseGuidesRoute,
+  type BtebGuideArticle,
+} from './btebGuides.ts';
+import {
   DEPARTMENT_SEO_PAGES,
   POLYTECHNIC_SEO_PAGES,
   parseProgrammaticRoute,
@@ -20,6 +25,7 @@ export const DEFAULT_SITE_ORIGIN = 'https://polytechnicstrangers.bd';
 
 export type ToolkitRouteTabId =
   | 'results'
+  | 'point-results'
   | 'rescue'
   | 'institutes'
   | 'cgpa'
@@ -60,6 +66,7 @@ export interface SeoRouteDefinition {
 export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
   Record<
     | '/bteb-result'
+    | '/point-results'
     | '/institute-results'
     | '/cgpa-calculator'
     | '/bteb-booklist'
@@ -69,6 +76,7 @@ export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
   >
 > = {
   '/bteb-result': 'results',
+  '/point-results': 'point-results',
   '/institute-results': 'institutes',
   '/cgpa-calculator': 'cgpa',
   '/bteb-booklist': 'booklist',
@@ -78,6 +86,7 @@ export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
 
 export const TOOLKIT_TAB_TO_SEO_PATH: Readonly<Record<ToolkitRouteTabId, string>> = {
   results: '/bteb-result',
+  'point-results': '/point-results',
   rescue: '/toolkit',
   institutes: '/institute-results',
   cgpa: '/cgpa-calculator',
@@ -220,6 +229,64 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
         question: 'Can I share my institute pass rate summary on Facebook or Messenger?',
         answer:
           'Yes. Tap Export Institute Summary PNG to generate a crisp 9:16 dark-blueprint graphic showing your institute’s pass count, referred count, and pass percentage.',
+      },
+    ],
+  },
+  {
+    path: '/point-results',
+    toolkitTab: 'point-results',
+    title:
+      'BTEB Point Results & GPA Merit Distribution Explorer (4.00, 3.75+, 3.50+) | Polytechnic Strangers',
+    description:
+      'Explore BTEB Diploma GPA merit tiers (4.00 Perfect A+, 3.75–3.99 A, 3.50–3.74 A-, 3.00–3.49 B) nationally or by Polytechnic institute with live distribution charts and paginated merit roll lists.',
+    keywords:
+      'BTEB Point Result, BTEB GPA 4.00 List, Polytechnic Merit Distribution, BTEB Result Point Finder Bangladesh, বিটিইবি পয়েন্ট রেজাল্ট',
+    ogTitle: 'BTEB Point Results & GPA Merit Distribution Explorer',
+    ogDescription:
+      'Filter any published BTEB Diploma sheet by GPA point tier (4.00 Perfect to <3.00) nationally or by Polytechnic campus with instant zero-PII merit tables.',
+    priority: '0.92',
+    changefreq: 'daily',
+    appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Point Results & GPA Merit Distribution',
+    headingBn: 'বিটিইবি পয়েন্ট রেজাল্ট ও জিপিএ মেরিট ডিস্ট্রিবিউশন',
+    overviewBn:
+      'যেকোনো প্রকাশিত বিটিইবি রেজাল্ট শিটে জাতীয় বা নির্দিষ্ট পলিটেকনিক অনুযায়ী ৪.০০ পারফেক্ট থেকে শুরু করে সব জিপিএ গ্রেড টিয়ারের পরিসংখ্যান ও রোল তালিকা দেখুন।',
+    faqs: [
+      {
+        question: 'How does BTEB Point Results filter GPA tiers?',
+        answer:
+          'Select any published semester sheet (nationally or by Polytechnic institute) and filter rolls across 5 tiers: 4.00 Perfect, 3.75–3.99, 3.50–3.74, 3.00–3.49, and below 3.00.',
+      },
+      {
+        question: 'Are Point Result tables sorted by merit GPA?',
+        answer:
+          'Yes. Matching passed rolls are ordered by highest GPA first (then roll ascending) in fast paginated views capped at 100 rolls per page.',
+      },
+    ],
+  },
+  {
+    path: '/guides',
+    title:
+      'BTEB Polytechnic Student Guides Hub — Probidhan 2022, Referred Rules & DUET Prep | Polytechnic Strangers',
+    description:
+      'Authoritative bilingual (English & বাংলা) BTEB Diploma guides covering Probidhan 2022/2016 CGPA weights, Referred (T)/(P) retake rules, TC/TF/PC/PF 40% pass marks, DUET admission & form fill-up checklists.',
+    keywords:
+      'BTEB Student Guides, Probidhan 2022 CGPA Rules, BTEB Referred Rules, TC TF PC PF Pass Marks, DUET Admission Guide Polytechnic, বিটিইবি গাইড বাংলা',
+    ogTitle: 'BTEB Polytechnic Student Guides Hub (EN / বাংলা)',
+    ogDescription:
+      'Read clear, accurate bilingual guides on BTEB CGPA formulas, Referred subject rules, 40% pass-mark breakdowns, DUET admission, and board exam form fill-up.',
+    priority: '0.90',
+    changefreq: 'weekly',
+    appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Student Guides Hub (English & বাংলা)',
+    headingBn: 'বিটিইবি পলিটেকনিক শিক্ষার্থী গাইড হাব',
+    overviewBn:
+      'প্রবিধান ২০২২ সিজিপিএ সূত্র, রেফার্ড সাবজেক্ট নিয়ম, TC/TF/PC/PF ৪০% পাস মার্ক, ডুয়েট ভর্তি প্রস্তুতি ও বোর্ড ফর্ম ফিলাপের নির্ভরযোগ্য বাংলা-ইংরেজি গাইড।',
+    faqs: [
+      {
+        question: 'What topics are covered in the BTEB Student Guides Hub?',
+        answer:
+          'Our bilingual guides explain Probidhan 2022/2016 CGPA weights, Referred (T)/(P) retake policies, TC/TF/PC/PF 40% pass rules, DUET admission preparation, and board exam form fill-up checklists.',
       },
     ],
   },
@@ -467,6 +534,10 @@ export function isKnownAppRoute(rawPathname: string): boolean {
   ) {
     return true;
   }
+  const guidesRoute = parseGuidesRoute(normalized);
+  if (guidesRoute) {
+    return guidesRoute.kind === 'hub' || guidesRoute.kind === 'article';
+  }
   const prog = parseProgrammaticRoute(normalized);
   if (prog) {
     return prog.kind === 'polytechnic' || prog.kind === 'department';
@@ -582,12 +653,129 @@ function buildDepartmentRouteDef(page: DepartmentSeoPage): SeoRouteDefinition {
   };
 }
 
+function buildGuideArticleRouteDef(guide: BtebGuideArticle): SeoRouteDefinition {
+  return {
+    path: guide.path,
+    title: `${guide.titleEn} | Polytechnic Strangers`,
+    description: guide.summaryEn,
+    keywords: guide.keywords,
+    ogTitle: guide.titleEn,
+    ogDescription: guide.summaryEn,
+    priority: '0.88',
+    changefreq: 'monthly',
+    appCategory: 'EducationalApplication',
+    headingEn: guide.titleEn,
+    headingBn: guide.titleBn,
+    overviewBn: guide.summaryBn,
+    faqs: guide.faqs.map((f) => ({
+      question: f.questionEn,
+      answer: f.answerEn,
+    })),
+  };
+}
+
 export function resolveSeoRouteMeta(
   rawPathname: string,
   siteOrigin?: string,
 ): ResolvedSeoMeta {
   const origin = normalizeSiteOrigin(siteOrigin);
   const normalized = normalizeRoutePath(rawPathname);
+
+  // 0. Guides article routes: /guides/:slug (Article + BreadcrumbList + FAQPage JSON-LD; real 404 on unknown slug)
+  const guidesRoute = parseGuidesRoute(normalized);
+  if (guidesRoute && guidesRoute.kind === 'article') {
+    const guide = guidesRoute.guide;
+    const route = buildGuideArticleRouteDef(guide);
+    const canonicalUrl = `${origin}${guide.path}`;
+    const breadcrumbs: SeoBreadcrumbItem[] = [
+      { name: 'Home', path: '/' },
+      { name: 'BTEB Guides', path: '/guides' },
+      { name: guide.titleEn, path: guide.path },
+    ];
+
+    const articleNode: Record<string, unknown> = {
+      '@type': 'Article',
+      headline: guide.titleEn,
+      alternativeHeadline: guide.titleBn,
+      description: guide.summaryEn,
+      url: canonicalUrl,
+      inLanguage: ['en', 'bn'],
+      datePublished: guide.publishedDate,
+      dateModified: guide.updatedDate,
+      author: {
+        '@type': 'Organization',
+        name: 'Polytechnic Strangers',
+        url: `${origin}/`,
+      },
+      publisher: {
+        '@type': 'Organization',
+        name: 'Polytechnic Strangers',
+        url: `${origin}/`,
+      },
+      mainEntityOfPage: {
+        '@type': 'WebPage',
+        '@id': canonicalUrl,
+      },
+    };
+
+    const graphNodes: Array<Record<string, unknown>> = [
+      articleNode,
+      buildBreadcrumbListNode(breadcrumbs, origin),
+    ];
+    if (route.faqs.length > 0) {
+      graphNodes.push({
+        '@type': 'FAQPage',
+        mainEntity: route.faqs.map((item) => ({
+          '@type': 'Question',
+          name: item.question,
+          acceptedAnswer: { '@type': 'Answer', text: item.answer },
+        })),
+      });
+    }
+
+    return {
+      route,
+      canonicalUrl,
+      httpStatus: 200,
+      robotsContent: 'index, follow',
+      breadcrumbs,
+      jsonLdObject: {
+        '@context': 'https://schema.org',
+        '@graph': graphNodes,
+      },
+      fallbackLinks: [
+        { label: 'All BTEB Guides', href: '/guides' },
+        { label: 'BTEB Result Finder', href: '/bteb-result' },
+        { label: 'BTEB Point Results', href: '/point-results' },
+        { label: 'BTEB CGPA Calculator', href: '/cgpa-calculator' },
+      ],
+    };
+  }
+
+  if (guidesRoute && guidesRoute.kind === 'not_found') {
+    const notFoundCanonical = `${origin}${normalized}`;
+    const breadcrumbs: SeoBreadcrumbItem[] = [
+      { name: 'Home', path: '/' },
+      { name: 'BTEB Guides', path: '/guides' },
+      { name: 'Not Found', path: normalized },
+    ];
+    return {
+      route: NOT_FOUND_ROUTE_DEF,
+      canonicalUrl: notFoundCanonical,
+      httpStatus: 404,
+      robotsContent: 'noindex, nofollow',
+      breadcrumbs,
+      jsonLdObject: {
+        '@context': 'https://schema.org',
+        '@graph': [buildBreadcrumbListNode(breadcrumbs, origin)],
+      },
+      fallbackLinks: [
+        { label: 'BTEB Guides Hub', href: '/guides' },
+        { label: 'Home', href: '/' },
+        { label: 'BTEB Result Finder', href: '/bteb-result' },
+      ],
+    };
+  }
 
   // 1. Programmatic routes: /polytechnic/:slug and /department/:slug
   const prog = parseProgrammaticRoute(normalized);
@@ -988,6 +1176,7 @@ export interface SeoSitemapHealthSummary {
   coreRoutesCount: number;
   polytechnicCount: number;
   departmentCount: number;
+  guidesCount: number;
   sitemapUrl: string;
   canonicalOrigin: string;
   schemasEnabled: readonly string[];
@@ -1000,16 +1189,19 @@ export function getSeoSitemapHealthSummary(
   const coreRoutesCount = SEO_ROUTES.length;
   const polytechnicCount = POLYTECHNIC_SEO_PAGES.length;
   const departmentCount = DEPARTMENT_SEO_PAGES.length;
+  const guidesCount = BTEB_GUIDES.length;
   return {
-    totalUrls: coreRoutesCount + polytechnicCount + departmentCount,
+    totalUrls: coreRoutesCount + polytechnicCount + departmentCount + guidesCount,
     coreRoutesCount,
     polytechnicCount,
     departmentCount,
+    guidesCount,
     sitemapUrl: `${origin}/sitemap.xml`,
     canonicalOrigin: origin,
     schemasEnabled: [
       'WebApplication',
       'EducationalOrganization',
+      'Article',
       'BreadcrumbList',
       'FAQPage',
     ],
@@ -1018,7 +1210,8 @@ export function getSeoSitemapHealthSummary(
 
 /**
  * Generates a valid, dynamic UTF-8 XML sitemap covering `/`, `/toolkit`,
- * all 6 dedicated BTEB SEO routes, all 4 legal pages, all 127+ `/polytechnic/:slug`
+ * all dedicated BTEB SEO routes (including `/point-results` & `/guides`),
+ * all `/guides/:slug` articles, all 4 legal pages, all 127+ `/polytechnic/:slug`
  * pages, and all 8 `/department/:slug` pages.
  */
 export function buildSitemapXml(
@@ -1040,6 +1233,11 @@ export function buildSitemapXml(
       path: r.path,
       changefreq: r.changefreq,
       priority: r.priority,
+    })),
+    ...BTEB_GUIDES.map((g) => ({
+      path: g.path,
+      changefreq: 'monthly' as const,
+      priority: '0.88',
     })),
     ...DEPARTMENT_SEO_PAGES.map((d) => ({
       path: d.path,

@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Bookmark,
+  BookmarkCheck,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -8,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  X,
 } from 'lucide-react';
 import {
   parseReferredSubjectBadge,
@@ -18,6 +21,8 @@ import {
 } from '../../shared/btebResults';
 import { BTEB_SUBJECT_CODE_MAP } from '../../shared/btebSubjectCodes';
 import type { UiLanguage } from '../../shared/i18n';
+import { localVault, type BtebFavoriteItem } from '../../utils/localVault';
+import { TabSyncClient } from '../../utils/tabSync';
 
 interface BtebInstituteResultsTabProps {
   lang: UiLanguage;
@@ -65,6 +70,32 @@ export function BtebInstituteResultsTab({
 
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [pinnedInstitutes, setPinnedInstitutes] = useState<BtebFavoriteItem[]>([]);
+  const tabSyncRef = useRef<TabSyncClient | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const refreshPinned = () =>
+      localVault.loadBtebFavorites().then((list) => {
+        if (active) {
+          setPinnedInstitutes(list.filter((item) => item.kind === 'institute'));
+        }
+      });
+    void refreshPinned();
+    const sync = new TabSyncClient();
+    tabSyncRef.current = sync;
+    const unsub = sync.subscribe((msg) => {
+      if (msg.type === 'bteb_favorites_updated') {
+        void refreshPinned();
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+      sync.dispose();
+      tabSyncRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const resolved = resolveInitialInstituteQuery(initialInstituteQuery);
@@ -228,6 +259,61 @@ export function BtebInstituteResultsTab({
       }
     } finally {
       setExporting(false);
+    }
+  };
+
+  const selectedInstituteFavId = selectedInstitute
+    ? `institute:${selectedInstitute.instituteCode || selectedInstitute.instituteName.toLowerCase()}`
+    : null;
+  const isSelectedInstitutePinned = Boolean(
+    selectedInstituteFavId &&
+      pinnedInstitutes.some((item) => item.id === selectedInstituteFavId),
+  );
+
+  const handleTogglePinInstitute = async () => {
+    if (!selectedInstitute || !selectedInstituteFavId) return;
+    const { favorites: next, pinned } = await localVault.toggleBtebFavorite({
+      id: selectedInstituteFavId,
+      kind: 'institute',
+      label: selectedInstitute.instituteCode
+        ? `${selectedInstitute.instituteCode} · ${selectedInstitute.instituteName}`
+        : selectedInstitute.instituteName,
+      value: selectedInstitute.instituteCode || selectedInstitute.instituteName,
+      subtitle: selectedInstitute.instituteName,
+    });
+    setPinnedInstitutes(next.filter((item) => item.kind === 'institute'));
+    tabSyncRef.current?.broadcastBtebFavoritesUpdated();
+    setExportNote(
+      pinned
+        ? lang === 'bn'
+          ? 'ইনস্টিটিউট ফেভারিটে পিন করা হয়েছে।'
+          : 'Institute pinned to Favorites on this device.'
+        : lang === 'bn'
+          ? 'ইনস্টিটিউট ফেভারিট থেকে সরানো হয়েছে।'
+          : 'Institute removed from Favorites.',
+    );
+  };
+
+  const handleRemovePinnedInstitute = async (id: string) => {
+    const next = await localVault.removeBtebFavorite(id);
+    setPinnedInstitutes(next.filter((item) => item.kind === 'institute'));
+    tabSyncRef.current?.broadcastBtebFavoritesUpdated();
+  };
+
+  const handleJumpPinnedInstitute = (fav: BtebFavoriteItem) => {
+    setInstituteSearch(fav.value);
+    if (analytics) {
+      const q = fav.value.toLowerCase();
+      const match = analytics.institutes.find(
+        (inst) =>
+          (inst.instituteCode && inst.instituteCode.toLowerCase() === q) ||
+          inst.instituteName.toLowerCase().includes(q) ||
+          inst.label.toLowerCase().includes(q),
+      );
+      if (match) {
+        setSelectedInstitute(match);
+        setPage(1);
+      }
     }
   };
 
@@ -417,6 +503,46 @@ export function BtebInstituteResultsTab({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
                 {/* Left Column: Searchable Institute Picker */}
                 <div className="lg:col-span-5 space-y-2.5">
+                  {pinnedInstitutes.length > 0 && (
+                    <div
+                      data-testid="pinned-institutes-strip"
+                      className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] dark:bg-[#0b0e14] p-2.5 space-y-1.5"
+                    >
+                      <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                        <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {lang === 'bn'
+                            ? 'পিন করা পলিটেকনিক'
+                            : 'Pinned Polytechnics'}
+                        </span>
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {pinnedInstitutes.slice(0, 6).map((fav) => (
+                          <div
+                            key={fav.id}
+                            className="inline-flex items-center rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] overflow-hidden max-w-full"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => handleJumpPinnedInstitute(fav)}
+                              className="min-h-[32px] px-2 text-[11px] font-medium text-zinc-800 dark:text-zinc-200 hover:text-emerald-600 dark:hover:text-emerald-400 truncate max-w-[180px] cursor-pointer"
+                            >
+                              {fav.subtitle || fav.label}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Unpin ${fav.label}`}
+                              onClick={() => void handleRemovePinnedInstitute(fav.id)}
+                              className="min-h-[32px] px-1.5 text-zinc-400 hover:text-rose-500 border-l border-zinc-200/80 dark:border-white/[0.06] cursor-pointer"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   <div className="relative">
                     <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
@@ -516,9 +642,34 @@ export function BtebInstituteResultsTab({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
+                            data-testid="pin-institute-favorite-btn"
+                            onClick={() => void handleTogglePinInstitute()}
+                            className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                              isSelectedInstitutePinned
+                                ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/40'
+                            }`}
+                          >
+                            {isSelectedInstitutePinned ? (
+                              <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Bookmark className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>
+                              {isSelectedInstitutePinned
+                                ? lang === 'bn'
+                                  ? 'পিন করা'
+                                  : 'Pinned'
+                                : lang === 'bn'
+                                  ? 'পিন করো'
+                                  : 'Pin'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
                             disabled={exporting}
                             onClick={() => void handleExportInstituteCard(false)}
-                            className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>

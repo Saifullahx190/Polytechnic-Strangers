@@ -52,6 +52,7 @@ export const VIBE_TAGS_FALLBACK_KEY = 'ps_vibe_tags_v1';
 export const CAREER_COMPASS_FALLBACK_KEY = 'ps_career_compass_v1';
 export const CUSTOM_ROUTINE_FALLBACK_KEY = 'ps_custom_exam_routine_v1';
 export const PASS_RESCUE_FALLBACK_KEY = 'ps_pass_rescue_v1';
+export const BTEB_FAVORITES_FALLBACK_KEY = 'ps_bteb_favorites_v1';
 
 const VAULT_KEY_FRIENDS = 'friends';
 const VAULT_KEY_SAVED_CHATS = 'saved_chats';
@@ -62,9 +63,22 @@ const VAULT_KEY_VIBE_TAGS = 'vibe_tags';
 const VAULT_KEY_CAREER_COMPASS = 'career_compass';
 const VAULT_KEY_CUSTOM_ROUTINE = 'custom_exam_routine';
 const VAULT_KEY_PASS_RESCUE = 'pass_rescue';
+const VAULT_KEY_BTEB_FAVORITES = 'bteb_favorites';
 const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
 
 export const MAX_TOOLKIT_RESULT_HISTORY = 10;
+export const MAX_BTEB_FAVORITES = 20;
+
+export type BtebFavoriteKind = 'roll' | 'squad' | 'institute';
+
+export interface BtebFavoriteItem {
+  id: string;
+  kind: BtebFavoriteKind;
+  label: string;
+  value: string;
+  subtitle?: string;
+  pinnedAt: number;
+}
 
 export interface DailySaveQuota {
   dateKey: string;
@@ -273,6 +287,56 @@ export function sanitizeToolkitHistory(raw: unknown): ToolkitHistoryData {
         ? obj.updatedAt
         : 0,
   };
+}
+
+export function sanitizeBtebFavorites(raw: unknown): BtebFavoriteItem[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: BtebFavoriteItem[] = [];
+  for (const item of raw) {
+    if (out.length >= MAX_BTEB_FAVORITES) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Partial<BtebFavoriteItem>;
+    if (
+      obj.kind !== 'roll' &&
+      obj.kind !== 'squad' &&
+      obj.kind !== 'institute'
+    ) {
+      continue;
+    }
+    const id =
+      typeof obj.id === 'string'
+        ? stripControlAndBidi(obj.id, false).trim().slice(0, 120)
+        : '';
+    const value =
+      typeof obj.value === 'string'
+        ? stripControlAndBidi(obj.value, false).trim().slice(0, 140)
+        : '';
+    const label =
+      typeof obj.label === 'string'
+        ? stripControlAndBidi(obj.label, false).trim().slice(0, 96)
+        : '';
+    if (!id || !value || !label || seen.has(id)) continue;
+    seen.add(id);
+    const subtitle =
+      typeof obj.subtitle === 'string'
+        ? stripControlAndBidi(obj.subtitle, false).trim().slice(0, 80) ||
+          undefined
+        : undefined;
+    out.push({
+      id,
+      kind: obj.kind,
+      label,
+      value,
+      subtitle,
+      pinnedAt:
+        typeof obj.pinnedAt === 'number' && Number.isFinite(obj.pinnedAt)
+          ? obj.pinnedAt
+          : Date.now(),
+    });
+  }
+  out.sort((a, b) => b.pinnedAt - a.pinnedAt);
+  return out;
 }
 
 function createIndexedDbBackend(factory: IDBFactory): AsyncKvBackend {
@@ -843,6 +907,51 @@ export class LocalVaultClient {
       false,
     );
     return clean;
+  }
+
+  async loadBtebFavorites(): Promise<BtebFavoriteItem[]> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_BTEB_FAVORITES,
+      BTEB_FAVORITES_FALLBACK_KEY,
+    );
+    return sanitizeBtebFavorites(raw);
+  }
+
+  async saveBtebFavorites(items: BtebFavoriteItem[]): Promise<BtebFavoriteItem[]> {
+    const clean = sanitizeBtebFavorites(items);
+    await this.writeValue(
+      VAULT_KEY_BTEB_FAVORITES,
+      BTEB_FAVORITES_FALLBACK_KEY,
+      clean,
+      false,
+    );
+    return clean;
+  }
+
+  async toggleBtebFavorite(
+    item: Omit<BtebFavoriteItem, 'pinnedAt'> & { pinnedAt?: number },
+  ): Promise<{ favorites: BtebFavoriteItem[]; pinned: boolean }> {
+    const existing = await this.loadBtebFavorites();
+    const alreadyPinned = existing.some((f) => f.id === item.id);
+    if (alreadyPinned) {
+      const next = await this.saveBtebFavorites(
+        existing.filter((f) => f.id !== item.id),
+      );
+      return { favorites: next, pinned: false };
+    }
+    const candidate: BtebFavoriteItem = {
+      ...item,
+      pinnedAt: item.pinnedAt ?? Date.now(),
+    };
+    const next = await this.saveBtebFavorites(
+      [candidate, ...existing].slice(0, MAX_BTEB_FAVORITES),
+    );
+    return { favorites: next, pinned: true };
+  }
+
+  async removeBtebFavorite(id: string): Promise<BtebFavoriteItem[]> {
+    const existing = await this.loadBtebFavorites();
+    return this.saveBtebFavorites(existing.filter((f) => f.id !== id));
   }
 }
 
