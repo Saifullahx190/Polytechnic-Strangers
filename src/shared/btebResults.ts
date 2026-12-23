@@ -65,6 +65,8 @@ export interface BtebCompactDatasetRecord {
   summary: BtebDatasetSummary;
   institutes: string[];
   entriesMap: Map<string, string>;
+  /** O(1) precomputed anonymized pass/referred totals indexed by instituteIdx */
+  instituteStats?: Map<number, { passed: number; referred: number }>;
 }
 
 export interface BtebParseResult {
@@ -101,11 +103,23 @@ export interface BtebBatchUploadRequest {
   commit: boolean;
 }
 
+export const BTEB_MAX_BATCH_CHECK_ROLLS = 10;
+
+export interface BtebInstituteSnapshot {
+  instituteCode?: string;
+  instituteName: string;
+  passedCount: number;
+  referredCount: number;
+  totalRolls: number;
+  passRatePct: number;
+}
+
 export type BtebLookupOutcome =
   | {
       status: 'found';
       entry: BtebRollEntry;
       dataset: BtebDatasetSummary;
+      instituteSnapshot?: BtebInstituteSnapshot;
       officialUrl: string;
     }
   | {
@@ -117,6 +131,48 @@ export type BtebLookupOutcome =
       status: 'sheet_not_uploaded';
       officialUrl: string;
     };
+
+export interface BtebAutoLookupMatch {
+  entry: BtebRollEntry;
+  dataset: BtebDatasetSummary;
+  instituteSnapshot?: BtebInstituteSnapshot;
+}
+
+export type BtebAutoLookupOutcome =
+  | {
+      status: 'found';
+      roll: string;
+      matches: BtebAutoLookupMatch[];
+      searchedSheetsCount: number;
+      officialUrl: string;
+    }
+  | {
+      status: 'not_found';
+      roll: string;
+      searchedSheetsCount: number;
+      officialUrl: string;
+    }
+  | {
+      status: 'no_sheets_uploaded';
+      roll: string;
+      searchedSheetsCount: 0;
+      officialUrl: string;
+    };
+
+export interface BtebBatchRollMatch {
+  roll: string;
+  status: 'PASSED' | 'REFERRED' | 'NOT_FOUND';
+  entry?: BtebRollEntry;
+  dataset?: BtebDatasetSummary;
+  instituteSnapshot?: BtebInstituteSnapshot;
+}
+
+export interface BtebBatchCheckOutcome {
+  mode: 'auto' | 'filtered';
+  searchedSheetsCount: number;
+  results: BtebBatchRollMatch[];
+  officialUrl: string;
+}
 
 export interface ReferredSubjectBadge {
   code: string;
@@ -155,6 +211,34 @@ export function normalizeBtebRollInput(raw: string): string {
 
 export function isValidBtebRoll(value: unknown): value is string {
   return typeof value === 'string' && /^\d{6}$/.test(value);
+}
+
+/**
+ * Extracts up to `maxRolls` (default 10) unique valid 6-digit BTEB roll numbers
+ * from comma, space, semicolon, or newline separated text (supports Bengali digits).
+ */
+export function parseBatchRollsInput(
+  raw: string,
+  maxRolls: number = BTEB_MAX_BATCH_CHECK_ROLLS,
+): string[] {
+  if (!raw || typeof raw !== 'string') return [];
+  const cap = Math.max(1, Math.min(maxRolls, BTEB_MAX_BATCH_CHECK_ROLLS));
+  let ascii = '';
+  for (const ch of raw.slice(0, 600)) {
+    ascii += BENGALI_DIGITS[ch] ?? ch;
+  }
+  const tokens = ascii.split(/[\s,;|\n\r]+/).filter(Boolean);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const token of tokens) {
+    const digits = token.replace(/\D/g, '');
+    if (/^\d{6}$/.test(digits) && !FORBIDDEN_KEYS.has(digits) && !seen.has(digits)) {
+      seen.add(digits);
+      out.push(digits);
+      if (out.length >= cap) break;
+    }
+  }
+  return out;
 }
 
 export function isValidBtebExam(value: unknown): value is BtebExam {
@@ -1398,6 +1482,69 @@ export class BtebResultStore {
     }
   }
 
+  private computeInstituteStats(
+    entriesMap: Map<string, string>,
+    institutesCount: number,
+  ): Map<number, { passed: number; referred: number }> {
+    const stats = new Map<number, { passed: number; referred: number }>();
+    if (institutesCount <= 0) return stats;
+
+    for (const encoded of entriesMap.values()) {
+      const parts = encoded.split('|');
+      const kind = parts[0];
+      const idxStr =
+        kind === 'M' ? parts[3] : kind === 'P' || kind === 'R' ? parts[2] : undefined;
+      if (!idxStr || !/^\d+$/.test(idxStr)) continue;
+      const instIdx = Number.parseInt(idxStr, 10);
+      if (instIdx < 0 || instIdx >= institutesCount) continue;
+
+      let bucket = stats.get(instIdx);
+      if (!bucket) {
+        bucket = { passed: 0, referred: 0 };
+        stats.set(instIdx, bucket);
+      }
+      if (kind === 'P' || kind === 'M') bucket.passed += 1;
+      else if (kind === 'R') bucket.referred += 1;
+    }
+    return stats;
+  }
+
+  private buildInstituteSnapshot(
+    dataset: BtebCompactDatasetRecord,
+    encoded: string,
+  ): BtebInstituteSnapshot | undefined {
+    if (dataset.institutes.length === 0) return undefined;
+    const parts = encoded.split('|');
+    const kind = parts[0];
+    const idxStr =
+      kind === 'M' ? parts[3] : kind === 'P' || kind === 'R' ? parts[2] : undefined;
+    if (!idxStr || !/^\d+$/.test(idxStr)) return undefined;
+    const instIdx = Number.parseInt(idxStr, 10);
+    if (instIdx < 0 || instIdx >= dataset.institutes.length) return undefined;
+
+    if (!dataset.instituteStats) {
+      dataset.instituteStats = this.computeInstituteStats(
+        dataset.entriesMap,
+        dataset.institutes.length,
+      );
+    }
+    const bucket = dataset.instituteStats.get(instIdx);
+    if (!bucket) return undefined;
+    const totalRolls = bucket.passed + bucket.referred;
+    if (totalRolls <= 0) return undefined;
+
+    const parsedInst = parseInstituteLabel(dataset.institutes[instIdx]);
+    const instituteName = parsedInst.name ?? dataset.institutes[instIdx];
+    return {
+      instituteCode: parsedInst.code,
+      instituteName,
+      passedCount: bucket.passed,
+      referredCount: bucket.referred,
+      totalRolls,
+      passRatePct: Math.round((bucket.passed / totalRolls) * 100),
+    };
+  }
+
   public hydrateFromJson(parsed: unknown): void {
     this.datasets.clear();
     if (!parsed || typeof parsed !== 'object') return;
@@ -1517,6 +1664,7 @@ export class BtebResultStore {
         summary,
         institutes,
         entriesMap,
+        instituteStats: this.computeInstituteStats(entriesMap, institutes.length),
       });
     }
   }
@@ -1581,10 +1729,15 @@ export class BtebResultStore {
 
     this.evictOldestIfFull(id);
 
+    const clonedInstitutes = [...params.institutes];
     this.datasets.set(id, {
       summary,
-      institutes: [...params.institutes],
+      institutes: clonedInstitutes,
       entriesMap: params.entriesMap,
+      instituteStats: this.computeInstituteStats(
+        params.entriesMap,
+        clonedInstitutes.length,
+      ),
     });
 
     return this.cloneSummary(summary);
@@ -1704,10 +1857,155 @@ export class BtebResultStore {
       };
     }
 
+    const instituteSnapshot = this.buildInstituteSnapshot(dataset, encoded);
+
     return {
       status: 'found',
       entry,
       dataset: summary,
+      instituteSnapshot,
+      officialUrl: BTEB_OFFICIAL_RESULT_URL,
+    };
+  }
+
+  /**
+   * Auto-detect lookup across ALL indexed published sheets (max 40 sheets, O(1) Map lookup per sheet -> <1ms).
+   * Returns all matching semesters ordered newest-uploaded / highest-semester first.
+   */
+  public lookupAllSheets(roll: string): BtebAutoLookupOutcome {
+    const totalSheets = this.datasets.size;
+    if (totalSheets === 0) {
+      return {
+        status: 'no_sheets_uploaded',
+        roll,
+        searchedSheetsCount: 0,
+        officialUrl: BTEB_OFFICIAL_RESULT_URL,
+      };
+    }
+
+    if (FORBIDDEN_KEYS.has(roll) || !isValidBtebRoll(roll)) {
+      return {
+        status: 'not_found',
+        roll,
+        searchedSheetsCount: totalSheets,
+        officialUrl: BTEB_OFFICIAL_RESULT_URL,
+      };
+    }
+
+    const matches: BtebAutoLookupMatch[] = [];
+    for (const dataset of this.datasets.values()) {
+      const encoded = dataset.entriesMap.get(roll);
+      if (!encoded) continue;
+      const entry = decodeCompactRollValue(roll, encoded, dataset.institutes);
+      if (!entry) continue;
+      matches.push({
+        entry,
+        dataset: this.cloneSummary(dataset.summary),
+        instituteSnapshot: this.buildInstituteSnapshot(dataset, encoded),
+      });
+    }
+
+    if (matches.length === 0) {
+      return {
+        status: 'not_found',
+        roll,
+        searchedSheetsCount: totalSheets,
+        officialUrl: BTEB_OFFICIAL_RESULT_URL,
+      };
+    }
+
+    matches.sort(
+      (a, b) =>
+        b.dataset.semester - a.dataset.semester ||
+        b.dataset.uploadedAt - a.dataset.uploadedAt,
+    );
+
+    return {
+      status: 'found',
+      roll,
+      matches,
+      searchedSheetsCount: totalSheets,
+      officialUrl: BTEB_OFFICIAL_RESULT_URL,
+    };
+  }
+
+  /**
+   * Squad / Batch lookup for up to 10 unique 6-digit rolls.
+   * Supports either specific sheet filter or auto-detect across all uploaded sheets.
+   */
+  public lookupBatchRolls(
+    rawRolls: readonly string[],
+    filter?: {
+      exam: BtebExam;
+      semester: BtebSemester;
+      regulation: BtebRegulation;
+    },
+  ): BtebBatchCheckOutcome {
+    const uniqueRolls: string[] = [];
+    const seen = new Set<string>();
+    for (const r of rawRolls) {
+      const clean = typeof r === 'string' ? r.trim() : '';
+      if (!isValidBtebRoll(clean) || FORBIDDEN_KEYS.has(clean) || seen.has(clean)) {
+        continue;
+      }
+      seen.add(clean);
+      uniqueRolls.push(clean);
+      if (uniqueRolls.length >= BTEB_MAX_BATCH_CHECK_ROLLS) break;
+    }
+
+    if (filter) {
+      const id = buildBtebDatasetId(filter.exam, filter.semester, filter.regulation);
+      const dataset = this.datasets.get(id);
+      const results: BtebBatchRollMatch[] = uniqueRolls.map((roll) => {
+        if (!dataset) return { roll, status: 'NOT_FOUND' };
+        const encoded = dataset.entriesMap.get(roll);
+        if (!encoded) return { roll, status: 'NOT_FOUND' };
+        const entry = decodeCompactRollValue(roll, encoded, dataset.institutes);
+        if (!entry) return { roll, status: 'NOT_FOUND' };
+        return {
+          roll,
+          status: entry.status,
+          entry,
+          dataset: this.cloneSummary(dataset.summary),
+          instituteSnapshot: this.buildInstituteSnapshot(dataset, encoded),
+        };
+      });
+      return {
+        mode: 'filtered',
+        searchedSheetsCount: dataset ? 1 : 0,
+        results,
+        officialUrl: BTEB_OFFICIAL_RESULT_URL,
+      };
+    }
+
+    // Auto mode across all sheets (picks latest/highest semester match per roll)
+    const orderedDatasets = Array.from(this.datasets.values()).sort(
+      (a, b) =>
+        b.summary.semester - a.summary.semester ||
+        b.summary.uploadedAt - a.summary.uploadedAt,
+    );
+
+    const results: BtebBatchRollMatch[] = uniqueRolls.map((roll) => {
+      for (const dataset of orderedDatasets) {
+        const encoded = dataset.entriesMap.get(roll);
+        if (!encoded) continue;
+        const entry = decodeCompactRollValue(roll, encoded, dataset.institutes);
+        if (!entry) continue;
+        return {
+          roll,
+          status: entry.status,
+          entry,
+          dataset: this.cloneSummary(dataset.summary),
+          instituteSnapshot: this.buildInstituteSnapshot(dataset, encoded),
+        };
+      }
+      return { roll, status: 'NOT_FOUND' };
+    });
+
+    return {
+      mode: 'auto',
+      searchedSheetsCount: orderedDatasets.length,
+      results,
       officialUrl: BTEB_OFFICIAL_RESULT_URL,
     };
   }

@@ -1240,3 +1240,396 @@ export async function exportSemesterFortuneCardPng(
   );
 }
 
+export interface ExportSquadResultRow {
+  roll: string;
+  status: 'PASSED' | 'REFERRED' | 'NOT_FOUND';
+  gpa?: number | null;
+  referredSubjects?: string[];
+  instituteName?: string;
+  semester?: number;
+}
+
+export interface ExportSquadResultCardOptions {
+  rows: readonly ExportSquadResultRow[];
+  title?: string;
+  lang: UiLanguage;
+  preferShare?: boolean;
+}
+
+/**
+ * Exports a crisp 1080×1920 (9:16 Story) Dark Studio Blueprint "Squad Result Card" PNG
+ * showing up to 10 friends' BTEB roll standings with safe Hind Siliguri Bangla matra clearance.
+ */
+export async function exportSquadResultCardPng(
+  options: ExportSquadResultCardOptions,
+): Promise<'shared' | 'downloaded' | 'failed'> {
+  if (typeof document === 'undefined') return 'failed';
+  await ensureFontsLoaded();
+
+  const { rows, title, lang, preferShare = false } = options;
+  const safeRows = rows.slice(0, 10);
+  if (safeRows.length === 0) return 'failed';
+
+  const W = POLY_FLEX_CARD_W;
+  const H = POLY_FLEX_CARD_H;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'failed';
+
+  const accentHex = '#10b981';
+  const uiFont = lang === 'bn' ? BANGLA_FONT : DISPLAY_FONT;
+
+  drawBlueprintBackdrop(ctx, W, H, accentHex);
+
+  const passedCount = safeRows.filter((r) => r.status === 'PASSED').length;
+  const referredCount = safeRows.filter((r) => r.status === 'REFERRED').length;
+
+  // Header
+  ctx.textAlign = 'left';
+  ctx.fillStyle = accentHex;
+  ctx.font = `700 22px ${MONO_FONT}`;
+  ctx.fillText('BTEB SQUAD RESULT COMPARISON · 9:16 BLUEPRINT', 88, 168);
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `800 52px ${uiFont}`;
+  ctx.fillText(
+    title
+      ? stripControlAndBidi(title, false).slice(0, 32)
+      : lang === 'bn'
+        ? 'বন্ধুদের বিটিইবি রেজাল্ট বোর্ড'
+        : 'Squad BTEB Result Board',
+    88,
+    244,
+  );
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 26px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? `মোট ${safeRows.length} জন  ·  পাস: ${passedCount}  ·  রেফার্ড: ${referredCount}`
+      : `${safeRows.length} Checked  ·  Passed: ${passedCount}  ·  Referred: ${referredCount}`,
+    88,
+    302,
+  );
+
+  // Table panel
+  const panelX = 84;
+  const panelY = 356;
+  const panelW = W - 168;
+  const rowH = 114;
+  const panelH = 74 + safeRows.length * rowH + 24;
+
+  drawRoundedRect(ctx, panelX, panelY, panelW, panelH, 28);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  // Column labels
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#64748b';
+  ctx.font = `700 19px ${MONO_FONT}`;
+  ctx.fillText('ROLL', panelX + 36, panelY + 46);
+  ctx.fillText('STATUS', panelX + 248, panelY + 46);
+  ctx.textAlign = 'right';
+  ctx.fillText('GPA / REFERRED', panelX + panelW - 36, panelY + 46);
+
+  safeRows.forEach((row, idx) => {
+    const ry = panelY + 72 + idx * rowH;
+
+    // Row divider
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(panelX + 28, ry);
+    ctx.lineTo(panelX + panelW - 28, ry);
+    ctx.stroke();
+
+    // Roll number
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 34px ${MONO_FONT}`;
+    ctx.fillText(row.roll, panelX + 36, ry + 54);
+
+    if (row.instituteName) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = `500 20px ${uiFont}`;
+      ctx.fillText(
+        stripControlAndBidi(row.instituteName, false).slice(0, 34),
+        panelX + 36,
+        ry + 90,
+      );
+    }
+
+    // Status pill
+    const pillColor =
+      row.status === 'PASSED'
+        ? '#10b981'
+        : row.status === 'REFERRED'
+          ? '#f59e0b'
+          : '#64748b';
+    drawRoundedRect(ctx, panelX + 242, ry + 20, 174, 46, 12);
+    ctx.fillStyle = `${pillColor}22`;
+    ctx.fill();
+    ctx.strokeStyle = `${pillColor}88`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = pillColor;
+    ctx.font = `800 21px ${MONO_FONT}`;
+    ctx.fillText(
+      row.status === 'NOT_FOUND' ? 'N/A' : row.status,
+      panelX + 242 + 87,
+      ry + 50,
+    );
+
+    // Value right
+    ctx.textAlign = 'right';
+    if (row.status === 'PASSED') {
+      ctx.fillStyle = '#10b981';
+      ctx.font = `800 40px ${MONO_FONT}`;
+      ctx.fillText(
+        typeof row.gpa === 'number' ? row.gpa.toFixed(2) : 'PASS',
+        panelX + panelW - 36,
+        ry + 58,
+      );
+    } else if (row.status === 'REFERRED') {
+      const codes = (row.referredSubjects ?? []).slice(0, 2).join(', ');
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = `700 24px ${MONO_FONT}`;
+      ctx.fillText(codes || 'REFERRED', panelX + panelW - 36, ry + 54);
+    } else {
+      ctx.fillStyle = '#64748b';
+      ctx.font = `600 24px ${MONO_FONT}`;
+      ctx.fillText('—', panelX + panelW - 36, ry + 54);
+    }
+  });
+
+  // Footer Watermark (9:16 safe zone)
+  const footerLineY = H - 220;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(120, footerLineY);
+  ctx.lineTo(W - 120, footerLineY);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 40px ${MONO_FONT}`;
+  ctx.fillText('polytechnicstrangers.bd', W / 2, footerLineY + 72);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 24px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'বিটিইবি সুপার-হাব · অটো রেজাল্ট ও স্কোয়াড চেকার'
+      : 'BTEB Academic Super-Hub · Auto-Detect & Squad Result Checker',
+    W / 2,
+    footerLineY + 122,
+  );
+
+  return deliverCanvasPng(
+    canvas,
+    `bteb-squad-results-${safeRows.length}.png`,
+    lang === 'bn' ? 'বিটিইবি স্কোয়াড রেজাল্ট কার্ড' : 'BTEB Squad Result Board',
+    `${passedCount}/${safeRows.length} passed on BTEB — checked via polytechnicstrangers.bd/toolkit`,
+    preferShare,
+  );
+}
+
+export interface ExportCareerBlueprintOptions {
+  trackTitleEn: string;
+  trackTitleBn: string;
+  summaryEn: string;
+  summaryBn: string;
+  readinessPct: number;
+  milestones: readonly { id: string; labelEn: string; labelBn: string; done: boolean }[];
+  department: Department;
+  lang: UiLanguage;
+  preferShare?: boolean;
+}
+
+/**
+ * Exports a 1080×1920 (9:16 Story) Dark Blueprint "DUET / Career Action Blueprint" PNG.
+ */
+export async function exportCareerBlueprintCardPng(
+  options: ExportCareerBlueprintOptions,
+): Promise<'shared' | 'downloaded' | 'failed'> {
+  if (typeof document === 'undefined') return 'failed';
+  await ensureFontsLoaded();
+
+  const {
+    trackTitleEn,
+    trackTitleBn,
+    summaryEn,
+    summaryBn,
+    readinessPct,
+    milestones,
+    department,
+    lang,
+    preferShare = false,
+  } = options;
+
+  const W = POLY_FLEX_CARD_W;
+  const H = POLY_FLEX_CARD_H;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'failed';
+
+  const accentHex = '#10b981';
+  const uiFont = lang === 'bn' ? BANGLA_FONT : DISPLAY_FONT;
+  drawBlueprintBackdrop(ctx, W, H, accentHex);
+
+  const deptLabel =
+    department === 'Any Department'
+      ? 'Diploma Engineering'
+      : getShortDepartmentName(department);
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = accentHex;
+  ctx.font = `700 22px ${MONO_FONT}`;
+  ctx.fillText(`CAREER READINESS COMPASS · ${deptLabel.toUpperCase()}`, 88, 168);
+
+  const trackTitle = lang === 'bn' ? trackTitleBn : trackTitleEn;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 50px ${uiFont}`;
+  const titleLines = wrapCanvasText(
+    trackTitle,
+    W - 176,
+    (t) => ctx.measureText(t).width,
+  ).slice(0, 2);
+  titleLines.forEach((line, idx) => {
+    ctx.fillText(line, 88, 250 + idx * 66);
+  });
+
+  // Readiness Meter Card
+  const meterY = 416;
+  const cardX = 88;
+  const cardW = W - 176;
+  drawRoundedRect(ctx, cardX, meterY, cardW, 250, 28);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(16, 185, 129, 0.45)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `700 22px ${MONO_FONT}`;
+  ctx.fillText(
+    lang === 'bn' ? 'বর্তমান প্রস্তুতি স্কোর' : 'READINESS SCORE',
+    cardX + 42,
+    meterY + 64,
+  );
+
+  ctx.fillStyle = '#10b981';
+  ctx.font = `800 96px ${MONO_FONT}`;
+  ctx.fillText(`${readinessPct}%`, cardX + 42, meterY + 172);
+
+  // Summary text right side
+  const summaryText = lang === 'bn' ? summaryBn : summaryEn;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `500 24px ${uiFont}`;
+  const summaryLines = wrapCanvasText(
+    summaryText,
+    cardW - 360,
+    (t) => ctx.measureText(t).width,
+  ).slice(0, 4);
+  summaryLines.forEach((line, idx) => {
+    ctx.fillText(line, cardX + 318, meterY + 86 + idx * 38);
+  });
+
+  // 5-Step Action Milestones Panel
+  const listY = 716;
+  const listH = 840;
+  drawRoundedRect(ctx, cardX, listY, cardW, listH, 28);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `700 22px ${MONO_FONT}`;
+  ctx.fillText(
+    lang === 'bn' ? '৫-ধাপের অ্যাকশন ব্লুপ্রিন্ট' : '5-STEP ACTION BLUEPRINT',
+    cardX + 42,
+    listY + 62,
+  );
+
+  milestones.slice(0, 5).forEach((m, idx) => {
+    const my = listY + 114 + idx * 138;
+    drawRoundedRect(ctx, cardX + 36, my, cardW - 72, 114, 18);
+    ctx.fillStyle = m.done
+      ? 'rgba(16, 185, 129, 0.12)'
+      : 'rgba(255, 255, 255, 0.03)';
+    ctx.fill();
+    ctx.strokeStyle = m.done
+      ? 'rgba(16, 185, 129, 0.48)'
+      : 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Check circle
+    ctx.textAlign = 'center';
+    ctx.fillStyle = m.done ? '#10b981' : '#64748b';
+    ctx.font = `800 30px ${MONO_FONT}`;
+    ctx.fillText(m.done ? '✓' : `0${idx + 1}`, cardX + 78, my + 68);
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = m.done ? '#ecfdf5' : '#f1f5f9';
+    ctx.font = `600 26px ${uiFont}`;
+    const label = lang === 'bn' ? m.labelBn : m.labelEn;
+    const lines = wrapCanvasText(
+      label,
+      cardW - 180,
+      (t) => ctx.measureText(t).width,
+    ).slice(0, 2);
+    const startY = lines.length === 1 ? my + 66 : my + 48;
+    lines.forEach((line, lIdx) => {
+      ctx.fillText(line, cardX + 118, startY + lIdx * 38);
+    });
+  });
+
+  // Footer
+  const footerLineY = H - 220;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(120, footerLineY);
+  ctx.lineTo(W - 120, footerLineY);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 40px ${MONO_FONT}`;
+  ctx.fillText('polytechnicstrangers.bd/toolkit', W / 2, footerLineY + 72);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 24px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'ডুয়েট, সরকারি চাকরি ও টেক ক্যারিয়ার রোডম্যাপ'
+      : 'DUET, Govt SAE & Tech Career Readiness Blueprint',
+    W / 2,
+    footerLineY + 122,
+  );
+
+  return deliverCanvasPng(
+    canvas,
+    `polytechnic-career-blueprint-${readinessPct}.png`,
+    `${trackTitle} — Action Blueprint`,
+    `My Polytechnic Action Blueprint (${trackTitle} · ${readinessPct}% ready) — polytechnicstrangers.bd/toolkit`,
+    preferShare,
+  );
+}
+
+

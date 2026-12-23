@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { ThemeMode } from '../hooks/useTheme';
 import { AdminBtebResultPanel } from './AdminBtebResultPanel';
+import { AdminBtebNoticesPanel } from './AdminBtebNoticesPanel';
 
 interface AdminStats {
   onlineUsers: number;
@@ -1559,6 +1560,19 @@ export function AdminDashboard({
 
             {/* BTEB Result Sheets Uploader & Parser */}
             <AdminBtebResultPanel
+              sessionToken={sessionToken}
+              onNotice={(msg) => {
+                setActionError(null);
+                setActionNotice(msg);
+              }}
+              onError={(msg) => {
+                setActionNotice(null);
+                setActionError(msg);
+              }}
+            />
+
+            {/* BTEB Exam Routine & Official Notice Board Manager */}
+            <AdminBtebNoticesPanel
               sessionToken={sessionToken}
               onNotice={(msg) => {
                 setActionError(null);

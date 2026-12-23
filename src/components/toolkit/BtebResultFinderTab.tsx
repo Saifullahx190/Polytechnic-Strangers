@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Building2,
   CheckCircle2,
   Download,
   ExternalLink,
@@ -8,23 +9,31 @@ import {
   PenLine,
   Search,
   Share2,
+  Sparkles,
+  Users,
 } from 'lucide-react';
 import {
   BTEB_EXAMS,
+  BTEB_MAX_BATCH_CHECK_ROLLS,
   BTEB_OFFICIAL_RESULT_URL,
   BTEB_REGULATIONS,
   BTEB_SEMESTERS,
   isValidBtebRoll,
   normalizeBtebRollInput,
   normalizeReferredSubjects,
+  parseBatchRollsInput,
   parseReferredSubjectBadge,
+  type BtebAutoLookupOutcome,
+  type BtebBatchCheckOutcome,
   type BtebDatasetSummary,
   type BtebExam,
+  type BtebInstituteSnapshot,
   type BtebLookupOutcome,
   type BtebRegulation,
   type BtebResultStatus,
   type BtebSemester,
 } from '../../shared/btebResults';
+import { decodeBtebSubjectCode } from '../../shared/btebSubjectCodes';
 import {
   SEMESTER_ORDINALS_BN,
   SEMESTER_ORDINALS_EN,
@@ -41,11 +50,16 @@ interface BtebResultFinderTabProps {
   onCardExported: (message: string) => void;
 }
 
+type LookupSubMode = 'single' | 'batch';
+
 export function BtebResultFinderTab({
   lang,
   defaultInstitute,
   onCardExported,
 }: BtebResultFinderTabProps) {
+  const [subMode, setSubMode] = useState<LookupSubMode>('single');
+  const [autoDetect, setAutoDetect] = useState(true);
+
   const [rollInput, setRollInput] = useState('');
   const [exam, setExam] = useState<BtebExam>('Diploma in Engineering');
   const [semester, setSemester] = useState<BtebSemester>(4);
@@ -54,18 +68,31 @@ export function BtebResultFinderTab({
   const [searching, setSearching] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<BtebLookupOutcome | null>(null);
+  const [autoOutcome, setAutoOutcome] = useState<BtebAutoLookupOutcome | null>(
+    null,
+  );
+  const [selectedAutoIdx, setSelectedAutoIdx] = useState(0);
   const [queriedRoll, setQueriedRoll] = useState<string>('');
   const [availableSheets, setAvailableSheets] = useState<BtebDatasetSummary[]>(
     [],
   );
 
+  // Squad / Batch Result Checker (Up to 10 Rolls)
+  const [batchInput, setBatchInput] = useState('');
+  const [batchSearching, setBatchSearching] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchOutcome, setBatchOutcome] =
+    useState<BtebBatchCheckOutcome | null>(null);
+
   // Instant Manual Result Card PNG mode (works offline / before official sheet upload)
   const [manualMode, setManualMode] = useState(false);
   const [manualStatus, setManualStatus] = useState<BtebResultStatus>('PASSED');
   const [manualGpa, setManualGpa] = useState('3.75');
-  const [manualReferred, setManualReferred] = useState('66651(T), 65921(T)');
+  const [manualReferred, setManualReferred] = useState('25911(T), 28521(T,P)');
   const [exporting, setExporting] = useState(false);
-  const [recentLookups, setRecentLookups] = useState<ToolkitResultLookupEntry[]>([]);
+  const [recentLookups, setRecentLookups] = useState<
+    ToolkitResultLookupEntry[]
+  >([]);
 
   useEffect(() => {
     let active = true;
@@ -91,6 +118,17 @@ export function BtebResultFinderTab({
     typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const normalizedRoll = normalizeBtebRollInput(rollInput);
+  const parsedBatchRolls = useMemo(
+    () => parseBatchRollsInput(batchInput),
+    [batchInput],
+  );
+  const batchHasOverflow = useMemo(() => {
+    const rawTokens = batchInput
+      .split(/[\s,;|\n\r]+/)
+      .map((t) => t.replace(/\D/g, ''))
+      .filter((t) => t.length === 6);
+    return new Set(rawTokens).size > BTEB_MAX_BATCH_CHECK_ROLLS;
+  }, [batchInput]);
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,50 +145,94 @@ export function BtebResultFinderTab({
     setErrorMsg(null);
     setManualMode(false);
     try {
-      const qs = new URLSearchParams({
-        roll: normalizedRoll,
-        exam,
-        semester: String(semester),
-        regulation,
-      });
-      const res = await fetch(`/api/bteb-results?${qs.toString()}`, {
-        cache: 'no-store',
-      });
-      const body = (await res.json().catch(() => ({}))) as BtebLookupOutcome & {
-        error?: string;
-      };
-      if (!res.ok) {
-        setErrorMsg(
-          body.error ??
-            (lang === 'bn'
-              ? 'রেজাল্ট লোড করা যায়নি। একটু পরে আবার চেষ্টা করো।'
-              : 'Could not look up result right now. Please try again.'),
-        );
-        return;
-      }
-      setQueriedRoll(normalizedRoll);
-      setOutcome(body);
-      const historyStatus =
-        body.status === 'found'
-          ? body.entry.status
-          : body.status === 'not_in_sheet'
-            ? 'NOT_FOUND'
-            : 'UNKNOWN';
-      const historyGpa =
-        body.status === 'found' && typeof body.entry.gpa === 'number'
-          ? body.entry.gpa.toFixed(2)
-          : null;
-      void localVault
-        .appendToolkitResultHistory({
+      if (autoDetect) {
+        const qs = new URLSearchParams({ roll: normalizedRoll });
+        const res = await fetch(`/api/bteb-results/auto?${qs.toString()}`, {
+          cache: 'no-store',
+        });
+        const body = (await res.json().catch(() => ({}))) as
+          | (BtebAutoLookupOutcome & { error?: string })
+          | { error?: string };
+        if (!res.ok) {
+          setErrorMsg(
+            ('error' in body && body.error) ||
+              (lang === 'bn'
+                ? 'রেজাল্ট লোড করা যায়নি। একটু পরে আবার চেষ্টা করো।'
+                : 'Could not look up result right now. Please try again.'),
+          );
+          return;
+        }
+        const autoData = body as BtebAutoLookupOutcome;
+        setQueriedRoll(normalizedRoll);
+        setOutcome(null);
+        setAutoOutcome(autoData);
+        setSelectedAutoIdx(0);
+
+        if (autoData.status === 'found' && autoData.matches.length > 0) {
+          const top = autoData.matches[0];
+          void localVault
+            .appendToolkitResultHistory({
+              roll: normalizedRoll,
+              exam: top.dataset.exam,
+              semester: top.dataset.semester,
+              regulation: top.dataset.regulation,
+              status: top.entry.status,
+              gpa:
+                typeof top.entry.gpa === 'number'
+                  ? top.entry.gpa.toFixed(2)
+                  : null,
+              checkedAt: Date.now(),
+            })
+            .then((updated) => setRecentLookups(updated.recentResults));
+        }
+      } else {
+        const qs = new URLSearchParams({
           roll: normalizedRoll,
           exam,
-          semester,
+          semester: String(semester),
           regulation,
-          status: historyStatus,
-          gpa: historyGpa,
-          checkedAt: Date.now(),
-        })
-        .then((updated) => setRecentLookups(updated.recentResults));
+        });
+        const res = await fetch(`/api/bteb-results?${qs.toString()}`, {
+          cache: 'no-store',
+        });
+        const body = (await res.json().catch(() => ({}))) as BtebLookupOutcome & {
+          error?: string;
+        };
+        if (!res.ok) {
+          setErrorMsg(
+            body.error ??
+              (lang === 'bn'
+                ? 'রেজাল্ট লোড করা যায়নি। একটু পরে আবার চেষ্টা করো।'
+                : 'Could not look up result right now. Please try again.'),
+          );
+          return;
+        }
+        setQueriedRoll(normalizedRoll);
+        setAutoOutcome(null);
+        setOutcome(body);
+
+        const historyStatus =
+          body.status === 'found'
+            ? body.entry.status
+            : body.status === 'not_in_sheet'
+              ? 'NOT_FOUND'
+              : 'UNKNOWN';
+        const historyGpa =
+          body.status === 'found' && typeof body.entry.gpa === 'number'
+            ? body.entry.gpa.toFixed(2)
+            : null;
+        void localVault
+          .appendToolkitResultHistory({
+            roll: normalizedRoll,
+            exam,
+            semester,
+            regulation,
+            status: historyStatus,
+            gpa: historyGpa,
+            checkedAt: Date.now(),
+          })
+          .then((updated) => setRecentLookups(updated.recentResults));
+      }
     } catch {
       setErrorMsg(
         lang === 'bn'
@@ -162,6 +244,60 @@ export function BtebResultFinderTab({
     }
   };
 
+  const handleBatchLookup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (parsedBatchRolls.length === 0) {
+      setBatchError(
+        lang === 'bn'
+          ? 'কমপক্ষে একটি সঠিক ৬-ডিজিটের রোল নম্বর লিখো (কমা বা নতুন লাইনে)।'
+          : 'Enter at least one valid 6-digit BTEB roll number (comma, space, or newline separated).',
+      );
+      return;
+    }
+
+    setBatchSearching(true);
+    setBatchError(null);
+    try {
+      const res = await fetch('/api/bteb-results/batch-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        cache: 'no-store',
+        body: JSON.stringify(
+          autoDetect
+            ? { rolls: parsedBatchRolls, autoDetect: true }
+            : {
+                rolls: parsedBatchRolls,
+                autoDetect: false,
+                exam,
+                semester,
+                regulation,
+              },
+        ),
+      });
+      const body = (await res.json().catch(() => ({}))) as BtebBatchCheckOutcome & {
+        error?: string;
+      };
+      if (!res.ok) {
+        setBatchError(
+          body.error ??
+            (lang === 'bn'
+              ? 'ব্যাচ রেজাল্ট চেক করা যায়নি।'
+              : 'Could not check squad rolls right now.'),
+        );
+        return;
+      }
+      setBatchOutcome(body);
+    } catch {
+      setBatchError(
+        lang === 'bn'
+          ? 'নেটওয়ার্ক সমস্যা হয়েছে। আবার চেষ্টা করো।'
+          : 'Network error while checking multiple rolls.',
+      );
+    } finally {
+      setBatchSearching(false);
+    }
+  };
+
   const parsedManualGpa = Number.parseFloat(manualGpa);
   const manualGpaValid =
     Number.isFinite(parsedManualGpa) &&
@@ -169,26 +305,69 @@ export function BtebResultFinderTab({
     parsedManualGpa <= 4;
   const manualRefList = normalizeReferredSubjects(manualReferred);
 
-  const activeCardData =
-    manualMode
+  const selectedAutoMatch =
+    autoOutcome?.status === 'found'
+      ? (autoOutcome.matches[selectedAutoIdx] ?? autoOutcome.matches[0] ?? null)
+      : null;
+
+  const activeCardData: {
+    roll: string;
+    exam: BtebExam;
+    semester: BtebSemester;
+    regulation: BtebRegulation;
+    status: BtebResultStatus;
+    gpa: number | null;
+    semesterGpas?: Record<string, number>;
+    referredSubjects: string[];
+    instituteName?: string;
+    instituteCode?: string;
+    examYear?: string;
+    publishedDate?: string;
+    instituteSnapshot?: BtebInstituteSnapshot;
+    isManual: boolean;
+  } | null = manualMode
+    ? {
+        roll: isValidBtebRoll(normalizedRoll) ? normalizedRoll : '654321',
+        exam,
+        semester,
+        regulation,
+        status: manualStatus,
+        gpa:
+          manualStatus === 'PASSED' && manualGpaValid
+            ? Math.round(parsedManualGpa * 100) / 100
+            : null,
+        semesterGpas: undefined,
+        referredSubjects: manualStatus === 'REFERRED' ? manualRefList : [],
+        instituteName: undefined,
+        instituteCode: undefined,
+        examYear: undefined,
+        publishedDate: undefined,
+        instituteSnapshot: undefined,
+        isManual: true,
+      }
+    : selectedAutoMatch
       ? {
-          roll: isValidBtebRoll(normalizedRoll) ? normalizedRoll : '654321',
-          status: manualStatus,
-          gpa:
-            manualStatus === 'PASSED' && manualGpaValid
-              ? Math.round(parsedManualGpa * 100) / 100
-              : null,
-          semesterGpas: undefined as Record<string, number> | undefined,
-          referredSubjects: manualStatus === 'REFERRED' ? manualRefList : [],
-          instituteName: undefined as string | undefined,
-          instituteCode: undefined as string | undefined,
-          examYear: undefined as string | undefined,
-          publishedDate: undefined as string | undefined,
-          isManual: true,
+          roll: selectedAutoMatch.entry.roll,
+          exam: selectedAutoMatch.dataset.exam,
+          semester: selectedAutoMatch.dataset.semester,
+          regulation: selectedAutoMatch.dataset.regulation,
+          status: selectedAutoMatch.entry.status,
+          gpa: selectedAutoMatch.entry.gpa,
+          semesterGpas: selectedAutoMatch.entry.semesterGpas,
+          referredSubjects: selectedAutoMatch.entry.referredSubjects,
+          instituteName: selectedAutoMatch.entry.instituteName,
+          instituteCode: selectedAutoMatch.entry.instituteCode,
+          examYear: selectedAutoMatch.dataset.examYear,
+          publishedDate: selectedAutoMatch.dataset.publishedDate,
+          instituteSnapshot: selectedAutoMatch.instituteSnapshot,
+          isManual: false,
         }
       : outcome?.status === 'found'
         ? {
             roll: outcome.entry.roll,
+            exam: outcome.dataset.exam,
+            semester: outcome.dataset.semester,
+            regulation: outcome.dataset.regulation,
             status: outcome.entry.status,
             gpa: outcome.entry.gpa,
             semesterGpas: outcome.entry.semesterGpas,
@@ -197,16 +376,14 @@ export function BtebResultFinderTab({
             instituteCode: outcome.entry.instituteCode,
             examYear: outcome.dataset.examYear,
             publishedDate: outcome.dataset.publishedDate,
+            instituteSnapshot: outcome.instituteSnapshot,
             isManual: false,
           }
         : null;
 
   const handleExportResultCard = async (preferShare: boolean) => {
     if (!activeCardData) return;
-    if (
-      activeCardData.status === 'PASSED' &&
-      activeCardData.gpa === null
-    ) {
+    if (activeCardData.status === 'PASSED' && activeCardData.gpa === null) {
       return;
     }
     setExporting(true);
@@ -216,9 +393,9 @@ export function BtebResultFinderTab({
       );
       const res = await exportBtebResultCardPng({
         roll: activeCardData.roll,
-        exam,
-        semester,
-        regulation,
+        exam: activeCardData.exam,
+        semester: activeCardData.semester,
+        regulation: activeCardData.regulation,
         status: activeCardData.status,
         gpa: activeCardData.gpa,
         semesterGpas: activeCardData.semesterGpas,
@@ -249,287 +426,540 @@ export function BtebResultFinderTab({
     }
   };
 
+  const handleExportSquadCard = async (preferShare: boolean) => {
+    if (!batchOutcome || batchOutcome.results.length === 0) return;
+    setExporting(true);
+    try {
+      const { exportSquadResultCardPng } = await import(
+        '../../utils/btebCardExport'
+      );
+      const res = await exportSquadResultCardPng({
+        rows: batchOutcome.results.map((r) => ({
+          roll: r.roll,
+          status: r.status,
+          gpa: r.entry?.gpa ?? null,
+          referredSubjects: r.entry?.referredSubjects ?? [],
+          instituteName: r.entry?.instituteName,
+          semester: r.dataset?.semester,
+        })),
+        lang,
+        preferShare,
+      });
+      if (res === 'shared') {
+        onCardExported(
+          lang === 'bn'
+            ? 'স্কোয়াড রেজাল্ট কার্ড শেয়ার করা হয়েছে!'
+            : 'Squad Result Card shared!',
+        );
+      } else if (res === 'downloaded') {
+        onCardExported(
+          lang === 'bn'
+            ? 'স্কোয়াড রেজাল্ট কার্ড (9:16 PNG) ডাউনলোড হয়েছে!'
+            : 'Squad Result Card (9:16 PNG) downloaded!',
+        );
+      }
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const displaySemester = activeCardData?.semester ?? semester;
+  const displayRegulation = activeCardData?.regulation ?? regulation;
+  const displayExam = activeCardData?.exam ?? exam;
   const semLabel =
     lang === 'bn'
-      ? `${SEMESTER_ORDINALS_BN[semester - 1]} সেমিস্টার`
-      : `${SEMESTER_ORDINALS_EN[semester - 1]} Semester`;
+      ? `${SEMESTER_ORDINALS_BN[displaySemester - 1]} সেমিস্টার`
+      : `${SEMESTER_ORDINALS_EN[displaySemester - 1]} Semester`;
+
+  const noSheetsUploaded =
+    outcome?.status === 'sheet_not_uploaded' ||
+    autoOutcome?.status === 'no_sheets_uploaded';
+  const rollNotFound =
+    outcome?.status === 'not_in_sheet' || autoOutcome?.status === 'not_found';
 
   return (
     <div
       data-testid="toolkit-results-panel"
       className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start"
     >
-      {/* Left 6 cols: Roll Lookup Form */}
+      {/* Left 6 cols: Roll Lookup Form / Squad Batch Checker */}
       <section className="lg:col-span-6 rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-4 sm:p-5 space-y-4">
-        <div className="space-y-1">
+        <div className="space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
               <FileSearch className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>
                 {lang === 'bn'
-                  ? 'বিটিইবি রোল-ভিত্তিক রেজাল্ট ফাইন্ডার'
+                  ? 'বিটিইবি রোল রেজাল্ট ফাইন্ডার'
                   : 'BTEB Roll Result Finder'}
               </span>
             </h2>
+            {subMode === 'single' && (
+              <button
+                type="button"
+                data-testid="toggle-manual-result-btn"
+                onClick={() => setManualMode((prev) => !prev)}
+                className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  manualMode
+                    ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#191e2a] text-zinc-700 dark:text-zinc-300 hover:border-emerald-500/40'
+                }`}
+              >
+                <PenLine className="w-3.5 h-3.5 shrink-0" />
+                <span>{lang === 'bn' ? 'ম্যানুয়াল কার্ড' : 'Manual Card'}</span>
+              </button>
+            )}
+          </div>
+
+          {/* Sub-mode switcher: Single Roll vs Check Multiple Rolls (Friends) */}
+          <div
+            role="tablist"
+            aria-label={lang === 'bn' ? 'রেজাল্ট সার্চ মোড' : 'Result search mode'}
+            className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-stone-100 dark:bg-[#0b0e14] border border-zinc-200/80 dark:border-white/[0.08]"
+          >
             <button
               type="button"
-              data-testid="toggle-manual-result-btn"
-              onClick={() => setManualMode((prev) => !prev)}
-              className={`min-h-[36px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
-                manualMode
-                  ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                  : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#191e2a] text-zinc-700 dark:text-zinc-300 hover:border-emerald-500/40'
+              role="tab"
+              aria-selected={subMode === 'single'}
+              data-testid="result-mode-single-btn"
+              onClick={() => setSubMode('single')}
+              className={`min-h-[40px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                subMode === 'single'
+                  ? 'bg-white dark:bg-[#191e2a] text-emerald-700 dark:text-emerald-400 shadow-xs'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
               }`}
             >
-              <PenLine className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {lang === 'bn' ? 'ম্যানুয়াল কার্ড' : 'Manual Card'}
+              <Search className="w-3.5 h-3.5 shrink-0" />
+              <span>{lang === 'bn' ? 'একক রোল' : 'Single Roll'}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={subMode === 'batch'}
+              data-testid="result-mode-batch-btn"
+              onClick={() => {
+                setSubMode('batch');
+                setManualMode(false);
+              }}
+              className={`min-h-[40px] px-2.5 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                subMode === 'batch'
+                  ? 'bg-white dark:bg-[#191e2a] text-emerald-700 dark:text-emerald-400 shadow-xs'
+                  : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                {lang === 'bn'
+                  ? 'বন্ধুদের রোল (১০টি)'
+                  : 'Check Multiple Rolls'}
               </span>
             </button>
           </div>
-          <p className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
-            {lang === 'bn'
-              ? '৬-ডিজিটের বোর্ড রোল দিয়ে পাস বা রেফার্ড বিষয় দেখো এবং ১-ট্যাপে শেয়ারযোগ্য PNG কার্ড বানাও।'
-              : 'Look up your 6-digit BTEB roll for GPA or referred codes and export a clean shareable PNG card.'}
-          </p>
         </div>
 
-        {recentLookups.length > 0 && (
-          <div className="space-y-1.5" data-testid="bteb-recent-lookups">
-            <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-              {lang === 'bn' ? 'সাম্প্রতিক সার্চ (অফলাইন ভল্ট)' : 'Recent checks (offline vault)'}
+        {/* Auto-Find Across All Published Sheets Toggle (Default ON) */}
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/80 dark:bg-[#0b0e14] px-3 py-2.5">
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              <span>
+                {lang === 'bn'
+                  ? 'সব প্রকাশিত শিটে অটো-সার্চ'
+                  : 'Auto-Find Across All Sheets'}
+              </span>
             </p>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {recentLookups.slice(0, 5).map((item) => (
-                <button
-                  key={`${item.roll}-${item.semester}-${item.regulation}`}
-                  type="button"
-                  onClick={() => {
-                    setRollInput(item.roll);
-                    setExam(item.exam);
-                    setSemester(item.semester);
-                    setRegulation(item.regulation);
-                  }}
-                  className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:border-emerald-500/40 dark:bg-[#191e2a] text-xs font-mono tabular-nums text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
-                >
-                  <span>{item.roll}</span>
-                  <span className="text-[10px] text-zinc-400">
-                    {item.semester}S{item.gpa ? ` · ${item.gpa}` : ''}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <form onSubmit={handleLookup} className="space-y-3.5">
-          {/* 6-Digit Roll Input */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="bteb-roll-input"
-              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-            >
-              {lang === 'bn'
-                ? '৬-ডিজিট বোর্ড রোল নম্বর'
-                : '6-Digit Board Roll Number'}
-            </label>
-            <input
-              id="bteb-roll-input"
-              data-testid="bteb-roll-input"
-              type="text"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={6}
-              value={normalizedRoll}
-              onChange={(e) => {
-                setRollInput(normalizeBtebRollInput(e.target.value));
-                if (errorMsg) setErrorMsg(null);
-              }}
-              placeholder="e.g. 654321"
-              className="w-full min-h-[46px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3.5 font-mono text-base font-semibold tracking-wider tabular-nums text-zinc-900 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-            />
-          </div>
-
-          {/* Exam Selector */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor="bteb-exam-select"
-              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-            >
-              {lang === 'bn' ? 'পরীক্ষা (Exam)' : 'Examination'}
-            </label>
-            <select
-              id="bteb-exam-select"
-              data-testid="bteb-exam-select"
-              value={exam}
-              onChange={(e) => setExam(e.target.value as BtebExam)}
-              className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-emerald-500"
-            >
-              {BTEB_EXAMS.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Semester + Regulation */}
-          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="bteb-semester-select"
-                className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                {lang === 'bn' ? 'সেমিস্টার' : 'Semester'}
-              </label>
-              <select
-                id="bteb-semester-select"
-                data-testid="bteb-semester-select"
-                value={semester}
-                onChange={(e) =>
-                  setSemester(Number(e.target.value) as BtebSemester)
-                }
-                className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-emerald-500"
-              >
-                {BTEB_SEMESTERS.map((sem) => (
-                  <option key={sem} value={sem}>
-                    {lang === 'bn'
-                      ? `${SEMESTER_ORDINALS_BN[sem - 1]} সেমিস্টার`
-                      : `${SEMESTER_ORDINALS_EN[sem - 1]} Semester`}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="bteb-regulation-select"
-                className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
-              >
-                {lang === 'bn' ? 'প্রবিধান (Regulation)' : 'Regulation'}
-              </label>
-              <select
-                id="bteb-regulation-select"
-                data-testid="bteb-regulation-select"
-                value={regulation}
-                onChange={(e) =>
-                  setRegulation(e.target.value as BtebRegulation)
-                }
-                className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-emerald-500"
-              >
-                {BTEB_REGULATIONS.map((reg) => (
-                  <option key={reg} value={reg}>
-                    {lang === 'bn' ? `প্রবিধান ${reg}` : `Probidhan ${reg}`}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          {errorMsg && (
-            <p
-              role="alert"
-              className="rounded-xl border border-rose-300 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
-            >
-              {errorMsg}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={searching}
-            data-testid="bteb-result-search-btn"
-            className="w-full min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-          >
-            <Search className="w-4 h-4" />
-            <span>
-              {searching
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+              {autoDetect
                 ? lang === 'bn'
-                  ? 'খোঁজা হচ্ছে…'
-                  : 'Searching…'
+                  ? 'সেমিস্টার বা প্রবিধান বাছাই ছাড়াই <১০ms-এ সব রেজাল্ট দেখাবে।'
+                  : 'Instantly scans every published semester sheet in <10ms.'
                 : lang === 'bn'
-                  ? 'রেজাল্ট দেখো'
-                  : 'Check BTEB Result'}
-            </span>
-          </button>
-        </form>
-
-        {/* Manual Result Card Controls (when active) */}
-        {manualMode && (
-          <div
-            data-testid="manual-result-builder"
-            className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-3"
-          >
-            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-              {lang === 'bn'
-                ? 'ম্যানুয়াল রেজাল্ট কার্ড বিল্ডার (তাৎক্ষণিক PNG)'
-                : 'Manual Result Card Builder (Instant PNG)'}
+                  ? 'নির্দিষ্ট পরীক্ষা, সেমিস্টার ও প্রবিধান অনুযায়ী খুঁজছে।'
+                  : 'Filtering by specific Exam, Semester & Regulation below.'}
             </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={autoDetect}
+            data-testid="bteb-autodetect-toggle"
+            onClick={() => setAutoDetect((prev) => !prev)}
+            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+              autoDetect
+                ? 'bg-emerald-600'
+                : 'bg-zinc-300 dark:bg-zinc-700'
+            }`}
+          >
+            <span className="sr-only">
+              {lang === 'bn'
+                ? 'সব শিটে অটো-সার্চ টগল'
+                : 'Toggle Auto-Find Across All Sheets'}
+            </span>
+            <span
+              className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform ${
+                autoDetect ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            />
+          </button>
+        </div>
 
-            <div className="grid grid-cols-2 gap-2">
+        {subMode === 'single' ? (
+          <>
+            {recentLookups.length > 0 && (
+              <div className="space-y-1.5" data-testid="bteb-recent-lookups">
+                <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  {lang === 'bn'
+                    ? 'সাম্প্রতিক সার্চ (অফলাইন ভল্ট)'
+                    : 'Recent checks (offline vault)'}
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {recentLookups.slice(0, 5).map((item) => (
+                    <button
+                      key={`${item.roll}-${item.semester}-${item.regulation}`}
+                      type="button"
+                      onClick={() => {
+                        setRollInput(item.roll);
+                        setExam(item.exam);
+                        setSemester(item.semester);
+                        setRegulation(item.regulation);
+                      }}
+                      className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:border-emerald-500/40 dark:bg-[#191e2a] text-xs font-mono tabular-nums text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <span>{item.roll}</span>
+                      <span className="text-[10px] text-zinc-400">
+                        {item.semester}S{item.gpa ? ` · ${item.gpa}` : ''}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleLookup} className="space-y-3.5">
+              {/* 6-Digit Roll Input */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="bteb-roll-input"
+                  className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  {lang === 'bn'
+                    ? '৬-ডিজিট বোর্ড রোল নম্বর'
+                    : '6-Digit Board Roll Number'}
+                </label>
+                <input
+                  id="bteb-roll-input"
+                  data-testid="bteb-roll-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={6}
+                  value={normalizedRoll}
+                  onChange={(e) => {
+                    setRollInput(normalizeBtebRollInput(e.target.value));
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="e.g. 654321"
+                  className="w-full min-h-[46px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3.5 font-mono text-base font-semibold tracking-wider tabular-nums text-zinc-900 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                />
+              </div>
+
+              {/* Manual Exam/Semester/Regulation filters (shown when Auto-Find is OFF or Manual Card is ON) */}
+              {(!autoDetect || manualMode) && (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="bteb-exam-select"
+                      className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                    >
+                      {lang === 'bn' ? 'পরীক্ষা (Exam)' : 'Examination'}
+                    </label>
+                    <select
+                      id="bteb-exam-select"
+                      data-testid="bteb-exam-select"
+                      value={exam}
+                      onChange={(e) => setExam(e.target.value as BtebExam)}
+                      className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-emerald-500"
+                    >
+                      {BTEB_EXAMS.map((item) => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="bteb-semester-select"
+                        className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                      >
+                        {lang === 'bn' ? 'সেমিস্টার' : 'Semester'}
+                      </label>
+                      <select
+                        id="bteb-semester-select"
+                        data-testid="bteb-semester-select"
+                        value={semester}
+                        onChange={(e) =>
+                          setSemester(Number(e.target.value) as BtebSemester)
+                        }
+                        className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-emerald-500"
+                      >
+                        {BTEB_SEMESTERS.map((sem) => (
+                          <option key={sem} value={sem}>
+                            {lang === 'bn'
+                              ? `${SEMESTER_ORDINALS_BN[sem - 1]} সেমিস্টার`
+                              : `${SEMESTER_ORDINALS_EN[sem - 1]} Semester`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="bteb-regulation-select"
+                        className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                      >
+                        {lang === 'bn' ? 'প্রবিধান (Regulation)' : 'Regulation'}
+                      </label>
+                      <select
+                        id="bteb-regulation-select"
+                        data-testid="bteb-regulation-select"
+                        value={regulation}
+                        onChange={(e) =>
+                          setRegulation(e.target.value as BtebRegulation)
+                        }
+                        className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-emerald-500"
+                      >
+                        {BTEB_REGULATIONS.map((reg) => (
+                          <option key={reg} value={reg}>
+                            {lang === 'bn'
+                              ? `প্রবিধান ${reg}`
+                              : `Probidhan ${reg}`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {errorMsg && (
+                <p
+                  role="alert"
+                  className="rounded-xl border border-rose-300 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+                >
+                  {errorMsg}
+                </p>
+              )}
+
               <button
-                type="button"
-                onClick={() => setManualStatus('PASSED')}
-                className={`min-h-[40px] rounded-lg border text-xs font-semibold cursor-pointer ${
-                  manualStatus === 'PASSED'
-                    ? 'border-emerald-500 bg-emerald-600 text-white'
-                    : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-300'
-                }`}
+                type="submit"
+                disabled={searching}
+                data-testid="bteb-result-search-btn"
+                className="w-full min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
-                PASSED
+                <Search className="w-4 h-4" />
+                <span>
+                  {searching
+                    ? lang === 'bn'
+                      ? 'খোঁজা হচ্ছে…'
+                      : 'Searching…'
+                    : autoDetect
+                      ? lang === 'bn'
+                        ? 'সব শিটে রেজাল্ট খুঁজো'
+                        : 'Auto-Find My Result'
+                      : lang === 'bn'
+                        ? 'রেজাল্ট দেখো'
+                        : 'Check BTEB Result'}
+                </span>
               </button>
-              <button
-                type="button"
-                onClick={() => setManualStatus('REFERRED')}
-                className={`min-h-[40px] rounded-lg border text-xs font-semibold cursor-pointer ${
-                  manualStatus === 'REFERRED'
-                    ? 'border-amber-500 bg-amber-600 text-white'
-                    : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-300'
-                }`}
+            </form>
+
+            {/* Manual Result Card Controls (when active) */}
+            {manualMode && (
+              <div
+                data-testid="manual-result-builder"
+                className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3.5 space-y-3"
               >
-                REFERRED
-              </button>
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  {lang === 'bn'
+                    ? 'ম্যানুয়াল রেজাল্ট কার্ড বিল্ডার (তাৎক্ষণিক PNG)'
+                    : 'Manual Result Card Builder (Instant PNG)'}
+                </p>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setManualStatus('PASSED')}
+                    className={`min-h-[40px] rounded-lg border text-xs font-semibold cursor-pointer ${
+                      manualStatus === 'PASSED'
+                        ? 'border-emerald-500 bg-emerald-600 text-white'
+                        : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    PASSED
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualStatus('REFERRED')}
+                    className={`min-h-[40px] rounded-lg border text-xs font-semibold cursor-pointer ${
+                      manualStatus === 'REFERRED'
+                        ? 'border-amber-500 bg-amber-600 text-white'
+                        : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    REFERRED
+                  </button>
+                </div>
+
+                {manualStatus === 'PASSED' ? (
+                  <label className="block space-y-1 text-xs">
+                    <span className="text-zinc-600 dark:text-zinc-400">
+                      {lang === 'bn'
+                        ? 'জিপিএ (০.০০ – ৪.০০)'
+                        : 'GPA (0.00 – 4.00)'}
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={manualGpa}
+                      onChange={(e) => setManualGpa(e.target.value.slice(0, 5))}
+                      data-testid="manual-result-gpa-input"
+                      placeholder="3.75"
+                      className="w-full min-h-[42px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] px-3 font-mono text-sm font-semibold tabular-nums text-zinc-900 dark:text-zinc-100"
+                    />
+                  </label>
+                ) : (
+                  <label className="block space-y-1 text-xs">
+                    <span className="text-zinc-600 dark:text-zinc-400">
+                      {lang === 'bn'
+                        ? 'রেফার্ড বিষয় কোড (কমা দিয়ে আলাদা — অটো নাম দেখাবে)'
+                        : 'Referred Subject Codes (comma-separated — auto-decoded)'}
+                    </span>
+                    <input
+                      type="text"
+                      value={manualReferred}
+                      onChange={(e) =>
+                        setManualReferred(e.target.value.slice(0, 120))
+                      }
+                      placeholder="25911(T), 28521(T,P)"
+                      className="w-full min-h-[42px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] px-3 font-mono text-xs text-zinc-900 dark:text-zinc-100"
+                    />
+                  </label>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          /* Squad / Batch Multi-Roll Form */
+          <form onSubmit={handleBatchLookup} className="space-y-3.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="bteb-batch-rolls-input"
+                  className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                >
+                  {lang === 'bn'
+                    ? 'বন্ধুদের ৬-ডিজিট রোল (সর্বোচ্চ ১০টি)'
+                    : 'Enter up to 10 Friend Roll Numbers'}
+                </label>
+                <span className="font-mono text-[11px] font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {parsedBatchRolls.length}/{BTEB_MAX_BATCH_CHECK_ROLLS}
+                </span>
+              </div>
+              <textarea
+                id="bteb-batch-rolls-input"
+                data-testid="bteb-batch-rolls-input"
+                rows={4}
+                value={batchInput}
+                onChange={(e) => {
+                  setBatchInput(e.target.value.slice(0, 260));
+                  if (batchError) setBatchError(null);
+                }}
+                placeholder={
+                  lang === 'bn'
+                    ? 'যেমন:\n654321, 654322, 654323\nঅথবা প্রতি লাইনে একটি রোল'
+                    : 'e.g. 654321, 654322, 654323 (comma, space, or newline separated)'
+                }
+                className="w-full rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] p-3 font-mono text-sm tabular-nums text-zinc-900 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 resize-y"
+              />
+              {batchHasOverflow && (
+                <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                  {lang === 'bn'
+                    ? `প্রথম ${BTEB_MAX_BATCH_CHECK_ROLLS}টি ইউনিক রোল চেক করা হবে।`
+                    : `Capped at first ${BTEB_MAX_BATCH_CHECK_ROLLS} unique 6-digit rolls.`}
+                </p>
+              )}
             </div>
 
-            {manualStatus === 'PASSED' ? (
-              <label className="block space-y-1 text-xs">
-                <span className="text-zinc-600 dark:text-zinc-400">
-                  {lang === 'bn' ? 'জিপিএ (০.০০ – ৪.০০)' : 'GPA (0.00 – 4.00)'}
-                </span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={manualGpa}
-                  onChange={(e) => setManualGpa(e.target.value.slice(0, 5))}
-                  data-testid="manual-result-gpa-input"
-                  placeholder="3.75"
-                  className="w-full min-h-[42px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] px-3 font-mono text-sm font-semibold tabular-nums text-zinc-900 dark:text-zinc-100"
-                />
-              </label>
-            ) : (
-              <label className="block space-y-1 text-xs">
-                <span className="text-zinc-600 dark:text-zinc-400">
-                  {lang === 'bn'
-                    ? 'রেফার্ড বিষয় কোড (কমা দিয়ে আলাদা)'
-                    : 'Referred Subject Codes (comma-separated)'}
-                </span>
-                <input
-                  type="text"
-                  value={manualReferred}
+            {!autoDetect && (
+              <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2.5">
+                <select
+                  aria-label="Squad Semester"
+                  value={semester}
                   onChange={(e) =>
-                    setManualReferred(e.target.value.slice(0, 120))
+                    setSemester(Number(e.target.value) as BtebSemester)
                   }
-                  placeholder="66651(T), 65921(T)"
-                  className="w-full min-h-[42px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#0b0e14] px-3 font-mono text-xs text-zinc-900 dark:text-zinc-100"
-                />
-              </label>
+                  className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100"
+                >
+                  {BTEB_SEMESTERS.map((sem) => (
+                    <option key={sem} value={sem}>
+                      {lang === 'bn'
+                        ? `${SEMESTER_ORDINALS_BN[sem - 1]} সেমিস্টার`
+                        : `${SEMESTER_ORDINALS_EN[sem - 1]} Semester`}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Squad Regulation"
+                  value={regulation}
+                  onChange={(e) =>
+                    setRegulation(e.target.value as BtebRegulation)
+                  }
+                  className="w-full min-h-[44px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3 text-sm text-zinc-900 dark:text-zinc-100"
+                >
+                  {BTEB_REGULATIONS.map((reg) => (
+                    <option key={reg} value={reg}>
+                      Probidhan {reg}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
-          </div>
+
+            {batchError && (
+              <p
+                role="alert"
+                className="rounded-xl border border-rose-300 dark:border-rose-800/70 bg-rose-50 dark:bg-rose-950/35 px-3 py-2 text-xs text-rose-700 dark:text-rose-300"
+              >
+                {batchError}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={batchSearching || parsedBatchRolls.length === 0}
+              data-testid="bteb-batch-search-btn"
+              className="w-full min-h-[46px] rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <Users className="w-4 h-4" />
+              <span>
+                {batchSearching
+                  ? lang === 'bn'
+                    ? 'চেক করা হচ্ছে…'
+                    : 'Checking Squad…'
+                  : lang === 'bn'
+                    ? `${parsedBatchRolls.length || ''} বন্ধুর রেজাল্ট একসাথে দেখো`
+                    : `Check ${parsedBatchRolls.length || ''} Friend Rolls`}
+              </span>
+            </button>
+          </form>
         )}
 
         {/* Indexed sheets footnote (unboxed, clean) */}
         {availableSheets.length > 0 && (
-          <div className="pt-2 border-t border-zinc-200/80 dark:border-white/[0.06] space-y-1">
+          <div className="pt-2 border-t border-zinc-200/80 dark:border-white/[0.06] space-y-1.5">
             <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
               {lang === 'bn'
                 ? `আপলোড করা অফিশিয়াল রেজাল্ট শিট (${availableSheets.length}টি):`
@@ -541,6 +971,7 @@ export function BtebResultFinderTab({
                   key={ds.id}
                   type="button"
                   onClick={() => {
+                    setAutoDetect(false);
                     setExam(ds.exam);
                     setSemester(ds.semester);
                     setRegulation(ds.regulation);
@@ -555,211 +986,421 @@ export function BtebResultFinderTab({
         )}
       </section>
 
-      {/* Right 6 cols: Live Result Blueprint Card OR Graceful Empty State */}
+      {/* Right 6 cols: Squad Table OR Single Result Blueprint Card OR Empty State */}
       <aside className="lg:col-span-6 space-y-4">
-        {activeCardData ? (
-          <div
-            data-testid="bteb-result-card-preview"
-            className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-[#0b0e14] text-zinc-100 p-5 sm:p-6 space-y-5"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0 space-y-1">
-                <p className="font-mono text-[11px] font-semibold tracking-wider text-emerald-400">
-                  BTEB · Probidhan {regulation}
-                  {activeCardData.examYear ? ` · ${activeCardData.examYear}` : ''}
-                  {activeCardData.isManual ? ' · Manual' : ''}
-                </p>
-                <p className="text-xs text-zinc-400 truncate">
-                  {exam} · {semLabel}
-                </p>
-              </div>
-              <span
-                className={`px-2.5 py-1 rounded-lg font-mono text-xs font-bold shrink-0 inline-flex items-center gap-1.5 ${
-                  activeCardData.status === 'PASSED'
-                    ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
-                    : 'bg-amber-500/15 text-amber-400 border border-amber-500/35'
-                }`}
-              >
-                {activeCardData.status === 'PASSED' ? (
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                ) : (
-                  <AlertTriangle className="w-3.5 h-3.5" />
-                )}
-                <span>{activeCardData.status === 'PASSED' ? 'Passed' : 'Referred'}</span>
-              </span>
-            </div>
-
-            <div className="rounded-xl border border-white/[0.08] bg-[#12161f] p-4 flex items-center justify-between gap-4">
-              <div>
-                <p className="font-mono text-[10px] text-zinc-400 tracking-wider">
-                  {lang === 'bn' ? 'বোর্ড রোল' : 'Board Roll'}
-                </p>
-                <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white mt-0.5">
-                  {activeCardData.roll}
-                </p>
-              </div>
-
-              {activeCardData.status === 'PASSED' ? (
-                <div className="text-right">
-                  <p className="font-mono text-[10px] text-zinc-400 tracking-wider">
-                    GPA
-                  </p>
-                  <p
-                    data-testid="bteb-result-gpa-value"
-                    className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-emerald-400 mt-0.5"
-                  >
-                    {activeCardData.gpa !== null
-                      ? activeCardData.gpa.toFixed(2)
-                      : '—'}
+        {subMode === 'batch' ? (
+          batchOutcome ? (
+            <div
+              data-testid="bteb-batch-results-table"
+              className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-4 sm:p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                    {lang === 'bn'
+                      ? 'স্কোয়াড রেজাল্ট তুলনা বোর্ড'
+                      : 'Squad Result Comparison'}
+                  </h3>
+                  <p className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400 tabular-nums">
+                    {batchOutcome.results.filter((r) => r.status === 'PASSED').length}{' '}
+                    Passed ·{' '}
+                    {batchOutcome.results.filter((r) => r.status === 'REFERRED').length}{' '}
+                    Referred · {batchOutcome.searchedSheetsCount} sheet
+                    {batchOutcome.searchedSheetsCount === 1 ? '' : 's'} scanned
                   </p>
                 </div>
-              ) : (
-                <div className="text-right">
-                  <p className="font-mono text-[10px] text-amber-400 tracking-wider">
-                    {lang === 'bn' ? 'রেফার্ড' : 'Referred'}
-                  </p>
-                  <p className="font-mono text-sm font-semibold tabular-nums text-zinc-200 mt-1">
-                    {activeCardData.referredSubjects.length || 0}{' '}
-                    {lang === 'bn' ? 'বিষয়' : 'subjects'}
-                  </p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    data-testid="export-squad-card-btn"
+                    onClick={() => void handleExportSquadCard(false)}
+                    className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>
+                      {lang === 'bn' ? 'স্কোয়াড কার্ড PNG' : 'Export Squad PNG'}
+                    </span>
+                  </button>
+                  {canShareFiles && (
+                    <button
+                      type="button"
+                      disabled={exporting}
+                      onClick={() => void handleExportSquadCard(true)}
+                      aria-label="Share Squad Card"
+                      className="min-h-[40px] px-2.5 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-stone-50 dark:bg-[#191e2a] text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto -mx-1 px-1">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-zinc-200 dark:border-white/[0.08] text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                      <th className="py-2 pr-2 font-semibold">Roll</th>
+                      <th className="py-2 px-2 font-semibold">Status</th>
+                      <th className="py-2 px-2 font-semibold">GPA / Referred</th>
+                      <th className="py-2 pl-2 font-semibold">Institute</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200/70 dark:divide-white/[0.06]">
+                    {batchOutcome.results.map((row) => (
+                      <tr key={row.roll} className="align-top">
+                        <td className="py-2.5 pr-2 font-mono font-bold tabular-nums text-zinc-900 dark:text-zinc-100 whitespace-nowrap">
+                          {row.roll}
+                          {row.dataset && (
+                            <span className="block text-[10px] font-normal text-zinc-400">
+                              Sem {row.dataset.semester} ({row.dataset.regulation})
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-2 whitespace-nowrap">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-md font-mono text-[10px] font-bold ${
+                              row.status === 'PASSED'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                : row.status === 'REFERRED'
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                                  : 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
+                            }`}
+                          >
+                            {row.status === 'NOT_FOUND' ? 'N/A' : row.status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-2 font-mono tabular-nums">
+                          {row.status === 'PASSED' ? (
+                            <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                              {typeof row.entry?.gpa === 'number'
+                                ? row.entry.gpa.toFixed(2)
+                                : 'PASS'}
+                            </span>
+                          ) : row.status === 'REFERRED' ? (
+                            <div className="flex flex-wrap gap-1">
+                              {(row.entry?.referredSubjects ?? []).map((raw) => {
+                                const decoded = decodeBtebSubjectCode(raw);
+                                return (
+                                  <span
+                                    key={raw}
+                                    title={decoded ? decoded.nameEn : raw}
+                                    className="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px]"
+                                  >
+                                    {raw}
+                                    {decoded ? ` (${decoded.nameEn})` : ''}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <span className="text-zinc-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 pl-2 text-[11px] text-zinc-600 dark:text-zinc-400 max-w-[160px] truncate">
+                          {row.entry?.instituteName ?? '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-5 space-y-3">
+              <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
+                <Users className="w-4 h-4" />
+                <span>
+                  {lang === 'bn'
+                    ? 'এক ক্লিকে ১০ বন্ধুর রেজাল্ট ও স্কোয়াড কার্ড'
+                    : 'Squad Result Checker (Up to 10 Friends)'}
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                {lang === 'bn'
+                  ? 'বাম পাশে তোমার গ্রুপের সর্বোচ্চ ১০ জনের রোল বসাও। কে পাস করেছে, কার জিপিএ কত আর কার কোন সাবজেক্ট রেফার্ড (নামসহ) — এক টেবিলে দেখো এবং ৯:১৬ স্কোয়াড কার্ড PNG শেয়ার করো।'
+                  : 'Paste up to 10 friend roll numbers on the left to compare GPAs, decoded referred subjects, and institutes side-by-side—then export a 9:16 Squad Result Card PNG.'}
+              </p>
+            </div>
+          )
+        ) : activeCardData ? (
+          <div className="space-y-3">
+            {/* Multi-semester switcher when Auto-Find matches >1 published semester */}
+            {!manualMode &&
+              autoOutcome?.status === 'found' &&
+              autoOutcome.matches.length > 1 && (
+                <div
+                  data-testid="bteb-auto-semester-tabs"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 mr-1">
+                    {lang === 'bn'
+                      ? `${autoOutcome.matches.length}টি সেমিস্টার পাওয়া গেছে:`
+                      : `${autoOutcome.matches.length} semesters matched:`}
+                  </span>
+                  {autoOutcome.matches.map((m, idx) => (
+                    <button
+                      key={m.dataset.id}
+                      type="button"
+                      onClick={() => setSelectedAutoIdx(idx)}
+                      className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-mono font-semibold cursor-pointer transition-colors ${
+                        selectedAutoIdx === idx
+                          ? 'border-emerald-500 bg-emerald-600 text-white'
+                          : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] text-zinc-700 dark:text-zinc-300 hover:border-emerald-500/40'
+                      }`}
+                    >
+                      Sem {m.dataset.semester} ({m.dataset.regulation})
+                      {m.entry.status === 'PASSED' && m.entry.gpa !== null
+                        ? ` · ${m.entry.gpa.toFixed(2)}`
+                        : ' · Ref'}
+                    </button>
+                  ))}
                 </div>
               )}
-            </div>
 
-            {/* Multi-Semester GPA Breakdown (when present in official BTEB PDF) */}
-            {activeCardData.status === 'PASSED' &&
-              activeCardData.semesterGpas &&
-              Object.keys(activeCardData.semesterGpas).length > 0 && (
-                <div
-                  data-testid="bteb-result-multi-gpa"
-                  className="rounded-xl border border-white/[0.08] bg-[#12161f] p-3.5 space-y-2"
-                >
-                  <p className="text-[11px] font-medium text-zinc-400">
-                    {lang === 'bn'
-                      ? 'সেমিস্টার-ভিত্তিক জিপিএ'
-                      : 'Semester-wise GPA'}
+            <div
+              data-testid="bteb-result-card-preview"
+              className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-[#0b0e14] text-zinc-100 p-5 sm:p-6 space-y-5"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 space-y-1">
+                  <p className="font-mono text-[11px] font-semibold tracking-wider text-emerald-400">
+                    BTEB · Probidhan {displayRegulation}
+                    {activeCardData.examYear
+                      ? ` · ${activeCardData.examYear}`
+                      : ''}
+                    {activeCardData.isManual ? ' · Manual' : ''}
                   </p>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {Object.entries(activeCardData.semesterGpas).map(
-                      ([key, val]) => (
-                        <div
-                          key={key}
-                          className="rounded-lg border border-white/[0.06] bg-[#0b0e14] px-2.5 py-2 flex items-center justify-between gap-2"
-                        >
-                          <span className="font-mono text-[11px] text-zinc-400 uppercase">
-                            {key}
-                          </span>
-                          <span className="font-mono text-xs font-bold tabular-nums text-emerald-400">
-                            {val.toFixed(2)}
-                          </span>
-                        </div>
-                      ),
+                  <p className="text-xs text-zinc-400 truncate">
+                    {displayExam} · {semLabel}
+                  </p>
+                </div>
+                <span
+                  className={`px-2.5 py-1 rounded-lg font-mono text-xs font-bold shrink-0 inline-flex items-center gap-1.5 ${
+                    activeCardData.status === 'PASSED'
+                      ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/35'
+                      : 'bg-amber-500/15 text-amber-400 border border-amber-500/35'
+                  }`}
+                >
+                  {activeCardData.status === 'PASSED' ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {activeCardData.status === 'PASSED' ? 'Passed' : 'Referred'}
+                  </span>
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.08] bg-[#12161f] p-4 flex items-center justify-between gap-4">
+                <div>
+                  <p className="font-mono text-[10px] text-zinc-400 tracking-wider">
+                    {lang === 'bn' ? 'বোর্ড রোল' : 'Board Roll'}
+                  </p>
+                  <p className="font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white mt-0.5">
+                    {activeCardData.roll}
+                  </p>
+                </div>
+
+                {activeCardData.status === 'PASSED' ? (
+                  <div className="text-right">
+                    <p className="font-mono text-[10px] text-zinc-400 tracking-wider">
+                      GPA
+                    </p>
+                    <p
+                      data-testid="bteb-result-gpa-value"
+                      className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-emerald-400 mt-0.5"
+                    >
+                      {activeCardData.gpa !== null
+                        ? activeCardData.gpa.toFixed(2)
+                        : '—'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="text-right">
+                    <p className="font-mono text-[10px] text-amber-400 tracking-wider">
+                      {lang === 'bn' ? 'রেফার্ড' : 'Referred'}
+                    </p>
+                    <p className="font-mono text-sm font-semibold tabular-nums text-zinc-200 mt-1">
+                      {activeCardData.referredSubjects.length || 0}{' '}
+                      {lang === 'bn' ? 'বিষয়' : 'subjects'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Zero-PII Anonymized Institute Snapshot */}
+              {activeCardData.instituteSnapshot && (
+                <div
+                  data-testid="bteb-institute-snapshot"
+                  className="rounded-xl border border-emerald-500/20 bg-emerald-500/8 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
+                    <Building2 className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {lang === 'bn'
+                        ? `প্রতিষ্ঠানের পাশের হার: ${activeCardData.instituteSnapshot.passRatePct}%`
+                        : `Institute Pass Rate: ${activeCardData.instituteSnapshot.passRatePct}%`}
+                    </span>
+                  </span>
+                  <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
+                    {activeCardData.instituteSnapshot.passedCount} /{' '}
+                    {activeCardData.instituteSnapshot.totalRolls}{' '}
+                    {lang === 'bn' ? 'জন পাস (এই শিটে)' : 'passed in this sheet'}
+                  </span>
+                </div>
+              )}
+
+              {/* Multi-Semester GPA Breakdown (when present in official BTEB PDF) */}
+              {activeCardData.status === 'PASSED' &&
+                activeCardData.semesterGpas &&
+                Object.keys(activeCardData.semesterGpas).length > 0 && (
+                  <div
+                    data-testid="bteb-result-multi-gpa"
+                    className="rounded-xl border border-white/[0.08] bg-[#12161f] p-3.5 space-y-2"
+                  >
+                    <p className="text-[11px] font-medium text-zinc-400">
+                      {lang === 'bn'
+                        ? 'সেমিস্টার-ভিত্তিক জিপিএ'
+                        : 'Semester-wise GPA'}
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      {Object.entries(activeCardData.semesterGpas).map(
+                        ([key, val]) => (
+                          <div
+                            key={key}
+                            className="rounded-lg border border-white/[0.06] bg-[#0b0e14] px-2.5 py-2 flex items-center justify-between gap-2"
+                          >
+                            <span className="font-mono text-[11px] text-zinc-400 uppercase">
+                              {key}
+                            </span>
+                            <span className="font-mono text-xs font-bold tabular-nums text-emerald-400">
+                              {val.toFixed(2)}
+                            </span>
+                          </div>
+                        ),
+                      )}
+                    </div>
+                  </div>
+                )}
+
+              {/* Referred Subject Codes with Auto-Decoded Names + Theory (T) / Practical (P) badges */}
+              {activeCardData.status === 'REFERRED' && (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 space-y-2.5">
+                  <p className="text-[11px] font-medium text-amber-300">
+                    {lang === 'bn'
+                      ? 'রেফার্ড বিষয় ও অটো-ডিকোডেড নাম (T = তত্ত্বীয় · P = ব্যবহারিক)'
+                      : 'Referred Subjects & Decoded Titles (T = Theory · P = Practical)'}
+                  </p>
+                  <div
+                    data-testid="bteb-result-referred-codes"
+                    className="space-y-2"
+                  >
+                    {activeCardData.referredSubjects.length > 0 ? (
+                      activeCardData.referredSubjects.map((rawCode) => {
+                        const badge = parseReferredSubjectBadge(rawCode);
+                        const decoded = decodeBtebSubjectCode(rawCode);
+                        return (
+                          <div
+                            key={rawCode}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-[#0b0e14] px-3 py-2"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono text-xs font-bold tabular-nums text-white shrink-0">
+                                {badge.code}
+                              </span>
+                              {decoded && (
+                                <span className="text-xs font-medium text-zinc-200 truncate">
+                                  {lang === 'bn' && decoded.nameBn
+                                    ? `${decoded.nameEn} (${decoded.nameBn})`
+                                    : decoded.nameEn}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {badge.tags.map((t) => (
+                                <span
+                                  key={t}
+                                  title={t === 'T' ? 'Theory' : 'Practical'}
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
+                                    t === 'T'
+                                      ? 'bg-amber-500/20 text-amber-300'
+                                      : 'bg-sky-500/20 text-sky-300'
+                                  }`}
+                                >
+                                  {t === 'T' ? 'T · Theory' : 'P · Practical'}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <span className="font-mono text-sm text-zinc-300">—</span>
                     )}
                   </div>
                 </div>
               )}
 
-            {/* Referred Subject Codes with Theory (T) / Practical (P) tags */}
-            {activeCardData.status === 'REFERRED' && (
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3.5 space-y-2.5">
-                <p className="text-[11px] font-medium text-amber-300">
-                  {lang === 'bn'
-                    ? 'রেফার্ড বিষয় কোডসমূহ (T = তত্ত্বীয় · P = ব্যবহারিক)'
-                    : 'Referred Subject Codes (T = Theory · P = Practical)'}
-                </p>
-                <div
-                  data-testid="bteb-result-referred-codes"
-                  className="flex flex-wrap gap-2"
-                >
-                  {activeCardData.referredSubjects.length > 0 ? (
-                    activeCardData.referredSubjects.map((rawCode) => {
-                      const badge = parseReferredSubjectBadge(rawCode);
-                      return (
-                        <span
-                          key={rawCode}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs font-semibold tabular-nums text-zinc-100"
-                        >
-                          <span>{badge.code}</span>
-                          {badge.tags.map((t) => (
-                            <span
-                              key={t}
-                              title={t === 'T' ? 'Theory' : 'Practical'}
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                t === 'T'
-                                  ? 'bg-amber-500/20 text-amber-300'
-                                  : 'bg-sky-500/20 text-sky-300'
-                              }`}
-                            >
-                              {t === 'T' ? 'T · Theory' : 'P · Practical'}
-                            </span>
-                          ))}
-                        </span>
-                      );
-                    })
-                  ) : (
-                    <span className="font-mono text-sm text-zinc-300">—</span>
+              {/* Clean Unboxed Metadata Footnote (Institute, Exam Year, Published Date) */}
+              {(activeCardData.instituteName ||
+                activeCardData.examYear ||
+                activeCardData.publishedDate) && (
+                <div className="pt-1 border-t border-white/[0.08] space-y-1 text-xs text-zinc-400">
+                  {activeCardData.instituteName && (
+                    <p className="text-zinc-200 font-medium">
+                      {activeCardData.instituteCode
+                        ? `${activeCardData.instituteCode} · ${activeCardData.instituteName}`
+                        : activeCardData.instituteName}
+                    </p>
                   )}
-                </div>
-              </div>
-            )}
-
-            {/* Clean Unboxed Metadata Footnote (Institute, Exam Year, Published Date) */}
-            {(activeCardData.instituteName ||
-              activeCardData.examYear ||
-              activeCardData.publishedDate) && (
-              <div className="pt-1 border-t border-white/[0.08] space-y-1 text-xs text-zinc-400">
-                {activeCardData.instituteName && (
-                  <p className="text-zinc-200 font-medium">
-                    {activeCardData.instituteCode
-                      ? `${activeCardData.instituteCode} · ${activeCardData.instituteName}`
-                      : activeCardData.instituteName}
+                  <p className="font-mono text-[11px] text-zinc-400 tabular-nums">
+                    {[
+                      `Probidhan ${displayRegulation}`,
+                      semLabel,
+                      activeCardData.examYear,
+                      activeCardData.publishedDate
+                        ? `Published ${activeCardData.publishedDate}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
-                )}
-                <p className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                  {[
-                    `Probidhan ${regulation}`,
-                    semLabel,
-                    activeCardData.examYear,
-                    activeCardData.publishedDate
-                      ? `Published ${activeCardData.publishedDate}`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-              </div>
-            )}
+                </div>
+              )}
 
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                disabled={exporting}
-                data-testid="export-result-card-png-btn"
-                onClick={() => handleExportResultCard(false)}
-                className="flex-1 min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-              >
-                <Download className="w-4 h-4" />
-                <span>
-                  {lang === 'bn'
-                    ? 'রেজাল্ট কার্ড PNG ডাউনলোড (9:16)'
-                    : 'Download Result Card PNG (9:16)'}
-                </span>
-              </button>
-
-              {canShareFiles && (
+              <div className="flex flex-wrap gap-2 pt-1">
                 <button
                   type="button"
                   disabled={exporting}
-                  onClick={() => handleExportResultCard(true)}
-                  className="min-h-[44px] px-4 rounded-xl border border-white/[0.12] bg-[#191e2a] hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  data-testid="export-result-card-png-btn"
+                  onClick={() => handleExportResultCard(false)}
+                  className="flex-1 min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
-                  <Share2 className="w-4 h-4" />
-                  <span>{lang === 'bn' ? 'শেয়ার' : 'Share'}</span>
+                  <Download className="w-4 h-4" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'রেজাল্ট কার্ড PNG ডাউনলোড (9:16)'
+                      : 'Download Result Card PNG (9:16)'}
+                  </span>
                 </button>
-              )}
+
+                {canShareFiles && (
+                  <button
+                    type="button"
+                    disabled={exporting}
+                    onClick={() => handleExportResultCard(true)}
+                    className="min-h-[44px] px-4 rounded-xl border border-white/[0.12] bg-[#191e2a] hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>{lang === 'bn' ? 'শেয়ার' : 'Share'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        ) : outcome?.status === 'sheet_not_uploaded' ? (
+        ) : noSheetsUploaded ? (
           <div
             data-testid="bteb-sheet-not-uploaded"
             className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-5 space-y-4"
@@ -769,13 +1410,13 @@ export function BtebResultFinderTab({
               <div className="space-y-1">
                 <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">
                   {lang === 'bn'
-                    ? 'এই সেমিস্টারের অফিশিয়াল BTEB PDF এখনো আপলোড হয়নি'
-                    : 'Official BTEB PDF not uploaded yet'}
+                    ? 'অফিশিয়াল BTEB PDF শিট এখনো আপলোড হয়নি'
+                    : 'Official BTEB PDF sheet not uploaded yet'}
                 </h3>
                 <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
                   {lang === 'bn'
-                    ? `${exam} · ${semLabel} (প্রবিধান ${regulation}) এর শিট এখনো ইনডেক্স হয়নি। তুমি অফিশিয়াল বিটিইবি ওয়েবসাইটে দেখতে পারো অথবা নিচ থেকে সাথে সাথে ম্যানুয়াল PNG রেজাল্ট কার্ড বানাতে পারো।`
-                    : `The official sheet for ${exam} · ${semLabel} (Probidhan ${regulation}) has not been indexed yet. Check bteb.gov.bd directly or create your shareable Result Card PNG manually right now.`}
+                    ? 'এই পরীক্ষার অফিশিয়াল শিট এখনো ইনডেক্স হয়নি। তুমি অফিশিয়াল bteb.gov.bd দেখতে পারো অথবা নিচ থেকে সাথে সাথে ম্যানুয়াল PNG রেজাল্ট কার্ড বানাতে পারো।'
+                    : 'No matching official sheet has been indexed yet. Check bteb.gov.bd directly or create your shareable Result Card PNG manually right now.'}
                 </p>
               </div>
             </div>
@@ -808,20 +1449,20 @@ export function BtebResultFinderTab({
               </button>
             </div>
           </div>
-        ) : outcome?.status === 'not_in_sheet' ? (
+        ) : rollNotFound ? (
           <div
             data-testid="bteb-roll-not-found"
             className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-5 space-y-3"
           >
             <h3 className="font-display text-sm sm:text-base font-semibold text-zinc-900 dark:text-zinc-100">
               {lang === 'bn'
-                ? `রোল ${queriedRoll} এই শিটে পাওয়া যায়নি`
-                : `Roll ${queriedRoll} not found in this sheet`}
+                ? `রোল ${queriedRoll} প্রকাশিত শিটে পাওয়া যায়নি`
+                : `Roll ${queriedRoll} not found in indexed sheets`}
             </h3>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {lang === 'bn'
-                ? 'সঠিক পরীক্ষা, সেমিস্টার ও প্রবিধান (2022/2016/2010) বেছে নিয়ে আবার চেষ্টা করো, অথবা ম্যানুয়াল কার্ড মোড ব্যবহার করো।'
-                : 'Double-check your Exam, Semester, and Regulation (2022 / 2016 / 2010), or switch to Manual Result Card mode.'}
+                ? 'রোল নম্বরটি সঠিক কিনা যাচাই করো অথবা ম্যানুয়াল কার্ড মোড ব্যবহার করে তোমার ৯:১৬ রেজাল্ট কার্ড বানাও।'
+                : 'Double-check your 6-digit roll number, try toggling Auto-Find, or switch to Manual Result Card mode.'}
             </p>
             <button
               type="button"
@@ -842,14 +1483,14 @@ export function BtebResultFinderTab({
               <CheckCircle2 className="w-4 h-4" />
               <span>
                 {lang === 'bn'
-                  ? 'দ্রুত ও প্রাইভেসি-ফার্স্ট রেজাল্ট লুকআপ'
-                  : 'Fast & Privacy-First Result Lookup'}
+                  ? 'অটো-ডিটেক্ট ও ইনস্ট্যান্ট কোড ডিকোডার'
+                  : 'Auto-Detect & Instant Subject Code Decoder'}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {lang === 'bn'
-                ? 'বাম পাশে তোমার ৬-ডিজিটের রোল নম্বর দিয়ে রেজাল্ট চেক করো। শিট আপলোড না থাকলেও তুমি "ম্যানুয়াল কার্ড" বাটন চেপে ১-ট্যাপে ডার্ক ব্লুপ্রিন্ট PNG রেজাল্ট কার্ড তৈরি করতে পারবে।'
-                : 'Enter your 6-digit BTEB roll on the left to search indexed official sheets. Even before a sheet is uploaded, tap "Manual Card" to generate a crisp Dark Blueprint Result Card PNG immediately.'}
+                ? 'বাম পাশে তোমার ৬-ডিজিট রোল দাও—অটো-সার্চ সব প্রকাশিত সেমিস্টার শিট একসাথে স্ক্যান করবে, প্রতিষ্ঠানের পাশের হার দেখাবে এবং রেফার্ড কোড (যেমন 25911) অটোমেটিক বিষয়ের নামে রূপান্তর করবে।'
+                : 'Enter your 6-digit BTEB roll on the left to scan every indexed sheet in <10ms, see your institute pass-rate snapshot, and auto-decode referred codes like 25911 into full subject names.'}
             </p>
             <a
               href={BTEB_OFFICIAL_RESULT_URL}

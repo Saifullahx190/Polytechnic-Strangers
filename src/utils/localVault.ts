@@ -41,6 +41,7 @@ export const LEGACY_SAVE_QUOTA_KEY = 'ps_save_quota';
 export const TOOLKIT_HISTORY_FALLBACK_KEY = 'ps_toolkit_history_v1';
 export const PASSPORT_FALLBACK_KEY = 'ps_adda_passport_v1';
 export const VIBE_TAGS_FALLBACK_KEY = 'ps_vibe_tags_v1';
+export const CAREER_COMPASS_FALLBACK_KEY = 'ps_career_compass_v1';
 
 const VAULT_KEY_FRIENDS = 'friends';
 const VAULT_KEY_SAVED_CHATS = 'saved_chats';
@@ -48,6 +49,7 @@ const VAULT_KEY_SAVE_QUOTA = 'save_quota';
 const VAULT_KEY_TOOLKIT_HISTORY = 'toolkit_history';
 const VAULT_KEY_PASSPORT = 'adda_passport';
 const VAULT_KEY_VIBE_TAGS = 'vibe_tags';
+const VAULT_KEY_CAREER_COMPASS = 'career_compass';
 const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
 
 export const MAX_TOOLKIT_RESULT_HISTORY = 10;
@@ -80,6 +82,18 @@ export const DEFAULT_TOOLKIT_HISTORY: ToolkitHistoryData = {
   semesterInputs: ['', '', '', '', '', '', '', ''],
   targetCgpa: '3.75',
   recentResults: [],
+  updatedAt: 0,
+};
+
+export interface CareerCompassVaultData {
+  answers: Record<string, string>;
+  completedMilestones: string[];
+  updatedAt: number;
+}
+
+export const DEFAULT_CAREER_COMPASS_DATA: CareerCompassVaultData = {
+  answers: {},
+  completedMilestones: [],
   updatedAt: 0,
 };
 
@@ -714,6 +728,60 @@ export class LocalVaultClient {
   async saveVibeTags(tags: readonly VibeTagId[]): Promise<VibeTagId[]> {
     const clean = sanitizeVibeTags(tags);
     await this.writeValue(VAULT_KEY_VIBE_TAGS, VIBE_TAGS_FALLBACK_KEY, clean, false);
+    return clean;
+  }
+
+  async loadCareerCompass(): Promise<CareerCompassVaultData> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_CAREER_COMPASS,
+      CAREER_COMPASS_FALLBACK_KEY,
+    );
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { answers: {}, completedMilestones: [], updatedAt: 0 };
+    }
+    const obj = raw as Partial<CareerCompassVaultData>;
+    const answers: Record<string, string> = {};
+    if (obj.answers && typeof obj.answers === 'object' && !Array.isArray(obj.answers)) {
+      for (const [k, v] of Object.entries(obj.answers)) {
+        if (
+          typeof k === 'string' &&
+          typeof v === 'string' &&
+          /^[a-z0-9_]{2,24}$/.test(k) &&
+          /^[a-z0-9_]{2,24}$/.test(v)
+        ) {
+          answers[k] = v;
+        }
+      }
+    }
+    const completedMilestones = Array.isArray(obj.completedMilestones)
+      ? obj.completedMilestones
+          .filter((id): id is string => typeof id === 'string' && /^[a-z0-9_]{2,24}$/.test(id))
+          .slice(0, 20)
+      : [];
+    return {
+      answers,
+      completedMilestones,
+      updatedAt:
+        typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt)
+          ? obj.updatedAt
+          : 0,
+    };
+  }
+
+  async saveCareerCompass(
+    data: Omit<CareerCompassVaultData, 'updatedAt'> & { updatedAt?: number },
+  ): Promise<CareerCompassVaultData> {
+    const clean: CareerCompassVaultData = {
+      answers: { ...data.answers },
+      completedMilestones: [...new Set(data.completedMilestones)].slice(0, 20),
+      updatedAt: data.updatedAt ?? Date.now(),
+    };
+    await this.writeValue(
+      VAULT_KEY_CAREER_COMPASS,
+      CAREER_COMPASS_FALLBACK_KEY,
+      clean,
+      false,
+    );
     return clean;
   }
 }

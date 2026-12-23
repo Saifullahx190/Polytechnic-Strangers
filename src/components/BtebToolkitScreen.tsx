@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   Award,
+  Bell,
+  BookOpen,
   Calculator,
   CalendarClock,
   CheckCircle2,
@@ -51,10 +53,21 @@ import { BtebResultFinderTab } from './toolkit/BtebResultFinderTab';
 import { BtebCalculatorsTab } from './toolkit/BtebCalculatorsTab';
 import { BtebFunToolsTab } from './toolkit/BtebFunToolsTab';
 import { BtebEducationalGuide } from './toolkit/BtebEducationalGuide';
+import { CareerCompassCard } from './toolkit/CareerCompassCard';
 import { AdSlot } from './AdSlot';
 import { localVault } from '../utils/localVault';
 
-export type ToolkitTab = 'results' | 'cgpa' | 'calculators' | 'flex' | 'fun';
+const LazyBtebBooklistTab = lazy(() => import('./toolkit/BtebBooklistTab'));
+const LazyBtebNoticesTab = lazy(() => import('./toolkit/BtebNoticesTab'));
+
+export type ToolkitTab =
+  | 'results'
+  | 'cgpa'
+  | 'booklist'
+  | 'notices'
+  | 'calculators'
+  | 'flex'
+  | 'fun';
 
 interface BtebToolkitScreenProps {
   theme: ThemeMode;
@@ -164,6 +177,76 @@ export function BtebToolkitScreen({
     const timer = window.setTimeout(() => setExportFeedback(null), 3200);
     return () => window.clearTimeout(timer);
   }, [exportFeedback]);
+
+  // Dynamic /toolkit SEO metadata + JSON-LD structured data for BTEB Academic Super-Hub
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const prevTitle = document.title;
+    const descMeta = document.querySelector<HTMLMetaElement>(
+      'meta[name="description"]',
+    );
+    const ogTitleMeta = document.querySelector<HTMLMetaElement>(
+      'meta[property="og:title"]',
+    );
+    const ogDescMeta = document.querySelector<HTMLMetaElement>(
+      'meta[property="og:description"]',
+    );
+    const prevDesc = descMeta?.getAttribute('content') ?? null;
+    const prevOgTitle = ogTitleMeta?.getAttribute('content') ?? null;
+    const prevOgDesc = ogDescMeta?.getAttribute('content') ?? null;
+
+    const toolkitTitle =
+      'BTEB Academic Super-Hub — Auto Result Finder, Squad Check, Probidhan 2022 Booklist & CGPA Calculator | Polytechnic Strangers';
+    const toolkitDesc =
+      'Instant auto-detect BTEB roll result finder, 10-friend squad checker, referred subject code decoder, Probidhan 2022 booklist, weighted CGPA simulator, and BTEB exam routine countdowns.';
+
+    document.title = toolkitTitle;
+    descMeta?.setAttribute('content', toolkitDesc);
+    ogTitleMeta?.setAttribute('content', toolkitTitle);
+    ogDescMeta?.setAttribute('content', toolkitDesc);
+
+    const scriptId = 'toolkit-superhub-jsonld';
+    let scriptEl = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!scriptEl) {
+      scriptEl = document.createElement('script');
+      scriptEl.id = scriptId;
+      scriptEl.type = 'application/ld+json';
+      document.head.appendChild(scriptEl);
+    }
+    scriptEl.textContent = JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'WebApplication',
+      name: 'BTEB Academic Super-Hub — Polytechnic Strangers',
+      url: 'https://polytechnicstrangers.bd/toolkit',
+      applicationCategory: 'EducationalApplication',
+      operatingSystem: 'All',
+      inLanguage: ['en', 'bn'],
+      description: toolkitDesc,
+      featureList: [
+        'Auto-Detect BTEB Roll Result Finder across all published semester sheets in <10ms',
+        '10-Friend Squad Batch Result Checker with 9:16 Blueprint PNG Export',
+        'Auto-Decoded BTEB Probidhan 2022 & 2016 Referred Subject Code Titles',
+        'Searchable BTEB Probidhan 2022 Booklist & Subject Code Directory across 8 Departments',
+        'Weighted BTEB Probidhan 2022 & 2016 CGPA Calculator, Target Goal Simulator & DUET Career Compass',
+        'BTEB Exam Routine Live Countdowns & Official Notice Board',
+      ],
+      offers: {
+        '@type': 'Offer',
+        price: '0',
+        priceCurrency: 'BDT',
+      },
+    });
+
+    return () => {
+      document.title = prevTitle;
+      if (descMeta && prevDesc !== null) descMeta.setAttribute('content', prevDesc);
+      if (ogTitleMeta && prevOgTitle !== null)
+        ogTitleMeta.setAttribute('content', prevOgTitle);
+      if (ogDescMeta && prevOgDesc !== null)
+        ogDescMeta.setAttribute('content', prevOgDesc);
+      document.getElementById(scriptId)?.remove();
+    };
+  }, []);
 
   const cgpaSummary = useMemo(
     () => calculateBtebCgpa(probidhan, semesterInputs),
@@ -377,7 +460,7 @@ export function BtebToolkitScreen({
             </div>
           </div>
 
-          {/* 5-Tab Studio Segmented Strip (scroll-clean no-scrollbar on mobile) */}
+          {/* 7-Tab Studio Segmented Strip (scroll-clean no-scrollbar on mobile) */}
           <div
             role="tablist"
             aria-label={s.toolkitTitle}
@@ -396,6 +479,18 @@ export function BtebToolkitScreen({
                   testId: 'toolkit-tab-cgpa',
                   icon: Calculator,
                   label: s.toolkitTabCgpa,
+                },
+                {
+                  id: 'booklist' as const,
+                  testId: 'toolkit-tab-booklist',
+                  icon: BookOpen,
+                  label: lang === 'bn' ? 'বুকলিস্ট ও কোড' : 'Booklist & Codes',
+                },
+                {
+                  id: 'notices' as const,
+                  testId: 'toolkit-tab-notices',
+                  icon: Bell,
+                  label: lang === 'bn' ? 'রুটিন ও নোটিশ' : 'Routine & Notices',
                 },
                 {
                   id: 'calculators' as const,
@@ -465,10 +560,11 @@ export function BtebToolkitScreen({
         )}
 
         {/* ================================================================ */}
-        {/* TAB 1: OFFICIAL BTEB CGPA CALCULATOR & TARGET PLANNER            */}
+        {/* TAB 1: OFFICIAL BTEB CGPA CALCULATOR, TARGET SIMULATOR & COMPASS */}
         {/* ================================================================ */}
         {activeTab === 'cgpa' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <div className="space-y-5">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* Left 7 cols: Probidhan selector + 8 Semester Inputs & Visual Breakdown */}
             <section className="lg:col-span-7 rounded-2xl border border-zinc-200/90 dark:border-zinc-800 bg-white/95 dark:bg-zinc-900/90 p-4 sm:p-5 space-y-4">
               {/* Probidhan Switch + Demo/Reset */}
@@ -761,37 +857,71 @@ export function BtebToolkitScreen({
                 <div
                   data-testid="target-planner-result"
                   className={`rounded-xl border p-3 text-xs sm:text-sm ${
-                    targetPlan.status === 'achievable'
-                      ? 'border-emerald-300/80 dark:border-emerald-800 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-200'
-                      : targetPlan.status === 'impossible' ||
-                          targetPlan.status === 'invalid_target'
-                        ? 'border-rose-300/80 dark:border-rose-800 bg-rose-50/75 dark:bg-rose-950/35 text-rose-900 dark:text-rose-200'
-                        : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300'
+                    targetPlan.status === 'achievable' &&
+                    targetPlan.difficulty === 'stretch'
+                      ? 'border-amber-300/80 dark:border-amber-700/80 bg-amber-50/75 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                      : targetPlan.status === 'achievable' ||
+                          targetPlan.status === 'already_achieved'
+                        ? 'border-emerald-300/80 dark:border-emerald-800 bg-emerald-50/75 dark:bg-emerald-950/35 text-emerald-900 dark:text-emerald-200'
+                        : targetPlan.status === 'impossible' ||
+                            targetPlan.status === 'invalid_target'
+                          ? 'border-rose-300/80 dark:border-rose-800 bg-rose-50/75 dark:bg-rose-950/35 text-rose-900 dark:text-rose-200'
+                          : 'border-zinc-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300'
                   }`}
                 >
                   {targetPlan.status === 'achievable' &&
                     targetPlan.requiredAvgGpa !== null && (
-                      <div className="space-y-1">
-                        <p className="text-xs opacity-90">
-                          {s.toolkitTargetAchievable} (
-                          {targetPlan.remainingWeightPct}%):
-                        </p>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs opacity-90">
+                            {s.toolkitTargetAchievable} (
+                            {targetPlan.remainingWeightPct}%):
+                          </p>
+                          <span
+                            data-testid="target-difficulty-badge"
+                            className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-bold uppercase shrink-0 ${
+                              targetPlan.difficulty === 'stretch'
+                                ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300'
+                                : 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-300'
+                            }`}
+                          >
+                            {targetPlan.difficulty === 'stretch'
+                              ? lang === 'bn'
+                                ? 'চ্যালেঞ্জিং (Stretch)'
+                                : 'Stretch'
+                              : lang === 'bn'
+                                ? 'অর্জনযোগ্য'
+                                : 'Achievable'}
+                          </span>
+                        </div>
                         <p
                           data-testid="target-required-gpa"
                           className="font-mono text-2xl font-extrabold tabular-nums"
                         >
                           {targetPlan.requiredAvgGpa.toFixed(2)} GPA
                         </p>
+                        <p className="text-[11px] font-mono opacity-80 tabular-nums">
+                          {s.toolkitMaxPossible}:{' '}
+                          {targetPlan.maxPossibleFinalCgpa.toFixed(2)}
+                        </p>
                       </div>
                     )}
 
                   {targetPlan.status === 'impossible' &&
                     targetPlan.requiredAvgGpa !== null && (
-                      <div className="space-y-1">
-                        <p className="font-semibold flex items-center gap-1.5">
-                          <AlertTriangle className="w-4 h-4 shrink-0" />
-                          <span>{s.toolkitTargetImpossible}</span>
-                        </p>
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="font-semibold flex items-center gap-1.5">
+                            <AlertTriangle className="w-4 h-4 shrink-0" />
+                            <span>{s.toolkitTargetImpossible}</span>
+                          </p>
+                          <span
+                            data-testid="target-difficulty-badge"
+                            className="px-2 py-0.5 rounded-md font-mono text-[10px] font-bold uppercase bg-rose-500/20 text-rose-800 dark:text-rose-200 shrink-0"
+                          >
+                            Exceeds 4.00
+                          </span>
+                        </div>
                         <p className="text-xs font-mono tabular-nums">
                           Needed: {targetPlan.requiredAvgGpa.toFixed(2)} ·{' '}
                           {s.toolkitMaxPossible}:{' '}
@@ -888,7 +1018,49 @@ export function BtebToolkitScreen({
                 </div>
               </div>
             </aside>
+            </div>
+
+            {/* Offline DUET / Govt Job / Tech Career Readiness Compass */}
+            <CareerCompassCard
+              lang={lang}
+              defaultDepartment={cardDepartment}
+              onCardExported={(msg) => setExportFeedback(msg)}
+            />
           </div>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 1B: LAZY BTEB PROBIDHAN 2022 BOOKLIST & SUBJECT DIRECTORY    */}
+        {/* ================================================================ */}
+        {activeTab === 'booklist' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'প্রবিধান ২০২২ বুকলিস্ট লোড হচ্ছে…'
+                  : 'Loading Probidhan 2022 Booklist…'}
+              </div>
+            }
+          >
+            <LazyBtebBooklistTab lang={lang} />
+          </Suspense>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 1C: LAZY BTEB EXAM ROUTINE & OFFICIAL NOTICE BOARD           */}
+        {/* ================================================================ */}
+        {activeTab === 'notices' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'পরীক্ষার রুটিন ও নোটিশ লোড হচ্ছে…'
+                  : 'Loading BTEB Exam Routines & Notices…'}
+              </div>
+            }
+          >
+            <LazyBtebNoticesTab lang={lang} />
+          </Suspense>
         )}
 
         {/* ================================================================ */}
