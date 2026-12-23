@@ -29,6 +29,7 @@ import {
   type AddaPassportData,
   type StoryCardBorderAccentId,
 } from '../shared/addaPassport';
+import { sanitizeVibeTags, type VibeTagId } from '../shared/vibeMatch';
 
 export const LOCAL_VAULT_DB_NAME = 'ps_local_vault_v1';
 export const LOCAL_VAULT_STORE_NAME = 'kv';
@@ -39,12 +40,14 @@ export const LEGACY_SAVED_CHATS_KEY = 'ps_saved_chats';
 export const LEGACY_SAVE_QUOTA_KEY = 'ps_save_quota';
 export const TOOLKIT_HISTORY_FALLBACK_KEY = 'ps_toolkit_history_v1';
 export const PASSPORT_FALLBACK_KEY = 'ps_adda_passport_v1';
+export const VIBE_TAGS_FALLBACK_KEY = 'ps_vibe_tags_v1';
 
 const VAULT_KEY_FRIENDS = 'friends';
 const VAULT_KEY_SAVED_CHATS = 'saved_chats';
 const VAULT_KEY_SAVE_QUOTA = 'save_quota';
 const VAULT_KEY_TOOLKIT_HISTORY = 'toolkit_history';
 const VAULT_KEY_PASSPORT = 'adda_passport';
+const VAULT_KEY_VIBE_TAGS = 'vibe_tags';
 const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
 
 export const MAX_TOOLKIT_RESULT_HISTORY = 10;
@@ -696,6 +699,20 @@ export class LocalVaultClient {
       await this.writeValue(VAULT_KEY_PASSPORT, PASSPORT_FALLBACK_KEY, next, false);
     }
     return { passport: next, applied };
+  }
+
+  async loadVibeTags(): Promise<VibeTagId[]> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_VIBE_TAGS,
+      VIBE_TAGS_FALLBACK_KEY,
+    );
+    return sanitizeVibeTags(raw);
+  }
+
+  async saveVibeTags(tags: readonly VibeTagId[]): Promise<VibeTagId[]> {
+    const clean = sanitizeVibeTags(tags);
+    await this.writeValue(VAULT_KEY_VIBE_TAGS, VIBE_TAGS_FALLBACK_KEY, clean, false);
+    return clean;
   }
 }
 

@@ -121,6 +121,8 @@ import {
   type LogicLabState,
 } from '../shared/engineeringLab';
 import { CooldownPauseCard } from './CooldownPauseCard';
+import { VibeChemistryStrip } from './VibeTagPicker';
+import type { VibeMatchPreview } from '../shared/vibeMatch';
 
 const LazyMiniGameDrawer = lazy(() =>
   import('./MiniGameDrawer').then((m) => ({
@@ -284,6 +286,7 @@ interface ChatRoomScreenProps {
   wsLatencyMs?: number | null;
   highShieldMode?: boolean;
   onOpenCommandPalette?: () => void;
+  vibeMatchPreview?: VibeMatchPreview | null;
 }
 
 export function ChatRoomScreen({
@@ -407,6 +410,7 @@ export function ChatRoomScreen({
   wsLatencyMs = null,
   highShieldMode = false,
   onOpenCommandPalette,
+  vibeMatchPreview = null,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
   const [draft, setDraft] = useState('');
@@ -418,6 +422,7 @@ export function ChatRoomScreen({
   const [stampsTrayOpen, setStampsTrayOpen] = useState(false);
   const [vibeBurstOpen, setVibeBurstOpen] = useState(false);
   const [toolsTrayOpen, setToolsTrayOpen] = useState(false);
+  const [vibePreviewDismissed, setVibePreviewDismissed] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [showNewMessageBtn, setShowNewMessageBtn] = useState(false);
@@ -453,6 +458,7 @@ export function ChatRoomScreen({
     setStampsTrayOpen(false);
     setVibeBurstOpen(false);
     setToolsTrayOpen(false);
+    setVibePreviewDismissed(false);
     setShowNewMessageBtn(false);
     isNearBottomRef.current = true;
     isTypingRef.current = false;
@@ -1733,6 +1739,27 @@ export function ChatRoomScreen({
               </p>
             )}
           </div>
+
+          {/* Minimal Inline Live Chemistry Match Pill + 2 Tailored Icebreakers (auto-dismisses once messages flow) */}
+          {vibeMatchPreview &&
+            !vibePreviewDismissed &&
+            !strangerDisconnected &&
+            messages.filter((m) => m.sender !== 'system').length < 2 && (
+              <VibeChemistryStrip
+                preview={vibeMatchPreview}
+                lang={lang}
+                disabled={inputLocked}
+                onSelectIcebreaker={(text) => {
+                  const sent = onSendMessage(text);
+                  if (sent) {
+                    triggerHaptic('tap', hapticsEnabled);
+                    stopTypingSignal();
+                    setVibePreviewDismissed(true);
+                  }
+                }}
+                onDismiss={() => setVibePreviewDismissed(true)}
+              />
+            )}
 
           {/* Double-Blind Mutual Campus Reveal 3D Flip-Card */}
           {campusReveal && <CampusRevealCard reveal={campusReveal} />}

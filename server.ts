@@ -148,7 +148,9 @@ import {
   sanitizeEcdhPublicJwk,
   sanitizeReportSnippets,
   type E2eePublicJwk,
+  type EncryptedEnvelope,
 } from './src/shared/e2ee.ts';
+import { VIBE_MAX_CIPHERTEXT_B64_LEN } from './src/shared/vibeMatch.ts';
 import {
   ADMIN_24H_BAN_MS,
   AbuseReportTracker,
@@ -313,6 +315,7 @@ interface EphemeralRoom {
   lastSketchChemistryAt: number;
   lastSeenBySocket: Record<string, string | null>;
   e2eePublicKeys: Record<string, E2eePublicJwk | 'unsupported'>;
+  e2eeVibeEnvelopes: Record<string, EncryptedEnvelope>;
   p2pActive: boolean;
   voiceOptIn: Set<string>;
   activeVoiceTransferBySocket: Record<
@@ -1176,6 +1179,7 @@ async function startServer() {
         room.voiceOptIn.clear();
         room.activeVoiceTransferBySocket = {};
         room.e2eePublicKeys = {};
+        room.e2eeVibeEnvelopes = {};
         room.codepad = null;
         room.logicLab = null;
         room.messages.clear();
@@ -1801,6 +1805,7 @@ async function startServer() {
         [socketB]: null,
       },
       e2eePublicKeys: {},
+      e2eeVibeEnvelopes: {},
       p2pActive: false,
       voiceOptIn: new Set(),
       activeVoiceTransferBySocket: {},
@@ -1874,6 +1879,7 @@ async function startServer() {
     room.voiceOptIn.clear();
     room.activeVoiceTransferBySocket = {};
     room.e2eePublicKeys = {};
+    room.e2eeVibeEnvelopes = {};
     room.codepad = null;
     room.logicLab = null;
     room.messages.clear();
@@ -2878,6 +2884,54 @@ async function startServer() {
         socket.emit('chat:e2ee_pubkey', {
           roomId: room.id,
           publicKey: peerEntry,
+        });
+      }
+    });
+
+    // Zero-knowledge encrypted relay for on-device Smart Vibe Match tags (strictly bounded opaque AES-256-GCM ciphertext; never logged or stored)
+    socket.on('chat:e2ee_vibe', (payload: unknown) => {
+      if (!isPlainObject(payload)) {
+        highShield.recordSignal('malformed_payload');
+        return;
+      }
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+      if (typeof payload.roomId === 'string' && payload.roomId !== room.id) {
+        return;
+      }
+      // Strictly one opaque envelope per peer per room to prevent spam
+      if (room.e2eeVibeEnvelopes[socket.id]) return;
+
+      if (
+        !isValidEncryptedEnvelope(payload) ||
+        payload.ciphertext.length > VIBE_MAX_CIPHERTEXT_B64_LEN
+      ) {
+        highShield.recordSignal('malformed_payload');
+        return;
+      }
+
+      const envelope: EncryptedEnvelope = {
+        ciphertext: payload.ciphertext,
+        iv: payload.iv,
+      };
+      room.e2eeVibeEnvelopes[socket.id] = envelope;
+
+      const peerId = getPeerSocketId(room, socket.id);
+      io.to(peerId).emit('chat:e2ee_vibe', {
+        roomId: room.id,
+        ciphertext: envelope.ciphertext,
+        iv: envelope.iv,
+      });
+
+      // Race-free delivery: if peer already sent their encrypted vibe envelope, echo it now
+      const peerEnvelope = room.e2eeVibeEnvelopes[peerId];
+      if (peerEnvelope) {
+        socket.emit('chat:e2ee_vibe', {
+          roomId: room.id,
+          ciphertext: peerEnvelope.ciphertext,
+          iv: peerEnvelope.iv,
         });
       }
     });

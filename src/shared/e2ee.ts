@@ -11,6 +11,13 @@
  *   in Node 20+ test runners, with graceful plaintext fallback if `crypto.subtle` is absent.
  */
 
+import {
+  decodeVibeTagsWirePayload,
+  encodeVibeTagsWirePayload,
+  VIBE_MAX_CIPHERTEXT_B64_LEN,
+  type VibeTagId,
+} from './vibeMatch';
+
 export const E2EE_PROTOCOL_VERSION = 'ecdh-p256-aes256gcm-v1';
 export const E2EE_IV_BYTES = 12; // 96-bit GCM IV
 export const E2EE_MAX_CIPHERTEXT_B64_LEN = 16_384; // ~12 KB ceiling for encrypted chat payload
@@ -518,4 +525,95 @@ export function sanitizeReportSnippets(raw: unknown): ReportSnippetInput[] {
     out.push({ senderRole, text: cleanText, timestamp });
   }
   return out;
+}
+
+/**
+ * Encrypts strictly allowlisted Vibe Match tag IDs with AES-256-GCM using a fresh
+ * 96-bit IV and room-bound AAD (`vibe:${roomId}`) so the relay server never sees user tags.
+ */
+export async function encryptVibeTagsEnvelope(
+  aesKey: CryptoKey,
+  tags: readonly VibeTagId[],
+  roomId: string,
+  cryptoOverride?: Crypto | null,
+): Promise<EncryptedEnvelope> {
+  const c = getRuntimeCrypto(cryptoOverride);
+  if (!c || !isWebCryptoE2eeSupported(c)) {
+    throw new Error('Web Crypto API is unavailable.');
+  }
+
+  const iv = new Uint8Array(E2EE_IV_BYTES);
+  c.getRandomValues(iv);
+  const plaintext = encodeVibeTagsWirePayload(tags);
+  const additionalData = new TextEncoder().encode(`vibe:${roomId}`);
+
+  const cipherBuf = await c.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+      additionalData,
+      tagLength: 128,
+    },
+    aesKey,
+    plaintext as BufferSource,
+  );
+
+  return {
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
+    iv: bytesToBase64(iv),
+  };
+}
+
+/**
+ * Decrypts and strictly allowlist-validates an encrypted Vibe Match tag envelope.
+ * Enforces strict ciphertext size bounds and authenticates `vibe:${roomId}` AAD.
+ */
+export async function decryptVibeTagsEnvelope(
+  aesKey: CryptoKey,
+  envelope: EncryptedEnvelope,
+  roomId: string,
+  cryptoOverride?: Crypto | null,
+): Promise<
+  | { ok: true; tags: VibeTagId[] }
+  | { ok: false; error: 'invalid_envelope' | 'decryption_failed' | 'invalid_payload' }
+> {
+  const c = getRuntimeCrypto(cryptoOverride);
+  if (!c || !isWebCryptoE2eeSupported(c)) {
+    return { ok: false, error: 'decryption_failed' };
+  }
+
+  if (
+    !isValidEncryptedEnvelope(envelope) ||
+    envelope.ciphertext.length > VIBE_MAX_CIPHERTEXT_B64_LEN
+  ) {
+    return { ok: false, error: 'invalid_envelope' };
+  }
+
+  const ivBytes = base64ToBytes(envelope.iv);
+  const ctBytes = base64ToBytes(envelope.ciphertext);
+  if (!ivBytes || !ctBytes) {
+    return { ok: false, error: 'invalid_envelope' };
+  }
+
+  try {
+    const additionalData = new TextEncoder().encode(`vibe:${roomId}`);
+    const plainBuf = await c.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: ivBytes as BufferSource,
+        additionalData,
+        tagLength: 128,
+      },
+      aesKey,
+      ctBytes as BufferSource,
+    );
+
+    const tags = decodeVibeTagsWirePayload(new Uint8Array(plainBuf));
+    if (!tags) {
+      return { ok: false, error: 'invalid_payload' };
+    }
+    return { ok: true, tags };
+  } catch {
+    return { ok: false, error: 'decryption_failed' };
+  }
 }

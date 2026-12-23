@@ -22,6 +22,11 @@ import {
   sanitizeAddaPassport,
   type AddaPassportData,
 } from '../shared/addaPassport';
+import {
+  MAX_VIBE_TAGS,
+  sanitizeVibeTags,
+  type VibeTagId,
+} from '../shared/vibeMatch';
 
 export const TAB_SYNC_CHANNEL_NAME = 'ps_tab_sync_v1';
 
@@ -65,6 +70,12 @@ export type TabSyncMessage =
   | {
       type: 'passport_updated';
       passport: AddaPassportData;
+      senderId: string;
+      sentAt: number;
+    }
+  | {
+      type: 'vibe_tags_updated';
+      tags: VibeTagId[];
       senderId: string;
       sentAt: number;
     };
@@ -138,6 +149,17 @@ export function parseTabSyncMessage(raw: unknown): TabSyncMessage | null {
       return {
         type: 'passport_updated',
         passport: sanitizeAddaPassport(obj.passport),
+        senderId: obj.senderId,
+        sentAt,
+      };
+
+    case 'vibe_tags_updated':
+      if (!Array.isArray(obj.tags) || obj.tags.length > MAX_VIBE_TAGS) {
+        return null;
+      }
+      return {
+        type: 'vibe_tags_updated',
+        tags: sanitizeVibeTags(obj.tags),
         senderId: obj.senderId,
         sentAt,
       };
@@ -268,6 +290,15 @@ export class TabSyncClient {
     return this.post({
       type: 'passport_updated',
       passport: sanitizeAddaPassport(passport),
+      senderId: this.tabId,
+      sentAt: Date.now(),
+    });
+  }
+
+  broadcastVibeTagsUpdated(tags: readonly VibeTagId[]): boolean {
+    return this.post({
+      type: 'vibe_tags_updated',
+      tags: sanitizeVibeTags(tags),
       senderId: this.tabId,
       sentAt: Date.now(),
     });

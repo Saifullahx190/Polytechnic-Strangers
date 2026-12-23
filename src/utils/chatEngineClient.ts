@@ -7,6 +7,11 @@ import {
   type SmartQuickReplyRequest,
 } from '../shared/chatEngineCore';
 import type { ChemistryState } from '../shared/chemistry';
+import {
+  computeVibeMatchPreview,
+  type VibeMatchPreview,
+  type VibeMatchRequest,
+} from '../shared/vibeMatch';
 import type {
   ChatEngineWorkerRequest,
   ChatEngineWorkerResponse,
@@ -161,6 +166,14 @@ export class ChatEngineClient {
       'chemistry',
       req,
       () => computeWorkerChemistryState(req),
+    );
+  }
+
+  computeVibeMatch(req: VibeMatchRequest): Promise<VibeMatchPreview> {
+    return this.dispatch(
+      'vibe_match',
+      req,
+      () => computeVibeMatchPreview(req),
     );
   }
 

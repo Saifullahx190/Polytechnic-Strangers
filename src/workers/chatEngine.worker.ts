@@ -6,11 +6,16 @@ import {
   type ChemistryComputeRequest,
   type SmartQuickReplyRequest,
 } from '../shared/chatEngineCore';
+import {
+  computeVibeMatchPreview,
+  type VibeMatchRequest,
+} from '../shared/vibeMatch';
 
 export type ChatEngineWorkerRequest =
   | { id: number; type: 'preflight_safety'; payload: { text: string } }
   | { id: number; type: 'quick_replies'; payload: SmartQuickReplyRequest }
-  | { id: number; type: 'chemistry'; payload: ChemistryComputeRequest };
+  | { id: number; type: 'chemistry'; payload: ChemistryComputeRequest }
+  | { id: number; type: 'vibe_match'; payload: VibeMatchRequest };
 
 export type ChatEngineWorkerResponse =
   | { id: number; ok: true; result: unknown }
@@ -49,6 +54,17 @@ ctx.onmessage = (event: MessageEvent<ChatEngineWorkerRequest>) => {
 
     if (req.type === 'chemistry') {
       const result = computeWorkerChemistryState(req.payload);
+      const response: ChatEngineWorkerResponse = {
+        id: requestId,
+        ok: true,
+        result,
+      };
+      ctx.postMessage(response);
+      return;
+    }
+
+    if (req.type === 'vibe_match') {
+      const result = computeVibeMatchPreview(req.payload);
       const response: ChatEngineWorkerResponse = {
         id: requestId,
         ok: true,

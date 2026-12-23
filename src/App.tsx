@@ -107,17 +107,27 @@ import {
   computeSessionFingerprint,
   decryptBinaryEnvelope,
   decryptMessageEnvelope,
+  decryptVibeTagsEnvelope,
   deriveSharedAesKey,
   encryptBinaryEnvelope,
   encryptMessageEnvelope,
+  encryptVibeTagsEnvelope,
   generateEphemeralKeyPair,
   isValidEcdhPublicJwk,
   isValidEncryptedEnvelope,
   isWebCryptoE2eeSupported,
   type E2eePublicJwk,
   type E2eeSessionView,
+  type EncryptedEnvelope,
   type ReportSnippetInput,
 } from './shared/e2ee';
+import {
+  VIBE_MAX_CIPHERTEXT_B64_LEN,
+  computeVibeMatchPreview,
+  sanitizeVibeTags,
+  type VibeMatchPreview,
+  type VibeTagId,
+} from './shared/vibeMatch';
 import {
   INITIAL_WALKIE_STATE,
   MAX_VOICE_CLIP_BYTES,
@@ -636,6 +646,18 @@ export default function App() {
     status: 'idle',
     fingerprint: null,
   });
+  // On-device Smart Vibe Match tags (IndexedDB + BroadcastChannel) & ephemeral room chemistry preview
+  const [vibeTags, setVibeTags] = useState<VibeTagId[]>([]);
+  const vibeTagsRef = useRef<VibeTagId[]>([]);
+  const [peerVibeTags, setPeerVibeTags] = useState<VibeTagId[] | null>(null);
+  const [vibeMatchPreview, setVibeMatchPreview] = useState<VibeMatchPreview | null>(
+    null,
+  );
+  const pendingEncryptedVibeRef = useRef<{
+    roomId: string;
+    envelope: EncryptedEnvelope;
+  } | null>(null);
+  const vibeSeqRef = useRef(0);
   const [messageCounts, setMessageCounts] = useState<MessageCounts>({
     you: 0,
     stranger: 0,
@@ -919,12 +941,14 @@ export default function App() {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [vaultFriends, vaultChats, vaultRemaining, passportRes] = await Promise.all([
-        localVault.loadFriends(),
-        localVault.loadSavedChats(),
-        localVault.getRemainingDailySaves(),
-        localVault.recordPassportVisit(),
-      ]);
+      const [vaultFriends, vaultChats, vaultRemaining, passportRes, vaultVibeTags] =
+        await Promise.all([
+          localVault.loadFriends(),
+          localVault.loadSavedChats(),
+          localVault.getRemainingDailySaves(),
+          localVault.recordPassportVisit(),
+          localVault.loadVibeTags(),
+        ]);
       if (!active) return;
       if (vaultFriends.length > 0) {
         skipNextFriendsBroadcastRef.current = true;
@@ -936,6 +960,8 @@ export default function App() {
       if (passportRes.changed) {
         tabSyncRef.current?.broadcastPassportUpdated(passportRes.passport);
       }
+      vibeTagsRef.current = vaultVibeTags;
+      setVibeTags(vaultVibeTags);
     })();
     return () => {
       active = false;
@@ -966,6 +992,9 @@ export default function App() {
         });
       } else if (msg.type === 'passport_updated') {
         setAddaPassport(msg.passport);
+      } else if (msg.type === 'vibe_tags_updated') {
+        vibeTagsRef.current = msg.tags;
+        setVibeTags(msg.tags);
       } else if (msg.type === 'queue_ping') {
         if (screenRef.current === 'matching' || screenRef.current === 'chat') {
           sync.broadcastQueueClaim(screenRef.current);
@@ -1087,8 +1116,44 @@ export default function App() {
       pendingOutgoing: [],
     };
     setE2eeSession({ status: 'idle', fingerprint: null });
+    pendingEncryptedVibeRef.current = null;
+    vibeSeqRef.current += 1;
+    setPeerVibeTags(null);
+    setVibeMatchPreview(null);
     revokeAllVoiceClips();
   }, [revokeAllVoiceClips]);
+
+  const handleChangeVibeTags = useCallback((nextTags: VibeTagId[]) => {
+    const clean = sanitizeVibeTags(nextTags);
+    vibeTagsRef.current = clean;
+    setVibeTags(clean);
+    void localVault.saveVibeTags(clean);
+    tabSyncRef.current?.broadcastVibeTagsUpdated(clean);
+  }, []);
+
+  // Compute on-device Vibe Match Cosine Similarity off the main thread in the Web Worker
+  useEffect(() => {
+    if (peerVibeTags === null) {
+      setVibeMatchPreview(null);
+      return;
+    }
+    const seq = ++vibeSeqRef.current;
+    const req = {
+      ownTags: vibeTags,
+      peerTags: peerVibeTags,
+      lang,
+    };
+    const engine = chatEngineRef.current;
+    if (engine) {
+      void engine.computeVibeMatch(req).then((preview) => {
+        if (vibeSeqRef.current === seq) {
+          setVibeMatchPreview(preview);
+        }
+      });
+    } else {
+      setVibeMatchPreview(computeVibeMatchPreview(req));
+    }
+  }, [peerVibeTags, vibeTags, lang]);
 
   const deliverIncomingChatMessage = useCallback(async (incoming: ChatMessage) => {
     // Pass non-encrypted or outgoing server acks straight through reconciliation
@@ -1263,6 +1328,38 @@ export default function App() {
 
         await flushPendingOutgoingE2ee(roomId, 'active');
 
+        // Exchange strictly allowlisted Vibe Match tags exclusively over the verified E2EE channel
+        try {
+          const encryptedVibe = await encryptVibeTagsEnvelope(
+            aesKey,
+            vibeTagsRef.current,
+            roomId,
+          );
+          if (e2eeRef.current.roomId === roomId) {
+            socketRef.current?.emit('chat:e2ee_vibe', {
+              roomId,
+              ciphertext: encryptedVibe.ciphertext,
+              iv: encryptedVibe.iv,
+            });
+          }
+        } catch {
+          // Non-fatal: chat remains fully functional with neutral icebreakers
+        }
+
+        // Decrypt any peer encrypted vibe envelope that arrived while key agreement was finishing
+        const bufferedVibe = pendingEncryptedVibeRef.current;
+        if (bufferedVibe && bufferedVibe.roomId === roomId) {
+          pendingEncryptedVibeRef.current = null;
+          const decryptedVibe = await decryptVibeTagsEnvelope(
+            aesKey,
+            bufferedVibe.envelope,
+            roomId,
+          );
+          if (e2eeRef.current.roomId === roomId) {
+            setPeerVibeTags(decryptedVibe.ok ? decryptedVibe.tags : []);
+          }
+        }
+
         const bufferedIncoming = session.pendingIncoming.splice(0);
         for (const msg of bufferedIncoming) {
           await deliverIncomingChatMessage(msg);
@@ -1276,6 +1373,7 @@ export default function App() {
           fingerprint: null,
           fallbackReason: 'Key agreement failed — using standard encrypted transport.',
         });
+        setPeerVibeTags([]);
         await flushPendingOutgoingE2ee(roomId, 'fallback');
       }
     },
@@ -1295,6 +1393,7 @@ export default function App() {
           fallbackReason:
             'Your browser does not support Web Crypto subtle API — using standard TLS.',
         });
+        setPeerVibeTags([]);
         socketRef.current?.emit('chat:e2ee_pubkey', {
           roomId,
           unsupported: true,
@@ -1328,6 +1427,7 @@ export default function App() {
           fallbackReason:
             'Could not initialize Web Crypto keypair — using standard TLS.',
         });
+        setPeerVibeTags([]);
         socketRef.current?.emit('chat:e2ee_pubkey', {
           roomId,
           unsupported: true,
@@ -1774,6 +1874,7 @@ export default function App() {
             fallbackReason:
               "Peer's browser lacks Web Crypto API — using standard TLS.",
           });
+          setPeerVibeTags([]);
           void flushPendingOutgoingE2ee(session.roomId, 'fallback');
           return;
         }
@@ -1787,6 +1888,38 @@ export default function App() {
         };
         if (session.keyPair) {
           void finalizeE2eeKeyAgreement(session.roomId);
+        }
+      },
+    );
+
+    socket.on(
+      'chat:e2ee_vibe',
+      (payload: { roomId?: string; ciphertext?: unknown; iv?: unknown }) => {
+        const session = e2eeRef.current;
+        const activeRoomId = session.roomId;
+        if (!activeRoomId || payload?.roomId !== activeRoomId) return;
+        if (
+          !isValidEncryptedEnvelope(payload) ||
+          payload.ciphertext.length > VIBE_MAX_CIPHERTEXT_B64_LEN
+        ) {
+          return;
+        }
+        const envelope: EncryptedEnvelope = {
+          ciphertext: payload.ciphertext,
+          iv: payload.iv,
+        };
+
+        if (session.status === 'active' && session.aesKey) {
+          void decryptVibeTagsEnvelope(
+            session.aesKey,
+            envelope,
+            activeRoomId,
+          ).then((res) => {
+            if (e2eeRef.current.roomId !== activeRoomId) return;
+            setPeerVibeTags(res.ok ? res.tags : []);
+          });
+        } else if (session.status === 'negotiating') {
+          pendingEncryptedVibeRef.current = { roomId: activeRoomId, envelope };
         }
       },
     );
@@ -3786,6 +3919,8 @@ export default function App() {
           highShieldMode={highShieldMode}
           onOpenCommandPalette={handleOpenCommandPalette}
           onStartDivisionMatch={handleStartDivisionMatch}
+          vibeTags={vibeTags}
+          onChangeVibeTags={handleChangeVibeTags}
         />
       )}
 
@@ -3949,6 +4084,7 @@ export default function App() {
             wsLatencyMs={wsLatencyMs}
             highShieldMode={highShieldMode}
             onOpenCommandPalette={handleOpenCommandPalette}
+            vibeMatchPreview={vibeMatchPreview}
           />
         </Suspense>
       )}

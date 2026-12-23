@@ -68,6 +68,8 @@ import {
   LEGAL_PAGE_SLUGS,
   type LegalPageSlug,
 } from '../shared/legalRoutes';
+import { VibeTagPicker } from './VibeTagPicker';
+import type { VibeTagId } from '../shared/vibeMatch';
 
 const HERO_CAMPUS_QUICK_PICKS: readonly {
   institute: string;
@@ -161,6 +163,8 @@ interface LandingScreenProps {
   highShieldMode?: boolean;
   onOpenCommandPalette?: () => void;
   onStartDivisionMatch?: (division: BangladeshDivisionId) => void;
+  vibeTags?: readonly VibeTagId[];
+  onChangeVibeTags?: (next: VibeTagId[]) => void;
 }
 
 export function LandingScreen({
@@ -225,6 +229,8 @@ export function LandingScreen({
   highShieldMode = false,
   onOpenCommandPalette,
   onStartDivisionMatch,
+  vibeTags = [],
+  onChangeVibeTags,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
@@ -621,6 +627,15 @@ export function LandingScreen({
                     {lang === 'bn' ? 'আরো ক্যাম্পাস ↓' : 'More campuses ↓'}
                   </button>
                 </div>
+
+                {onChangeVibeTags && (
+                  <VibeTagPicker
+                    selectedTags={vibeTags}
+                    onChangeTags={onChangeVibeTags}
+                    lang={lang}
+                    hapticsEnabled={hapticsEnabled}
+                  />
+                )}
               </div>
             </div>
 
