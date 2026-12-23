@@ -12,6 +12,12 @@ import {
 } from '../shared/departmentTheme.ts';
 import type { UiLanguage } from '../shared/i18n.ts';
 import { ANY_INSTITUTE } from '../shared/institutes.ts';
+import type { BtebInstituteSummaryItem, BtebDatasetSummary } from '../shared/btebResults.ts';
+import {
+  EXAM_SHIFT_META,
+  sortRoutineEntriesChronologically,
+  type CustomRoutineEntry,
+} from '../shared/btebAcademicTools.ts';
 import { stripControlAndBidi } from '../shared/validation.ts';
 import { wrapCanvasText } from './confessionCardExport.ts';
 
@@ -1631,5 +1637,380 @@ export async function exportCareerBlueprintCardPng(
     preferShare,
   );
 }
+
+export interface ExportInstituteSummaryCardOptions {
+  dataset: BtebDatasetSummary;
+  institute: BtebInstituteSummaryItem;
+  nationalPassRatePct: number;
+  lang: UiLanguage;
+  preferShare?: boolean;
+}
+
+/**
+ * Generates a crisp 9:16 (1080×1920) Dark Blueprint Institute Pass Rate Summary PNG
+ * with Hind Siliguri safe padding and polytechnicstrangers.bd stamp.
+ */
+export async function exportInstituteSummaryCardPng(
+  options: ExportInstituteSummaryCardOptions,
+): Promise<'shared' | 'downloaded' | 'failed'> {
+  if (typeof document === 'undefined') return 'failed';
+  await ensureFontsLoaded();
+
+  const { dataset, institute, nationalPassRatePct, lang, preferShare = false } = options;
+  const W = POLY_FLEX_CARD_W;
+  const H = POLY_FLEX_CARD_H;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'failed';
+
+  const uiFont = lang === 'bn' ? BANGLA_FONT : DISPLAY_FONT;
+  const accentHex = institute.passRatePct >= 65 ? '#10b981' : '#f59e0b';
+  drawBlueprintBackdrop(ctx, W, H, accentHex);
+
+  // Header Badge
+  ctx.textAlign = 'center';
+  ctx.fillStyle = accentHex;
+  ctx.font = `700 24px ${MONO_FONT}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'BTEB ইনস্টিটিউট রেজাল্ট অ্যানালিটিক্স'
+      : 'BTEB INSTITUTE RESULT ANALYTICS',
+    W / 2,
+    132,
+  );
+
+  // Sheet title subtitle
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 26px ${uiFont}`;
+  const sheetLines = wrapCanvasText(
+    stripControlAndBidi(dataset.title, false),
+    W - 200,
+    (t) => ctx.measureText(t).width,
+  ).slice(0, 2);
+  sheetLines.forEach((line, idx) => {
+    ctx.fillText(line, W / 2, 186 + idx * 40);
+  });
+
+  // Institute Code Pill
+  const cardX = 96;
+  const cardW = W - 192;
+  const heroY = 290;
+  drawRoundedRect(ctx, cardX, heroY, cardW, 380, 30);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.92)';
+  ctx.fill();
+  ctx.strokeStyle = `${accentHex}66`;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  if (institute.instituteCode) {
+    drawRoundedRect(ctx, W / 2 - 150, heroY + 34, 300, 48, 14);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.fill();
+    ctx.fillStyle = '#34d399';
+    ctx.font = `700 24px ${MONO_FONT}`;
+    ctx.fillText(`CODE ${institute.instituteCode}`, W / 2, heroY + 67);
+  }
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 44px ${uiFont}`;
+  const instLines = wrapCanvasText(
+    stripControlAndBidi(institute.instituteName, false),
+    cardW - 84,
+    (t) => ctx.measureText(t).width,
+  ).slice(0, 3);
+  const instStartY = institute.instituteCode ? heroY + 150 : heroY + 120;
+  instLines.forEach((line, idx) => {
+    ctx.fillText(line, W / 2, instStartY + idx * 62);
+  });
+
+  // Giant Pass Rate Ring/Metric Panel
+  const metricY = 720;
+  drawRoundedRect(ctx, cardX, metricY, cardW, 360, 30);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `700 24px ${MONO_FONT}`;
+  ctx.fillText(
+    lang === 'bn' ? 'সামগ্রিক পাসের হার' : 'INSTITUTE PASS RATE',
+    W / 2,
+    metricY + 62,
+  );
+
+  ctx.fillStyle = accentHex;
+  ctx.font = `800 124px ${MONO_FONT}`;
+  ctx.fillText(`${institute.passRatePct.toFixed(1)}%`, W / 2, metricY + 206);
+
+  // Pass vs Referred Progress Bar
+  const barX = cardX + 56;
+  const barW = cardW - 112;
+  const barY = metricY + 258;
+  drawRoundedRect(ctx, barX, barY, barW, 24, 12);
+  ctx.fillStyle = 'rgba(244, 63, 94, 0.28)';
+  ctx.fill();
+
+  const fillW = Math.max(
+    18,
+    Math.round((Math.min(100, Math.max(0, institute.passRatePct)) / 100) * barW),
+  );
+  drawRoundedRect(ctx, barX, barY, fillW, 24, 12);
+  ctx.fillStyle = accentHex;
+  ctx.fill();
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = `600 22px ${MONO_FONT}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? `জাতীয় গড় পাসের হার: ${nationalPassRatePct.toFixed(1)}%`
+      : `National Sheet Average: ${nationalPassRatePct.toFixed(1)}%`,
+    W / 2,
+    metricY + 324,
+  );
+
+  // 3 KPI Boxes (Total, Passed, Referred)
+  const kpiY = 1130;
+  const gap = 24;
+  const boxW = Math.floor((cardW - gap * 2) / 3);
+  const kpis = [
+    {
+      label: lang === 'bn' ? 'মোট শিক্ষার্থী' : 'TOTAL',
+      val: institute.totalRolls.toLocaleString(),
+      color: '#f8fafc',
+      border: 'rgba(148, 163, 184, 0.24)',
+    },
+    {
+      label: lang === 'bn' ? 'পাস করেছে' : 'PASSED',
+      val: institute.passedCount.toLocaleString(),
+      color: '#34d399',
+      border: 'rgba(16, 185, 129, 0.42)',
+    },
+    {
+      label: lang === 'bn' ? 'রেফার্ড' : 'REFERRED',
+      val: institute.referredCount.toLocaleString(),
+      color: '#fb7185',
+      border: 'rgba(251, 113, 133, 0.42)',
+    },
+  ];
+
+  kpis.forEach((k, idx) => {
+    const bx = cardX + idx * (boxW + gap);
+    drawRoundedRect(ctx, bx, kpiY, boxW, 210, 24);
+    ctx.fillStyle = 'rgba(18, 22, 31, 0.9)';
+    ctx.fill();
+    ctx.strokeStyle = k.border;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `700 22px ${uiFont}`;
+    ctx.fillText(k.label, bx + boxW / 2, kpiY + 66);
+
+    ctx.fillStyle = k.color;
+    ctx.font = `800 54px ${MONO_FONT}`;
+    ctx.fillText(k.val, bx + boxW / 2, kpiY + 146);
+  });
+
+  // Meta note
+  ctx.fillStyle = '#64748b';
+  ctx.font = `500 24px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? `প্রবিধান ${dataset.regulation} · ${dataset.semester}ম পর্ব · জিরো-পিআইআই অ্যানালিটিক্স`
+      : `Regulation ${dataset.regulation} · Semester ${dataset.semester} · Zero-PII Analytics`,
+    W / 2,
+    1440,
+  );
+
+  // Footer Stamp
+  const footerLineY = H - 220;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(120, footerLineY);
+  ctx.lineTo(W - 120, footerLineY);
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 40px ${MONO_FONT}`;
+  ctx.fillText('polytechnicstrangers.bd', W / 2, footerLineY + 74);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 24px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'ইনস্টিটিউট-ভিত্তিক বিটিইবি রেজাল্ট · /institute-results'
+      : 'Institute-Wise BTEB Result Analytics · /institute-results',
+    W / 2,
+    footerLineY + 124,
+  );
+
+  const safeSlug = (institute.instituteCode || 'institute').replace(/[^a-z0-9]/gi, '');
+  return deliverCanvasPng(
+    canvas,
+    `bteb-institute-${safeSlug}-summary.png`,
+    `${institute.instituteName} — BTEB Result Summary`,
+    `${institute.instituteName} Pass Rate: ${institute.passRatePct.toFixed(1)}% (${institute.passedCount}/${institute.totalRolls}) — polytechnicstrangers.bd/institute-results`,
+    preferShare,
+  );
+}
+
+export interface ExportCustomExamRoutineCardOptions {
+  title: string;
+  departmentLabel: string;
+  semester: number;
+  entries: readonly CustomRoutineEntry[];
+  lang: UiLanguage;
+  preferShare?: boolean;
+}
+
+/**
+ * Generates a crisp 9:16 (1080×1920) Dark Blueprint Personal Exam Routine PNG
+ * with Hind Siliguri safe padding and polytechnicstrangers.bd stamp.
+ */
+export async function exportCustomExamRoutineCardPng(
+  options: ExportCustomExamRoutineCardOptions,
+): Promise<'shared' | 'downloaded' | 'failed'> {
+  if (typeof document === 'undefined') return 'failed';
+  await ensureFontsLoaded();
+
+  const { title, departmentLabel, semester, entries, lang, preferShare = false } = options;
+  const W = POLY_FLEX_CARD_W;
+  const H = POLY_FLEX_CARD_H;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'failed';
+
+  const uiFont = lang === 'bn' ? BANGLA_FONT : DISPLAY_FONT;
+  const accentHex = '#10b981';
+  drawBlueprintBackdrop(ctx, W, H, accentHex);
+
+  // Header
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#34d399';
+  ctx.font = `700 24px ${MONO_FONT}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'ব্যক্তিগত বিটিইবি পরীক্ষার রুটিন'
+      : 'PERSONAL BTEB EXAM ROUTINE',
+    W / 2,
+    126,
+  );
+
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = `700 48px ${uiFont}`;
+  const titleLines = wrapCanvasText(
+    stripControlAndBidi(title, false) || 'My Exam Routine',
+    W - 180,
+    (t) => ctx.measureText(t).width,
+  ).slice(0, 2);
+  titleLines.forEach((line, idx) => {
+    ctx.fillText(line, W / 2, 196 + idx * 62);
+  });
+
+  const semLabel =
+    lang === 'bn'
+      ? `${SEMESTER_ORDINALS_BN[Math.max(0, Math.min(7, semester - 1))]} পর্ব`
+      : `${SEMESTER_ORDINALS_EN[Math.max(0, Math.min(7, semester - 1))]} Semester`;
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 26px ${uiFont}`;
+  ctx.fillText(`${departmentLabel}  ·  ${semLabel}`, W / 2, 314);
+
+  // Sorted routine list (up to 11 rows fit cleanly on 9:16 with generous breathing room)
+  const sorted = sortRoutineEntriesChronologically(entries).slice(0, 11);
+  const cardX = 84;
+  const cardW = W - 168;
+  const listTop = 368;
+  const rowH = sorted.length > 8 ? 106 : 122;
+  const rowGap = 14;
+
+  sorted.forEach((row, idx) => {
+    const ry = listTop + idx * (rowH + rowGap);
+    drawRoundedRect(ctx, cardX, ry, cardW, rowH, 20);
+    ctx.fillStyle = row.isReferred
+      ? 'rgba(245, 158, 11, 0.10)'
+      : 'rgba(18, 22, 31, 0.90)';
+    ctx.fill();
+    ctx.strokeStyle = row.isReferred
+      ? 'rgba(245, 158, 11, 0.42)'
+      : 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Left Date Block
+    drawRoundedRect(ctx, cardX + 18, ry + 16, 196, rowH - 32, 14);
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#34d399';
+    ctx.font = `700 24px ${MONO_FONT}`;
+    ctx.fillText(row.examDate || 'TBD', cardX + 18 + 98, ry + rowH * 0.46);
+
+    const shiftMeta = EXAM_SHIFT_META[row.shift];
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = `600 20px ${uiFont}`;
+    ctx.fillText(
+      lang === 'bn' ? shiftMeta.timeBn : shiftMeta.timeEn,
+      cardX + 18 + 98,
+      ry + rowH * 0.78,
+    );
+
+    // Subject Code + Title
+    ctx.textAlign = 'left';
+    ctx.fillStyle = row.isReferred ? '#fbbf24' : '#34d399';
+    ctx.font = `700 22px ${MONO_FONT}`;
+    const codeTag = row.isReferred ? `${row.code} · REFERRED` : row.code;
+    ctx.fillText(codeTag, cardX + 236, ry + rowH * 0.42);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `600 28px ${uiFont}`;
+    const subLines = wrapCanvasText(
+      stripControlAndBidi(row.subject, false),
+      cardW - 266,
+      (t) => ctx.measureText(t).width,
+    ).slice(0, 1);
+    ctx.fillText(subLines[0] ?? row.subject, cardX + 236, ry + rowH * 0.78);
+  });
+
+  // Footer Stamp
+  const footerLineY = H - 200;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(120, footerLineY);
+  ctx.lineTo(W - 120, footerLineY);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 40px ${MONO_FONT}`;
+  ctx.fillText('polytechnicstrangers.bd', W / 2, footerLineY + 70);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 24px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'নিজের পরীক্ষার রুটিন বানাও · /exam-routine'
+      : 'Build Your Custom BTEB Exam Routine · /exam-routine',
+    W / 2,
+    footerLineY + 118,
+  );
+
+  return deliverCanvasPng(
+    canvas,
+    `my-bteb-exam-routine-sem${semester}.png`,
+    `${title} — BTEB Exam Routine`,
+    `My Custom BTEB Exam Routine (${departmentLabel}) — polytechnicstrangers.bd/exam-routine`,
+    preferShare,
+  );
+}
+
 
 

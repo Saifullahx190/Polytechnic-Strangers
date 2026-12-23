@@ -69,6 +69,7 @@ import {
   type LegalPageSlug,
 } from '../shared/legalRoutes';
 import { VibeTagPicker } from './VibeTagPicker';
+import { SponsorFooterStrip } from './SponsorFooterStrip';
 import type { VibeTagId } from '../shared/vibeMatch';
 
 const HERO_CAMPUS_QUICK_PICKS: readonly {
@@ -1517,30 +1518,7 @@ export function LandingScreen({
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span>Polytechnic Strangers · polytechnicstrangers.bd</span>
-            {sponsor && (
-              <span
-                data-testid="sponsor-badge-footer"
-                className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400"
-              >
-                <span aria-hidden="true">·</span>
-                <span>{s.poweredBy}</span>
-                {sponsor.url ? (
-                  <a
-                    href={sponsor.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-0.5 font-semibold text-teal-700 dark:text-teal-400 hover:underline underline-offset-2"
-                  >
-                    <span>{sponsor.name}</span>
-                    <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                  </a>
-                ) : (
-                  <span className="font-semibold text-zinc-700 dark:text-zinc-200">
-                    {sponsor.name}
-                  </span>
-                )}
-              </span>
-            )}
+            <SponsorFooterStrip lang={lang} />
           </div>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <button

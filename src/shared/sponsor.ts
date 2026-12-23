@@ -37,3 +37,69 @@ export function resolveSponsorConfig(
 
   return buildResult(null);
 }
+
+export interface FooterSponsorLink {
+  name: string;
+  url: string | null;
+}
+
+export interface FooterSponsorStripConfig {
+  host: FooterSponsorLink | null;
+  partner: FooterSponsorLink | null;
+}
+
+const PRIVATE_OR_LOCAL_HOST_RE =
+  /^(?:localhost|127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0|\[::1\]|172\.(?:1[6-9]|2\d|3[0-1])\.)/i;
+
+/**
+ * Strictly validates sponsor/host URLs:
+ * - Only `https://` protocol allowed (rejects `http:`, `javascript:`, `data:`, etc.)
+ * - Rejects embedded username/password credentials
+ * - Rejects localhost and RFC1918/loopback hosts
+ */
+export function validateStrictHttpsSponsorUrl(rawUrl: string | undefined): string | null {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed || trimmed.length > 300) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    if (parsed.username || parsed.password) return null;
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return null;
+    if (PRIVATE_OR_LOCAL_HOST_RE.test(parsed.hostname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the optional "Hosted on [Name]" and "Partner: [Name]" footer strip
+ * from environment variables with strict HTTPS-only URL enforcement.
+ */
+export function resolveFooterSponsorStrip(env: {
+  hostName?: string;
+  hostUrl?: string;
+  partnerName?: string;
+  partnerUrl?: string;
+}): FooterSponsorStripConfig | null {
+  const hostName = (env.hostName ?? '').trim().slice(0, 60);
+  const partnerName = (env.partnerName ?? '').trim().slice(0, 60);
+
+  const host: FooterSponsorLink | null = hostName
+    ? {
+        name: hostName,
+        url: validateStrictHttpsSponsorUrl(env.hostUrl),
+      }
+    : null;
+
+  const partner: FooterSponsorLink | null = partnerName
+    ? {
+        name: partnerName,
+        url: validateStrictHttpsSponsorUrl(env.partnerUrl),
+      }
+    : null;
+
+  if (!host && !partner) return null;
+  return { host, partner };
+}
+

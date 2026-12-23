@@ -20,6 +20,7 @@ import {
 } from '../shared/legalRoutes';
 import type { UiLanguage } from '../shared/i18n';
 import type { ThemeMode } from '../hooks/useTheme';
+import { SponsorFooterStrip } from './SponsorFooterStrip';
 
 interface LegalPageScreenProps {
   slug: LegalPageSlug;
@@ -560,10 +561,13 @@ export function LegalPageScreen({
 
         {/* Quiet Legal Footer */}
         <footer className="pt-2 pb-4 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
-          <span className="inline-flex items-center gap-1.5">
-            <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>Polytechnic Strangers · polytechnicstrangers.bd</span>
-          </span>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              <span>Polytechnic Strangers · polytechnicstrangers.bd</span>
+            </span>
+            <SponsorFooterStrip lang={lang} />
+          </div>
           <button
             type="button"
             onClick={onBackToHome}

@@ -271,6 +271,10 @@ import {
   type LegalPageSlug,
 } from './shared/legalRoutes';
 import {
+  getSeoPathForToolkitTab,
+  resolveToolkitTabFromPath,
+} from './shared/seoRoutes';
+import {
   type TongChatMessage,
   type TongSeatNumber,
   type TongTableSnapshot,
@@ -444,6 +448,9 @@ export default function App() {
 
   const resolveToolkitTabFromUrl = (): ToolkitTab => {
     if (typeof window === 'undefined') return 'results';
+    const fromPath = resolveToolkitTabFromPath(window.location.pathname);
+    if (fromPath) return fromPath;
+
     const params = new URLSearchParams(window.location.search);
     const tab = (
       params.get('tab') ||
@@ -452,6 +459,12 @@ export default function App() {
       ''
     ).toLowerCase();
     if (tab === 'results' || tab === 'result') return 'results';
+    if (tab === 'institutes' || tab === 'institute') return 'institutes';
+    if (tab === 'booklist' || tab === 'books') return 'booklist';
+    if (tab === 'notices' || tab === 'routine' || tab === 'exam-routine')
+      return 'notices';
+    if (tab === 'fee' || tab === 'form-fillup' || tab === 'form-fillup-fee')
+      return 'fee';
     if (tab === 'calculators' || tab === 'attendance' || tab === 'age')
       return 'calculators';
     if (tab === 'flex') return 'flex';
@@ -3523,15 +3536,19 @@ export default function App() {
     [enterMatchmaking, teardownP2p, wipeE2eeSession],
   );
 
-  const handleOpenToolkit = useCallback((tab: ToolkitTab = 'cgpa') => {
+  const handleOpenToolkit = useCallback((tab: ToolkitTab = 'results') => {
     setToolkitInitialTab(tab);
     runViewTransition(() => setScreen('toolkit'));
-    if (typeof window !== 'undefined' && window.location.pathname !== '/toolkit') {
-      try {
-        window.history.pushState(null, '', '/toolkit');
-      } catch {
-        // Ignore history restrictions in sandboxed environments
+    if (typeof window !== 'undefined') {
+      const targetPath = getSeoPathForToolkitTab(tab);
+      if (window.location.pathname !== targetPath) {
+        try {
+          window.history.pushState(null, '', targetPath);
+        } catch {
+          // Ignore history restrictions in sandboxed environments
+        }
       }
+      window.scrollTo({ top: 0, behavior: 'auto' });
     }
   }, []);
 

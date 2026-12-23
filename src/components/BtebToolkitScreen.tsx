@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   Award,
+  Banknote,
   Bell,
   BookOpen,
+  Building2,
   Calculator,
   CalendarClock,
   CheckCircle2,
@@ -55,16 +57,29 @@ import { BtebFunToolsTab } from './toolkit/BtebFunToolsTab';
 import { BtebEducationalGuide } from './toolkit/BtebEducationalGuide';
 import { CareerCompassCard } from './toolkit/CareerCompassCard';
 import { AdSlot } from './AdSlot';
+import { SponsorFooterStrip } from './SponsorFooterStrip';
 import { localVault } from '../utils/localVault';
+import {
+  getSeoPathForToolkitTab,
+  resolveSeoRouteMeta,
+} from '../shared/seoRoutes';
 
 const LazyBtebBooklistTab = lazy(() => import('./toolkit/BtebBooklistTab'));
 const LazyBtebNoticesTab = lazy(() => import('./toolkit/BtebNoticesTab'));
+const LazyBtebInstituteResultsTab = lazy(
+  () => import('./toolkit/BtebInstituteResultsTab'),
+);
+const LazyBtebFormFillupFeeTab = lazy(
+  () => import('./toolkit/BtebFormFillupFeeTab'),
+);
 
 export type ToolkitTab =
   | 'results'
+  | 'institutes'
   | 'cgpa'
   | 'booklist'
   | 'notices'
+  | 'fee'
   | 'calculators'
   | 'flex'
   | 'fun';
@@ -178,7 +193,7 @@ export function BtebToolkitScreen({
     return () => window.clearTimeout(timer);
   }, [exportFeedback]);
 
-  // Dynamic /toolkit SEO metadata + JSON-LD structured data for BTEB Academic Super-Hub
+  // Dynamic dedicated-route SEO metadata, canonical URL & JSON-LD structured data
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const prevTitle = document.title;
@@ -191,19 +206,22 @@ export function BtebToolkitScreen({
     const ogDescMeta = document.querySelector<HTMLMetaElement>(
       'meta[property="og:description"]',
     );
+    const canonicalLink = document.querySelector<HTMLLinkElement>(
+      'link[rel="canonical"]',
+    );
     const prevDesc = descMeta?.getAttribute('content') ?? null;
     const prevOgTitle = ogTitleMeta?.getAttribute('content') ?? null;
     const prevOgDesc = ogDescMeta?.getAttribute('content') ?? null;
+    const prevCanonical = canonicalLink?.getAttribute('href') ?? null;
 
-    const toolkitTitle =
-      'BTEB Academic Super-Hub — Auto Result Finder, Squad Check, Probidhan 2022 Booklist & CGPA Calculator | Polytechnic Strangers';
-    const toolkitDesc =
-      'Instant auto-detect BTEB roll result finder, 10-friend squad checker, referred subject code decoder, Probidhan 2022 booklist, weighted CGPA simulator, and BTEB exam routine countdowns.';
+    const seoPath = getSeoPathForToolkitTab(activeTab);
+    const resolved = resolveSeoRouteMeta(seoPath);
 
-    document.title = toolkitTitle;
-    descMeta?.setAttribute('content', toolkitDesc);
-    ogTitleMeta?.setAttribute('content', toolkitTitle);
-    ogDescMeta?.setAttribute('content', toolkitDesc);
+    document.title = resolved.route.title;
+    descMeta?.setAttribute('content', resolved.route.description);
+    ogTitleMeta?.setAttribute('content', resolved.route.ogTitle);
+    ogDescMeta?.setAttribute('content', resolved.route.ogDescription);
+    canonicalLink?.setAttribute('href', resolved.canonicalUrl);
 
     const scriptId = 'toolkit-superhub-jsonld';
     let scriptEl = document.getElementById(scriptId) as HTMLScriptElement | null;
@@ -213,29 +231,7 @@ export function BtebToolkitScreen({
       scriptEl.type = 'application/ld+json';
       document.head.appendChild(scriptEl);
     }
-    scriptEl.textContent = JSON.stringify({
-      '@context': 'https://schema.org',
-      '@type': 'WebApplication',
-      name: 'BTEB Academic Super-Hub — Polytechnic Strangers',
-      url: 'https://polytechnicstrangers.bd/toolkit',
-      applicationCategory: 'EducationalApplication',
-      operatingSystem: 'All',
-      inLanguage: ['en', 'bn'],
-      description: toolkitDesc,
-      featureList: [
-        'Auto-Detect BTEB Roll Result Finder across all published semester sheets in <10ms',
-        '10-Friend Squad Batch Result Checker with 9:16 Blueprint PNG Export',
-        'Auto-Decoded BTEB Probidhan 2022 & 2016 Referred Subject Code Titles',
-        'Searchable BTEB Probidhan 2022 Booklist & Subject Code Directory across 8 Departments',
-        'Weighted BTEB Probidhan 2022 & 2016 CGPA Calculator, Target Goal Simulator & DUET Career Compass',
-        'BTEB Exam Routine Live Countdowns & Official Notice Board',
-      ],
-      offers: {
-        '@type': 'Offer',
-        price: '0',
-        priceCurrency: 'BDT',
-      },
-    });
+    scriptEl.textContent = JSON.stringify(resolved.jsonLdObject);
 
     return () => {
       document.title = prevTitle;
@@ -244,9 +240,25 @@ export function BtebToolkitScreen({
         ogTitleMeta.setAttribute('content', prevOgTitle);
       if (ogDescMeta && prevOgDesc !== null)
         ogDescMeta.setAttribute('content', prevOgDesc);
+      if (canonicalLink && prevCanonical !== null)
+        canonicalLink.setAttribute('href', prevCanonical);
       document.getElementById(scriptId)?.remove();
     };
-  }, []);
+  }, [activeTab]);
+
+  const handleSelectTab = (nextTab: ToolkitTab) => {
+    setActiveTab(nextTab);
+    if (typeof window !== 'undefined') {
+      const targetPath = getSeoPathForToolkitTab(nextTab);
+      if (window.location.pathname !== targetPath) {
+        try {
+          window.history.replaceState(null, '', targetPath);
+        } catch {
+          // Ignore restricted history API contexts
+        }
+      }
+    }
+  };
 
   const cgpaSummary = useMemo(
     () => calculateBtebCgpa(probidhan, semesterInputs),
@@ -460,7 +472,7 @@ export function BtebToolkitScreen({
             </div>
           </div>
 
-          {/* 7-Tab Studio Segmented Strip (scroll-clean no-scrollbar on mobile) */}
+          {/* 9-Tab Studio Segmented Strip (scroll-clean no-scrollbar on mobile) */}
           <div
             role="tablist"
             aria-label={s.toolkitTitle}
@@ -473,6 +485,12 @@ export function BtebToolkitScreen({
                   testId: 'toolkit-tab-results',
                   icon: FileSearch,
                   label: lang === 'bn' ? 'বিটিইবি রেজাল্ট' : 'BTEB Result',
+                },
+                {
+                  id: 'institutes' as const,
+                  testId: 'toolkit-tab-institutes',
+                  icon: Building2,
+                  label: lang === 'bn' ? 'ইনস্টিটিউট রেজাল্ট' : 'Institute Results',
                 },
                 {
                   id: 'cgpa' as const,
@@ -491,6 +509,12 @@ export function BtebToolkitScreen({
                   testId: 'toolkit-tab-notices',
                   icon: Bell,
                   label: lang === 'bn' ? 'রুটিন ও নোটিশ' : 'Routine & Notices',
+                },
+                {
+                  id: 'fee' as const,
+                  testId: 'toolkit-tab-fee',
+                  icon: Banknote,
+                  label: lang === 'bn' ? 'ফর্ম ফিলাপ ফি' : 'Form Fill-up Fee',
                 },
                 {
                   id: 'calculators' as const,
@@ -521,7 +545,7 @@ export function BtebToolkitScreen({
                   role="tab"
                   aria-selected={selected}
                   data-testid={tab.testId}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() => handleSelectTab(tab.id)}
                   className={`min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-100 cursor-pointer ${
                     selected
                       ? 'bg-white dark:bg-[#191e2a] text-emerald-700 dark:text-emerald-400 border border-zinc-200/90 dark:border-emerald-500/30 shadow-xs'
@@ -1064,6 +1088,40 @@ export function BtebToolkitScreen({
         )}
 
         {/* ================================================================ */}
+        {/* TAB: INSTITUTE-WISE RESULT BROWSER & NATIONAL SHEET ANALYTICS    */}
+        {/* ================================================================ */}
+        {activeTab === 'institutes' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'ইনস্টিটিউট অ্যানালিটিক্স লোড হচ্ছে…'
+                  : 'Loading Institute Results & National Analytics…'}
+              </div>
+            }
+          >
+            <LazyBtebInstituteResultsTab lang={lang} />
+          </Suspense>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB: BTEB FORM FILL-UP FEE ESTIMATOR                             */}
+        {/* ================================================================ */}
+        {activeTab === 'fee' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'ফর্ম ফিলাপ ফি ক্যালকুলেটর লোড হচ্ছে…'
+                  : 'Loading Form Fill-up Fee Estimator…'}
+              </div>
+            }
+          >
+            <LazyBtebFormFillupFeeTab lang={lang} />
+          </Suspense>
+        )}
+
+        {/* ================================================================ */}
         {/* TAB 2: VIRAL "POLYTECHNIC IDENTITY FLEX CARD" (9:16 STORY PNG)   */}
         {/* ================================================================ */}
         {activeTab === 'flex' && (
@@ -1464,6 +1522,9 @@ export function BtebToolkitScreen({
 
         {/* Optional Policy-Safe Zero-CLS Toolkit Footer AdSlot (renders null when unset) */}
         <AdSlot placement="toolkit" lang={lang} />
+
+        {/* Optional Clean Host / Partner Footer Strip (renders null when unset) */}
+        <SponsorFooterStrip lang={lang} className="justify-center pt-1 pb-4" />
       </main>
     </div>
   );

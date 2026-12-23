@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -125,6 +126,7 @@ import { DailyPollStore } from './src/shared/dailyPoll.ts';
 import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
   BTEB_MAX_BATCH_CHECK_ROLLS,
+  BTEB_MAX_INSTITUTE_PAGE_SIZE,
   BtebBatchUploadManager,
   BtebResultStore,
   MAX_BTEB_RAW_TEXT_CHARS,
@@ -268,10 +270,19 @@ import {
   buildAdsTxtContent,
   normalizeAdSensePublisherId,
 } from './src/shared/adsense.ts';
+import {
+  DEFAULT_SITE_ORIGIN,
+  buildSitemapXml,
+  injectRouteSeoIntoHtml,
+  normalizeSiteOrigin,
+} from './src/shared/seoRoutes.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const PUBLIC_SITE_ORIGIN = normalizeSiteOrigin(
+  process.env.SITE_ORIGIN || process.env.APP_URL || DEFAULT_SITE_ORIGIN,
+);
 const TURNSTILE_SECRET_KEY = (process.env.TURNSTILE_SECRET_KEY ?? '').trim();
 const ADSENSE_PUBLISHER_ID = normalizeAdSensePublisherId(
   process.env.ADSENSE_PUBLISHER_ID ?? process.env.VITE_ADSENSE_CLIENT,
@@ -5708,6 +5719,100 @@ async function startServer() {
     res.json(outcome);
   });
 
+  // Institute-Wise Result Browser & National Sheet Analytics (zero-PII, IP rate-limited)
+  app.get('/api/bteb-results/institutes', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(btebResultApiLimiter, clientIp)) {
+      res.setHeader('Retry-After', '15');
+      res.status(429).json({
+        error: 'Too many requests. Please wait a few seconds and try again.',
+      });
+      return;
+    }
+
+    const datasets = btebResultStore.listDatasetSummaries();
+    const requestedId =
+      typeof req.query.datasetId === 'string' ? req.query.datasetId.trim() : '';
+    const query = typeof req.query.q === 'string' ? req.query.q : '';
+    const targetId = requestedId || datasets[0]?.id || '';
+
+    if (!targetId) {
+      res.setHeader('Cache-Control', 'public, max-age=30');
+      res.json({ datasets, analytics: null });
+      return;
+    }
+
+    if (!isValidDatasetId(targetId)) {
+      res.status(400).json({ error: 'Invalid dataset ID.' });
+      return;
+    }
+
+    const analytics = btebResultStore.getDatasetInstitutes(targetId, query);
+    if (!analytics) {
+      res.status(404).json({ error: 'Selected BTEB result sheet was not found.' });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json({ datasets, analytics });
+  });
+
+  // Bounded Institute Roll Table Pagination (strictly max 100 rolls/page, IP rate-limited)
+  app.get('/api/bteb-results/institutes/rolls', (req, res) => {
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    if (clientIp !== 'unknown' && !allowWithShield(btebResultApiLimiter, clientIp)) {
+      res.setHeader('Retry-After', '15');
+      res.status(429).json({
+        error: 'Too many requests. Please wait a few seconds and try again.',
+      });
+      return;
+    }
+
+    const datasetId =
+      typeof req.query.datasetId === 'string' ? req.query.datasetId.trim() : '';
+    if (!isValidDatasetId(datasetId)) {
+      res.status(400).json({ error: 'Invalid dataset ID.' });
+      return;
+    }
+
+    const rawIdx = typeof req.query.instIdx === 'string' ? req.query.instIdx.trim() : '';
+    if (!/^\d{1,4}$/.test(rawIdx)) {
+      res.status(400).json({ error: 'Invalid institute index.' });
+      return;
+    }
+    const instIdx = Number.parseInt(rawIdx, 10);
+
+    const rawPage = typeof req.query.page === 'string' ? Number.parseInt(req.query.page, 10) : 1;
+    const rawPageSize =
+      typeof req.query.pageSize === 'string'
+        ? Number.parseInt(req.query.pageSize, 10)
+        : 50;
+    const safePageSize = Math.max(
+      1,
+      Math.min(BTEB_MAX_INSTITUTE_PAGE_SIZE, Number.isFinite(rawPageSize) ? rawPageSize : 50),
+    );
+    const statusParam =
+      typeof req.query.status === 'string' ? req.query.status.trim().toUpperCase() : 'ALL';
+    const statusFilter =
+      statusParam === 'PASSED' || statusParam === 'REFERRED' ? statusParam : 'all';
+    const rollQuery = typeof req.query.q === 'string' ? req.query.q : '';
+
+    const pageResult = btebResultStore.getInstituteRollsPage(datasetId, instIdx, {
+      page: Number.isFinite(rawPage) ? rawPage : 1,
+      pageSize: safePageSize,
+      status: statusFilter,
+      rollQuery,
+    });
+
+    if (!pageResult) {
+      res.status(404).json({ error: 'Institute or result sheet not found.' });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json(pageResult);
+  });
+
   // Public BTEB Exam Routine & Official Notice Board (zero PII, cached 30s)
   app.get('/api/bteb-notices', (req, res) => {
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
@@ -5924,24 +6029,57 @@ async function startServer() {
     res.status(404).json({ error: 'Not found' });
   });
 
+  // Dynamic XML Sitemap covering /, /toolkit, all 6 dedicated BTEB SEO routes & legal pages
+  app.get('/sitemap.xml', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.send(buildSitemapXml(PUBLIC_SITE_ORIGIN));
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
-    app.use((req, res, next) => {
+    const devIndexHtmlPath = path.resolve(__dirname, 'index.html');
+    app.use(async (req, res, next) => {
       // Static assets and SPA page routes are strictly exempt from HTTP rate limiters
       if (isRateLimitExemptStaticOrPageRoute(req.path)) {
+        const acceptHeader = req.headers.accept ?? '';
+        const isInternalViteAsset =
+          req.path.startsWith('/@') ||
+          req.path.startsWith('/src/') ||
+          req.path.startsWith('/node_modules/');
+
         if (
-          req.path === '/' ||
-          req.path === '/toolkit' ||
-          req.path === '/admin' ||
-          req.path === '/about' ||
-          req.path === '/privacy' ||
-          req.path === '/terms' ||
-          req.path === '/contact' ||
-          req.path === '/index.html' ||
+          req.method === 'GET' &&
+          !isInternalViteAsset &&
+          shouldServeSpaFallback(req.path) &&
+          acceptHeader.includes('text/html')
+        ) {
+          try {
+            const rawHtml = fs.readFileSync(devIndexHtmlPath, 'utf8');
+            const seoInjected = injectRouteSeoIntoHtml(
+              rawHtml,
+              req.path,
+              PUBLIC_SITE_ORIGIN,
+            );
+            const transformed = await vite.transformIndexHtml(
+              req.originalUrl,
+              seoInjected,
+            );
+            res.setHeader('Cache-Control', 'no-cache');
+            res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.end(transformed);
+            return;
+          } catch (err) {
+            next(err);
+            return;
+          }
+        }
+
+        if (
           req.path === '/manifest.webmanifest' ||
           req.path === '/sw.js'
         ) {
@@ -5954,6 +6092,13 @@ async function startServer() {
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     const assetsPath = path.join(distPath, 'assets');
+    const distIndexPath = path.join(distPath, 'index.html');
+    let cachedDistIndexHtml: string | null = null;
+    try {
+      cachedDistIndexHtml = fs.readFileSync(distIndexPath, 'utf8');
+    } catch {
+      cachedDistIndexHtml = null;
+    }
 
     // Hashed Vite lazy chunks & assets: aggressive 1-year immutable caching (zero rate limiting)
     app.use(
@@ -5985,12 +6130,6 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'robots.txt'));
     });
 
-    app.get('/sitemap.xml', (_req, res) => {
-      res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-      res.sendFile(path.join(distPath, 'sitemap.xml'));
-    });
-
     app.use(
       express.static(distPath, {
         index: false,
@@ -6004,7 +6143,26 @@ async function startServer() {
         return;
       }
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(distPath, 'index.html'));
+      const baseHtml =
+        cachedDistIndexHtml ??
+        (() => {
+          try {
+            return fs.readFileSync(distIndexPath, 'utf8');
+          } catch {
+            return null;
+          }
+        })();
+      if (baseHtml) {
+        const html = injectRouteSeoIntoHtml(
+          baseHtml,
+          req.path,
+          PUBLIC_SITE_ORIGIN,
+        );
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.status(200).send(html);
+        return;
+      }
+      res.sendFile(distIndexPath);
     });
   }
 

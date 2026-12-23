@@ -174,6 +174,37 @@ export interface BtebBatchCheckOutcome {
   officialUrl: string;
 }
 
+export const BTEB_MAX_INSTITUTE_PAGE_SIZE = 100;
+
+export interface BtebInstituteSummaryItem {
+  instituteIndex: number;
+  instituteCode?: string;
+  instituteName: string;
+  label: string;
+  totalRolls: number;
+  passedCount: number;
+  referredCount: number;
+  passRatePct: number;
+}
+
+export interface BtebSheetAnalyticsSummary {
+  dataset: BtebDatasetSummary;
+  nationalPassRatePct: number;
+  nationalReferredRatePct: number;
+  instituteCount: number;
+  institutes: BtebInstituteSummaryItem[];
+}
+
+export interface BtebInstituteRollsPage {
+  dataset: BtebDatasetSummary;
+  institute: BtebInstituteSummaryItem;
+  page: number;
+  pageSize: number;
+  totalMatchingRolls: number;
+  totalPages: number;
+  entries: BtebRollEntry[];
+}
+
 export interface ReferredSubjectBadge {
   code: string;
   tags: Array<'T' | 'P'>;
@@ -2007,6 +2038,188 @@ export class BtebResultStore {
       searchedSheetsCount: orderedDatasets.length,
       results,
       officialUrl: BTEB_OFFICIAL_RESULT_URL,
+    };
+  }
+
+  /**
+   * Returns National Sheet Analytics (overall pass/referred ratio) plus searchable
+   * Institute-Wise summary list for a published BTEB result sheet.
+   * Strictly zero-PII: only aggregate counts and public institute code/name labels.
+   */
+  public getDatasetInstitutes(
+    datasetId: string,
+    rawQuery?: string,
+  ): BtebSheetAnalyticsSummary | null {
+    if (!isValidDatasetId(datasetId)) return null;
+    const dataset = this.datasets.get(datasetId);
+    if (!dataset) return null;
+
+    if (!dataset.instituteStats && dataset.institutes.length > 0) {
+      dataset.instituteStats = this.computeInstituteStats(
+        dataset.entriesMap,
+        dataset.institutes.length,
+      );
+    }
+
+    const q = stripControlAndBidi(rawQuery ?? '', false)
+      .trim()
+      .toLowerCase()
+      .slice(0, 80);
+
+    const institutes: BtebInstituteSummaryItem[] = [];
+    for (let idx = 0; idx < dataset.institutes.length; idx += 1) {
+      const label = dataset.institutes[idx];
+      const bucket = dataset.instituteStats?.get(idx);
+      const passedCount = bucket?.passed ?? 0;
+      const referredCount = bucket?.referred ?? 0;
+      const totalRolls = passedCount + referredCount;
+      if (totalRolls <= 0) continue;
+
+      if (q && !label.toLowerCase().includes(q)) continue;
+
+      const parsed = parseInstituteLabel(label);
+      const instituteName = parsed.name ?? label;
+      institutes.push({
+        instituteIndex: idx,
+        instituteCode: parsed.code,
+        instituteName,
+        label,
+        totalRolls,
+        passedCount,
+        referredCount,
+        passRatePct: Math.round((passedCount / totalRolls) * 1000) / 10,
+      });
+    }
+
+    // Order by total students descending, then institute code/name ascending
+    institutes.sort(
+      (a, b) =>
+        b.totalRolls - a.totalRolls ||
+        (a.instituteCode ?? a.label).localeCompare(b.instituteCode ?? b.label),
+    );
+
+    const total = dataset.summary.totalRolls;
+    const nationalPassRatePct =
+      total > 0 ? Math.round((dataset.summary.passedCount / total) * 1000) / 10 : 0;
+    const nationalReferredRatePct =
+      total > 0 ? Math.round((dataset.summary.referredCount / total) * 1000) / 10 : 0;
+
+    return {
+      dataset: this.cloneSummary(dataset.summary),
+      nationalPassRatePct,
+      nationalReferredRatePct,
+      instituteCount: dataset.instituteStats ? dataset.instituteStats.size : dataset.institutes.length,
+      institutes,
+    };
+  }
+
+  /**
+   * Returns a strictly bounded page (max 100 rolls/page) of decoded roll entries
+   * belonging to a specific institute inside a published BTEB sheet.
+   */
+  public getInstituteRollsPage(
+    datasetId: string,
+    instituteIndex: number,
+    options?: {
+      page?: number;
+      pageSize?: number;
+      status?: 'all' | 'PASSED' | 'REFERRED';
+      rollQuery?: string;
+    },
+  ): BtebInstituteRollsPage | null {
+    if (!isValidDatasetId(datasetId)) return null;
+    const dataset = this.datasets.get(datasetId);
+    if (!dataset) return null;
+    if (
+      !Number.isInteger(instituteIndex) ||
+      instituteIndex < 0 ||
+      instituteIndex >= dataset.institutes.length
+    ) {
+      return null;
+    }
+
+    if (!dataset.instituteStats) {
+      dataset.instituteStats = this.computeInstituteStats(
+        dataset.entriesMap,
+        dataset.institutes.length,
+      );
+    }
+
+    const bucket = dataset.instituteStats.get(instituteIndex);
+    const passedCount = bucket?.passed ?? 0;
+    const referredCount = bucket?.referred ?? 0;
+    const totalRolls = passedCount + referredCount;
+    const label = dataset.institutes[instituteIndex];
+    const parsedInst = parseInstituteLabel(label);
+    const instituteSummary: BtebInstituteSummaryItem = {
+      instituteIndex,
+      instituteCode: parsedInst.code,
+      instituteName: parsedInst.name ?? label,
+      label,
+      totalRolls,
+      passedCount,
+      referredCount,
+      passRatePct:
+        totalRolls > 0 ? Math.round((passedCount / totalRolls) * 1000) / 10 : 0,
+    };
+
+    const statusFilter =
+      options?.status === 'PASSED' || options?.status === 'REFERRED'
+        ? options.status
+        : 'all';
+    const cleanRollQuery = normalizeBtebRollInput(options?.rollQuery ?? '');
+    const pageSize = Math.max(
+      1,
+      Math.min(
+        BTEB_MAX_INSTITUTE_PAGE_SIZE,
+        Math.floor(Number(options?.pageSize) || 50),
+      ),
+    );
+    const requestedPage = Math.max(1, Math.floor(Number(options?.page) || 1));
+
+    const matchedRolls: Array<{ roll: string; encoded: string }> = [];
+    const targetIdxStr = String(instituteIndex);
+
+    for (const [roll, encoded] of dataset.entriesMap.entries()) {
+      const parts = encoded.split('|');
+      const kind = parts[0];
+      const idxStr =
+        kind === 'M' ? parts[3] : kind === 'P' || kind === 'R' ? parts[2] : undefined;
+      if (idxStr !== targetIdxStr) continue;
+
+      if (statusFilter === 'PASSED' && kind !== 'P' && kind !== 'M') continue;
+      if (statusFilter === 'REFERRED' && kind !== 'R') continue;
+      if (cleanRollQuery && !roll.includes(cleanRollQuery)) continue;
+
+      matchedRolls.push({ roll, encoded });
+    }
+
+    matchedRolls.sort((a, b) => a.roll.localeCompare(b.roll));
+
+    const totalMatchingRolls = matchedRolls.length;
+    const totalPages = Math.max(1, Math.ceil(totalMatchingRolls / pageSize));
+    const safePage = Math.min(requestedPage, totalPages);
+    const startIdx = (safePage - 1) * pageSize;
+    const pageSlice = matchedRolls.slice(startIdx, startIdx + pageSize);
+
+    const entries: BtebRollEntry[] = [];
+    for (const item of pageSlice) {
+      const decoded = decodeCompactRollValue(
+        item.roll,
+        item.encoded,
+        dataset.institutes,
+      );
+      if (decoded) entries.push(decoded);
+    }
+
+    return {
+      dataset: this.cloneSummary(dataset.summary),
+      institute: instituteSummary,
+      page: safePage,
+      pageSize,
+      totalMatchingRolls,
+      totalPages,
+      entries,
     };
   }
 }

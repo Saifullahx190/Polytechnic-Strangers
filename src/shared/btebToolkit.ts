@@ -543,7 +543,8 @@ export function validateFlexCodename(raw: string): CodenameValidationResult {
 
 /**
  * Checks whether the current browser URL directly targets the BTEB Student Toolkit
- * (`/toolkit`, `?view=toolkit`, or `#toolkit`) so students can bookmark/share it.
+ * (`/toolkit`, dedicated BTEB SEO routes, `?view=toolkit`, or `#toolkit`) so
+ * students can bookmark/share any specific tool directly.
  */
 export function isToolkitLocation(
   pathname: string,
@@ -551,7 +552,18 @@ export function isToolkitLocation(
   hash: string,
 ): boolean {
   const cleanPath = pathname.replace(/\/+$/, '').toLowerCase();
-  if (cleanPath === '/toolkit' || cleanPath === '/cgpa') return true;
+  if (
+    cleanPath === '/toolkit' ||
+    cleanPath === '/cgpa' ||
+    cleanPath === '/bteb-result' ||
+    cleanPath === '/institute-results' ||
+    cleanPath === '/cgpa-calculator' ||
+    cleanPath === '/bteb-booklist' ||
+    cleanPath === '/exam-routine' ||
+    cleanPath === '/form-fillup-fee'
+  ) {
+    return true;
+  }
   try {
     const params = new URLSearchParams(search);
     const view = (params.get('view') ?? '').trim().toLowerCase();
