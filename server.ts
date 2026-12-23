@@ -118,6 +118,7 @@ import {
 import { DailyPollStore } from './src/shared/dailyPoll.ts';
 import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
+  BtebBatchUploadManager,
   BtebResultStore,
   MAX_BTEB_RAW_TEXT_CHARS,
   isValidBtebExam,
@@ -126,10 +127,14 @@ import {
   isValidDatasetId,
   parseBtebResultSheet,
   parseBtebSemester,
+  sanitizeExamYear,
+  sanitizePublishedDate,
+  validateBtebBatchPayload,
 } from './src/shared/btebResults.ts';
 import {
+  deleteBtebDatasetFromDisk,
   loadBtebResultStoreFromDisk,
-  saveBtebResultStoreToDisk,
+  saveBtebDatasetToDisk,
 } from './server/btebResultPersistence.ts';
 import {
   isValidEntityId,
@@ -454,10 +459,12 @@ const campusChampionship = new CampusChampionshipStore();
 const safetyTransparency = new SafetyTransparencyTracker();
 const transparencyApiLimiter = new SlidingWindowLimiter(10_000, 30);
 
-// Roll-Based BTEB Result Finder store (admin-uploaded official sheets, persisted safely under ./data/)
+// Roll-Based BTEB Result Finder store (admin-uploaded official sheets, persisted safely under ./data/bteb-sheets/)
 const btebResultStore = new BtebResultStore();
 loadBtebResultStoreFromDisk(btebResultStore);
+const btebBatchManager = new BtebBatchUploadManager();
 const btebResultApiLimiter = new SlidingWindowLimiter(60_000, 30);
+const adminBtebBatchLimiter = new SlidingWindowLimiter(60_000, 120);
 
 // Per-socket anti-spam limiters for all non-message events
 const typingLimiter = new SlidingWindowLimiter(3_000, 10);
@@ -818,20 +825,32 @@ async function startServer() {
   const adminResultSheetJsonParser = express.json({ limit: '2mb' });
 
   app.use((req, res, next) => {
-    if (req.method === 'POST' && req.path === '/api/admin/bteb-results') {
+    if (
+      req.method === 'POST' &&
+      (req.path === '/api/admin/bteb-results' ||
+        req.path === '/api/admin/bteb-results/batch')
+    ) {
       // Rate-limit & authenticate BEFORE accepting a larger result sheet payload to block unauthenticated memory floods
       const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
-      if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
-        res.setHeader('Cache-Control', 'no-store, max-age=0');
-        res.setHeader('Pragma', 'no-cache');
-        res.status(429).json({ error: 'Too many admin API requests.' });
-        return;
-      }
+      const isBatchRoute = req.path === '/api/admin/bteb-results/batch';
       const auth = adminAuth.authenticateHeaders(req.headers);
       if (!auth.ok) {
+        if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
+          res.setHeader('Cache-Control', 'no-store, max-age=0');
+          res.setHeader('Pragma', 'no-cache');
+          res.status(429).json({ error: 'Too many admin API requests.' });
+          return;
+        }
         res.setHeader('Cache-Control', 'no-store, max-age=0');
         res.setHeader('Pragma', 'no-cache');
         res.status(auth.status).json({ error: auth.error });
+        return;
+      }
+      const limiter = isBatchRoute ? adminBtebBatchLimiter : adminApiLimiter;
+      if (clientIp !== 'unknown' && !allowWithShield(limiter, clientIp)) {
+        res.setHeader('Cache-Control', 'no-store, max-age=0');
+        res.setHeader('Pragma', 'no-cache');
+        res.status(429).json({ error: 'Too many admin API requests.' });
         return;
       }
       adminResultSheetJsonParser(req, res, next);
@@ -1129,6 +1148,8 @@ async function startServer() {
     adminLoginLimiter.prune(now);
     transparencyApiLimiter.prune(now);
     btebResultApiLimiter.prune(now);
+    adminBtebBatchLimiter.prune(now);
+    btebBatchManager.prune(now);
     for (const limiter of allSocketLimiters) {
       limiter.prune(now);
     }
@@ -5159,6 +5180,14 @@ async function startServer() {
   };
 
   app.use('/api/admin', (req, res, next) => {
+    // POST /api/admin/bteb-results and /batch already enforce fail-closed auth & rate limiting before JSON parsing
+    if (
+      req.method === 'POST' &&
+      (req.path === '/bteb-results' || req.path === '/bteb-results/batch')
+    ) {
+      next();
+      return;
+    }
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
     if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
       setAdminNoStore(res);
@@ -5442,7 +5471,7 @@ async function startServer() {
       return;
     }
     if (!isValidBtebRegulation(regulation)) {
-      res.status(400).json({ error: 'Invalid regulation. Choose 2022 or 2016.' });
+      res.status(400).json({ error: 'Invalid regulation. Choose 2022, 2016, or 2010.' });
       return;
     }
 
@@ -5471,6 +5500,48 @@ async function startServer() {
     });
   });
 
+  // Batched JSON upload for client-side parsed official BTEB PDFs (zero VPS RAM spike)
+  app.post('/api/admin/bteb-results/batch', (req, res) => {
+    setAdminNoStore(res);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    const validated = validateBtebBatchPayload(req.body);
+    if (!validated.ok) {
+      highShield.recordSignal('malformed_payload');
+      res.status(400).json({ error: validated.error });
+      return;
+    }
+
+    const result = btebBatchManager.ingestBatch(validated.data, btebResultStore);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    if (!result.committed) {
+      res.json({
+        ok: true,
+        committed: false,
+        uploadId: result.uploadId,
+        acceptedCount: result.acceptedCount,
+        totalStaged: result.totalStaged,
+      });
+      return;
+    }
+
+    const persisted = saveBtebDatasetToDisk(btebResultStore, result.dataset.id);
+    res.json({
+      ok: true,
+      committed: true,
+      uploadId: result.uploadId,
+      dataset: result.dataset,
+      persisted,
+    });
+  });
+
   app.post('/api/admin/bteb-results', (req, res) => {
     setAdminNoStore(res);
     const auth = adminAuth.authenticateHeaders(req.headers);
@@ -5488,6 +5559,8 @@ async function startServer() {
     const semester = parseBtebSemester(req.body.semester);
     const rawText = typeof req.body.rawText === 'string' ? req.body.rawText : '';
     const title = typeof req.body.title === 'string' ? req.body.title : undefined;
+    const examYear = sanitizeExamYear(req.body.examYear);
+    const publishedDate = sanitizePublishedDate(req.body.publishedDate);
 
     if (!isValidBtebExam(exam)) {
       res.status(400).json({ error: 'Invalid BTEB exam.' });
@@ -5498,7 +5571,7 @@ async function startServer() {
       return;
     }
     if (!isValidBtebRegulation(regulation)) {
-      res.status(400).json({ error: 'Invalid regulation (2022 or 2016 required).' });
+      res.status(400).json({ error: 'Invalid regulation (2022, 2016, or 2010 required).' });
       return;
     }
     if (!rawText.trim()) {
@@ -5516,7 +5589,7 @@ async function startServer() {
     if (parsed.totalRolls === 0) {
       res.status(400).json({
         error:
-          'No valid BTEB roll entries found. Expected format like "123456 (3.75)" or "123456 {66651(T), 65921(T)}".',
+          'No valid BTEB roll entries found. Expected format like "612345 (3.75)" or "612346 {25911(T), 26611(P)}".',
       });
       return;
     }
@@ -5525,10 +5598,12 @@ async function startServer() {
       exam,
       semester,
       regulation,
+      examYear,
+      publishedDate,
       title,
       parsed,
     });
-    const persisted = saveBtebResultStoreToDisk(btebResultStore);
+    const persisted = saveBtebDatasetToDisk(btebResultStore, summary.id);
 
     res.json({
       ok: true,
@@ -5553,7 +5628,7 @@ async function startServer() {
     }
     const removed = btebResultStore.deleteDataset(datasetId);
     if (removed) {
-      saveBtebResultStoreToDisk(btebResultStore);
+      deleteBtebDatasetFromDisk(btebResultStore, datasetId);
     }
     res.json({ ok: true, removed });
   });

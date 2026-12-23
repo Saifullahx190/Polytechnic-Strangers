@@ -219,7 +219,9 @@ export function sanitizeToolkitHistory(raw: unknown): ToolkitHistoryData {
         roll: item.roll,
         exam: item.exam as BtebExam,
         semester: item.semester as BtebSemester,
-        regulation: (item.regulation === '2016' ? '2016' : '2022') as BtebRegulation,
+        regulation: (item.regulation === '2016' || item.regulation === '2010'
+          ? item.regulation
+          : '2022') as BtebRegulation,
         status:
           item.status === 'PASSED' ||
           item.status === 'REFERRED' ||

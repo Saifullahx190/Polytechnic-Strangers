@@ -9,7 +9,7 @@
  *   are computed deterministically on-device inside the Web Worker (or pure fallback).
  */
 
-import type { UiLanguage } from './i18n';
+import type { UiLanguage } from './i18n.ts';
 
 export const MAX_VIBE_TAGS = 5;
 export const VIBE_WIRE_VERSION = 1;

@@ -16,13 +16,13 @@ import {
   encodeVibeTagsWirePayload,
   VIBE_MAX_CIPHERTEXT_B64_LEN,
   type VibeTagId,
-} from './vibeMatch';
+} from './vibeMatch.ts';
 import {
   decodeSchematicDeltaWirePayload,
   encodeSchematicDeltaWirePayload,
   SCHEMATIC_MAX_CIPHERTEXT_B64_LEN,
   type SchematicDeltaPacket,
-} from './blueprintSchematic';
+} from './blueprintSchematic.ts';
 
 export const E2EE_PROTOCOL_VERSION = 'ecdh-p256-aes256gcm-v1';
 export const E2EE_IV_BYTES = 12; // 96-bit GCM IV
