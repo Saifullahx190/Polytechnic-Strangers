@@ -17,6 +17,12 @@ import {
   VIBE_MAX_CIPHERTEXT_B64_LEN,
   type VibeTagId,
 } from './vibeMatch';
+import {
+  decodeSchematicDeltaWirePayload,
+  encodeSchematicDeltaWirePayload,
+  SCHEMATIC_MAX_CIPHERTEXT_B64_LEN,
+  type SchematicDeltaPacket,
+} from './blueprintSchematic';
 
 export const E2EE_PROTOCOL_VERSION = 'ecdh-p256-aes256gcm-v1';
 export const E2EE_IV_BYTES = 12; // 96-bit GCM IV
@@ -613,6 +619,97 @@ export async function decryptVibeTagsEnvelope(
       return { ok: false, error: 'invalid_payload' };
     }
     return { ok: true, tags };
+  } catch {
+    return { ok: false, error: 'decryption_failed' };
+  }
+}
+
+/**
+ * Encrypts a batched Blueprint Schematic vector delta packet with AES-256-GCM
+ * using a fresh 96-bit IV and room-bound AAD (`schematic:${roomId}`).
+ */
+export async function encryptSchematicDeltaEnvelope(
+  aesKey: CryptoKey,
+  packet: SchematicDeltaPacket,
+  roomId: string,
+  cryptoOverride?: Crypto | null,
+): Promise<EncryptedEnvelope> {
+  const c = getRuntimeCrypto(cryptoOverride);
+  if (!c || !isWebCryptoE2eeSupported(c)) {
+    throw new Error('Web Crypto API is unavailable.');
+  }
+
+  const iv = new Uint8Array(E2EE_IV_BYTES);
+  c.getRandomValues(iv);
+  const plaintext = encodeSchematicDeltaWirePayload(packet);
+  const additionalData = new TextEncoder().encode(`schematic:${roomId}`);
+
+  const cipherBuf = await c.subtle.encrypt(
+    {
+      name: 'AES-GCM',
+      iv,
+      additionalData,
+      tagLength: 128,
+    },
+    aesKey,
+    plaintext as BufferSource,
+  );
+
+  return {
+    ciphertext: bytesToBase64(new Uint8Array(cipherBuf)),
+    iv: bytesToBase64(iv),
+  };
+}
+
+/**
+ * Decrypts and strictly validates an AES-256-GCM Blueprint Schematic delta envelope.
+ * Rejects tampered payloads, cross-room replay, oversized blobs, or invalid vectors.
+ */
+export async function decryptSchematicDeltaEnvelope(
+  aesKey: CryptoKey,
+  envelope: EncryptedEnvelope,
+  roomId: string,
+  cryptoOverride?: Crypto | null,
+): Promise<
+  | { ok: true; packet: SchematicDeltaPacket }
+  | { ok: false; error: 'invalid_envelope' | 'decryption_failed' | 'invalid_payload' }
+> {
+  const c = getRuntimeCrypto(cryptoOverride);
+  if (!c || !isWebCryptoE2eeSupported(c)) {
+    return { ok: false, error: 'decryption_failed' };
+  }
+
+  if (
+    !isValidEncryptedEnvelope(envelope) ||
+    envelope.ciphertext.length > SCHEMATIC_MAX_CIPHERTEXT_B64_LEN
+  ) {
+    return { ok: false, error: 'invalid_envelope' };
+  }
+
+  const ivBytes = base64ToBytes(envelope.iv);
+  const ctBytes = base64ToBytes(envelope.ciphertext);
+  if (!ivBytes || !ctBytes) {
+    return { ok: false, error: 'invalid_envelope' };
+  }
+
+  try {
+    const additionalData = new TextEncoder().encode(`schematic:${roomId}`);
+    const plainBuf = await c.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: ivBytes as BufferSource,
+        additionalData,
+        tagLength: 128,
+      },
+      aesKey,
+      ctBytes as BufferSource,
+    );
+
+    const packet = decodeSchematicDeltaWirePayload(new Uint8Array(plainBuf));
+    if (!packet) {
+      return { ok: false, error: 'invalid_payload' };
+    }
+    return { ok: true, packet };
   } catch {
     return { ok: false, error: 'decryption_failed' };
   }

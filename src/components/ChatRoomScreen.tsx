@@ -25,6 +25,7 @@ import {
   Mic,
   Moon,
   MoreVertical,
+  PenTool,
   Plus,
   Send,
   Share2,
@@ -123,6 +124,10 @@ import {
 import { CooldownPauseCard } from './CooldownPauseCard';
 import { VibeChemistryStrip } from './VibeTagPicker';
 import type { VibeMatchPreview } from '../shared/vibeMatch';
+import type {
+  SchematicDeltaPacket,
+  SchematicElement,
+} from '../shared/blueprintSchematic';
 
 const LazyMiniGameDrawer = lazy(() =>
   import('./MiniGameDrawer').then((m) => ({
@@ -136,6 +141,10 @@ const LazyWalkieTalkieComposer = lazy(() =>
   import('./WalkieTalkieComposer').then((m) => ({
     default: m.WalkieTalkieComposer,
   })),
+);
+
+const LazyBlueprintSchematicCanvas = lazy(
+  () => import('./BlueprintSchematicCanvas'),
 );
 
 export type FriendRequestState =
@@ -287,6 +296,11 @@ interface ChatRoomScreenProps {
   highShieldMode?: boolean;
   onOpenCommandPalette?: () => void;
   vibeMatchPreview?: VibeMatchPreview | null;
+  schematicOpen?: boolean;
+  schematicElements?: readonly SchematicElement[];
+  onOpenSchematic?: () => void;
+  onCloseSchematic?: () => void;
+  onEmitSchematicDelta?: (packet: SchematicDeltaPacket) => void;
 }
 
 export function ChatRoomScreen({
@@ -411,6 +425,11 @@ export function ChatRoomScreen({
   highShieldMode = false,
   onOpenCommandPalette,
   vibeMatchPreview = null,
+  schematicOpen = false,
+  schematicElements = [],
+  onOpenSchematic,
+  onCloseSchematic,
+  onEmitSchematicDelta,
 }: ChatRoomScreenProps) {
   const s = getUiStrings(lang);
   const [draft, setDraft] = useState('');
@@ -494,6 +513,7 @@ export function ChatRoomScreen({
       sketchpadOpen ||
       codepadOpen ||
       logicLabOpen ||
+      schematicOpen ||
       pomodoroState ||
       walkieState.active ||
       walkieState.peerEnabled ||
@@ -1703,6 +1723,36 @@ export function ChatRoomScreen({
         </Suspense>
       )}
 
+      {/* Lazy-Loaded 60fps Collaborative Blueprint Schematic & Chalkboard Canvas */}
+      {schematicOpen && !strangerDisconnected && onEmitSchematicDelta && onCloseSchematic && (
+        <Suspense
+          fallback={
+            <div className="border-b border-white/[0.08] bg-[#0e131d] px-4 py-6">
+              <BlueprintLazyFallback
+                variant="inline"
+                label={
+                  lang === 'bn'
+                    ? 'ব্লুপ্রিন্ট স্কেমেটিক ক্যানভাস লোড হচ্ছে…'
+                    : 'Loading Blueprint Schematic Canvas…'
+                }
+              />
+            </div>
+          }
+        >
+          <LazyBlueprintSchematicCanvas
+            roomId={matchInfo.roomId}
+            elements={schematicElements}
+            isP2pActive={isP2pActive}
+            isE2eeActive={e2eeSession.status === 'active'}
+            disabled={strangerDisconnected || !isSocketConnected}
+            lang={lang}
+            hapticsEnabled={hapticsEnabled}
+            onEmitDelta={onEmitSchematicDelta}
+            onClose={onCloseSchematic}
+          />
+        </Suspense>
+      )}
+
       {/* Reconnecting Banner when mobile internet drops */}
       {!isSocketConnected && !strangerDisconnected && (
         <div
@@ -2407,6 +2457,31 @@ export function ChatRoomScreen({
                 >
                   <Cpu className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
                   <span>{lang === 'bn' ? 'লজিক ল্যাব' : 'Logic Lab'}</span>
+                </button>
+              )}
+
+              {onOpenSchematic && (
+                <button
+                  type="button"
+                  data-testid="schematic-toolbar-btn"
+                  disabled={inputLocked}
+                  onClick={() => {
+                    triggerHaptic('tap', hapticsEnabled);
+                    if (schematicOpen && onCloseSchematic) {
+                      onCloseSchematic();
+                    } else {
+                      onOpenSchematic();
+                    }
+                    setToolsTrayOpen(false);
+                  }}
+                  className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                    schematicOpen
+                      ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
+                  }`}
+                >
+                  <PenTool className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                  <span>{lang === 'bn' ? 'স্কেমেটিক বোর্ড' : 'Schematic'}</span>
                 </button>
               )}
 

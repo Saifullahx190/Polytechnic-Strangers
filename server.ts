@@ -152,6 +152,11 @@ import {
 } from './src/shared/e2ee.ts';
 import { VIBE_MAX_CIPHERTEXT_B64_LEN } from './src/shared/vibeMatch.ts';
 import {
+  SCHEMATIC_MAX_CIPHERTEXT_B64_LEN,
+  SchematicRateLimiter,
+  validateSchematicDeltaPacket,
+} from './src/shared/blueprintSchematic.ts';
+import {
   ADMIN_24H_BAN_MS,
   AbuseReportTracker,
   AdminAuthManager,
@@ -480,6 +485,7 @@ const voiceClipLimiter = new SlidingWindowLimiter(60_000, VOICE_CLIPS_PER_MINUTE
 const codepadLimiter = new SlidingWindowLimiter(10_000, 24);
 const logicLabLimiter = new SlidingWindowLimiter(10_000, 32);
 const enginePingLimiter = new SlidingWindowLimiter(10_000, 6);
+const schematicRateLimiter = new SchematicRateLimiter();
 
 // Zero-tolerance anti-harassment IP bans, 2-report tracker & private /admin auth
 const ipBanStore = new IpBanStore();
@@ -1206,6 +1212,7 @@ async function startServer() {
     confessionReactLimiter.prune(now);
     confessionReportLimiter.prune(now);
     confessionApiLimiter.prune(now);
+    schematicRateLimiter.prune(now);
     for (const [sockId, state] of safetyBySocketId.entries()) {
       if (state.cooldownUntil !== null && now >= state.cooldownUntil) {
         state.strikes = 0;
@@ -4646,6 +4653,61 @@ async function startServer() {
       const [sockA, sockB] = room.participants;
       io.to(sockA).emit('sketch:cleared');
       io.to(sockB).emit('sketch:cleared');
+    });
+
+    // Live Collaborative Blueprint Schematic & Chalkboard (WebRTC P2P primary; AES-256-GCM WS fallback)
+    socket.on('schematic:delta', (payload: unknown) => {
+      const wsStartedAt = performance.now();
+      const now = Date.now();
+      if (!isPlainObject(payload)) {
+        highShield.recordSignal('malformed_payload', 1, now);
+        return;
+      }
+      if (!schematicRateLimiter.allow(socket.id, now, highShield.isEnabled())) {
+        return;
+      }
+      const roomId = roomBySocketId.get(socket.id);
+      if (!roomId) return;
+      const room = roomsById.get(roomId);
+      if (!room) return;
+      if (typeof payload.roomId === 'string' && payload.roomId !== room.id) {
+        return;
+      }
+
+      const peerId = getPeerSocketId(room, socket.id);
+
+      if (payload.encrypted === true) {
+        if (
+          !isValidEncryptedEnvelope(payload) ||
+          payload.ciphertext.length > SCHEMATIC_MAX_CIPHERTEXT_B64_LEN
+        ) {
+          highShield.recordSignal('malformed_payload', 1, now);
+          return;
+        }
+        io.to(peerId).emit('schematic:delta', {
+          roomId: room.id,
+          encrypted: true,
+          ciphertext: payload.ciphertext,
+          iv: payload.iv,
+        });
+      } else {
+        const packet = validateSchematicDeltaPacket(payload.packet);
+        if (!packet) {
+          highShield.recordSignal('malformed_payload', 1, now);
+          return;
+        }
+        io.to(peerId).emit('schematic:delta', {
+          roomId: room.id,
+          encrypted: false,
+          packet,
+        });
+      }
+
+      if (now - room.lastSketchChemistryAt >= 3000) {
+        room.lastSketchChemistryAt = now;
+        bumpRoomChemistry(room, 2);
+      }
+      wsLatencyBuffer.record(performance.now() - wsStartedAt);
     });
 
     // Animated Polytechnic Vibe Stamps (unlocked via Adda Chemistry Meter)

@@ -10,6 +10,7 @@ import {
   Gamepad2,
   Code2,
   Cpu,
+  PenTool,
   FileSearch,
   Calculator,
   Moon,
@@ -62,6 +63,8 @@ function renderCommandIcon(id: CommandActionId, darkMode: boolean) {
       return <Code2 className={cls} />;
     case 'logic-lab':
       return <Cpu className={cls} />;
+    case 'schematic-canvas':
+      return <PenTool className={cls} />;
     case 'bteb-result':
       return <FileSearch className={cls} />;
     case 'cgpa-calc':

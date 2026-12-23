@@ -107,10 +107,12 @@ import {
   computeSessionFingerprint,
   decryptBinaryEnvelope,
   decryptMessageEnvelope,
+  decryptSchematicDeltaEnvelope,
   decryptVibeTagsEnvelope,
   deriveSharedAesKey,
   encryptBinaryEnvelope,
   encryptMessageEnvelope,
+  encryptSchematicDeltaEnvelope,
   encryptVibeTagsEnvelope,
   generateEphemeralKeyPair,
   isValidEcdhPublicJwk,
@@ -121,6 +123,14 @@ import {
   type EncryptedEnvelope,
   type ReportSnippetInput,
 } from './shared/e2ee';
+import {
+  SCHEMATIC_MAX_CIPHERTEXT_B64_LEN,
+  SchematicRateLimiter,
+  applySchematicDelta,
+  validateSchematicDeltaPacket,
+  type SchematicDeltaPacket,
+  type SchematicElement,
+} from './shared/blueprintSchematic';
 import {
   VIBE_MAX_CIPHERTEXT_B64_LEN,
   computeVibeMatchPreview,
@@ -672,6 +682,9 @@ export default function App() {
   const [gameDrawerOpen, setGameDrawerOpen] = useState<boolean>(false);
   const [sketchStrokes, setSketchStrokes] = useState<SketchStroke[]>([]);
   const [sketchpadOpen, setSketchpadOpen] = useState<boolean>(false);
+  const [schematicOpen, setSchematicOpen] = useState<boolean>(false);
+  const [schematicElements, setSchematicElements] = useState<SchematicElement[]>([]);
+  const schematicIncomingLimiterRef = useRef(new SchematicRateLimiter());
   const [remoteCursor, setRemoteCursor] = useState<{ x: number; y: number } | null>(null);
   const [chemistry, setChemistry] = useState<ChemistryState>(() =>
     computeChemistryState(0),
@@ -1445,6 +1458,9 @@ export default function App() {
     clearAllBurstParticles();
     setSketchStrokes([]);
     setSketchpadOpen(false);
+    setSchematicOpen(false);
+    setSchematicElements([]);
+    schematicIncomingLimiterRef.current.clearAll();
     if (codepadWsTimerRef.current !== null) {
       window.clearTimeout(codepadWsTimerRef.current);
       codepadWsTimerRef.current = null;
@@ -2000,6 +2016,47 @@ export default function App() {
       setSketchStrokes([]);
       setRemoteCursor(null);
     });
+
+    socket.on(
+      'schematic:delta',
+      (payload: {
+        roomId?: string;
+        encrypted?: boolean;
+        ciphertext?: unknown;
+        iv?: unknown;
+        packet?: unknown;
+      }) => {
+        const session = e2eeRef.current;
+        const activeRoomId = session.roomId;
+        if (!activeRoomId || payload?.roomId !== activeRoomId) return;
+        if (!schematicIncomingLimiterRef.current.allow('ws')) return;
+
+        if (payload.encrypted === true) {
+          if (
+            !session.aesKey ||
+            !isValidEncryptedEnvelope(payload) ||
+            payload.ciphertext.length > SCHEMATIC_MAX_CIPHERTEXT_B64_LEN
+          ) {
+            return;
+          }
+          void decryptSchematicDeltaEnvelope(
+            session.aesKey,
+            { ciphertext: payload.ciphertext, iv: payload.iv },
+            activeRoomId,
+          ).then((res) => {
+            if (!res.ok || e2eeRef.current.roomId !== activeRoomId) return;
+            setSchematicElements((prev) => applySchematicDelta(prev, res.packet));
+            setSchematicOpen(true);
+          });
+          return;
+        }
+
+        const validated = validateSchematicDeltaPacket(payload.packet);
+        if (!validated) return;
+        setSchematicElements((prev) => applySchematicDelta(prev, validated));
+        setSchematicOpen(true);
+      },
+    );
 
     socket.on('codepad:opened', () => {
       setSketchpadOpen(false);
@@ -3046,6 +3103,17 @@ export default function App() {
     setGameDrawerOpen(true);
   }, []);
 
+  const handleRemoteP2pSchematicDelta = useCallback(
+    (packet: SchematicDeltaPacket) => {
+      if (!schematicIncomingLimiterRef.current.allow('p2p')) return;
+      const validated = validateSchematicDeltaPacket(packet);
+      if (!validated) return;
+      setSchematicElements((prev) => applySchematicDelta(prev, validated));
+      setSchematicOpen(true);
+    },
+    [],
+  );
+
   const {
     isP2pActive,
     handleIncomingSignal: handleIncomingRtcSignal,
@@ -3055,6 +3123,7 @@ export default function App() {
     sendVoiceChunkP2p,
     sendCodepadSyncP2p,
     sendLogicSyncP2p,
+    sendSchematicDeltaP2p,
     teardownP2p,
   } = useRtcDataChannel({
     roomId: screen === 'chat' && matchInfo ? matchInfo.roomId : null,
@@ -3067,6 +3136,7 @@ export default function App() {
     onRemoteVoiceChunk: handleRemoteP2pVoiceChunk,
     onRemoteCodepadSync: handleRemoteP2pCodepadSync,
     onRemoteLogicSync: handleRemoteP2pLogicSync,
+    onRemoteSchematicDelta: handleRemoteP2pSchematicDelta,
   });
 
   useEffect(() => {
@@ -3307,6 +3377,51 @@ export default function App() {
       socketRef.current?.emit('sketch:clear');
     }
   }, [sendClearP2p]);
+
+  const handleEmitSchematicDelta = useCallback(
+    (packet: SchematicDeltaPacket) => {
+      const clean = validateSchematicDeltaPacket(packet);
+      if (!clean) return;
+      setSchematicElements((prev) => applySchematicDelta(prev, clean));
+
+      // Stream compact vector delta over WebRTC P2P DataChannel when open
+      if (sendSchematicDeltaP2p(clean)) {
+        return;
+      }
+
+      // Fallback: encrypt with active room AES-256-GCM key over WebSocket
+      const session = e2eeRef.current;
+      const activeRoomId = session.roomId;
+      if (!activeRoomId) return;
+
+      if (session.status === 'active' && session.aesKey) {
+        void encryptSchematicDeltaEnvelope(
+          session.aesKey,
+          clean,
+          activeRoomId,
+        )
+          .then((envelope) => {
+            if (e2eeRef.current.roomId !== activeRoomId) return;
+            socketRef.current?.emit('schematic:delta', {
+              roomId: activeRoomId,
+              encrypted: true,
+              ciphertext: envelope.ciphertext,
+              iv: envelope.iv,
+            });
+          })
+          .catch(() => {
+            // Non-fatal fallback ignored if key cleared mid-flight
+          });
+      } else {
+        socketRef.current?.emit('schematic:delta', {
+          roomId: activeRoomId,
+          encrypted: false,
+          packet: clean,
+        });
+      }
+    },
+    [sendSchematicDeltaP2p],
+  );
 
   const handleSendStamp = useCallback((stampId: VibeStampId) => {
     socketRef.current?.emit('chat:stamp', { stampId });
@@ -3769,6 +3884,19 @@ export default function App() {
           }
           return;
         }
+        case 'schematic-canvas': {
+          if (screenRef.current === 'chat') {
+            setGameDrawerOpen(false);
+            setSchematicOpen(true);
+          } else {
+            setPreferences((prev) => ({ ...prev, chatMode: 'study' }));
+            if (screenRef.current !== 'landing') {
+              runViewTransition(() => setScreen('landing'));
+            }
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+          return;
+        }
         case 'bteb-result': {
           leaveActiveSessionIfNeeded();
           handleOpenToolkit('results');
@@ -4085,6 +4213,14 @@ export default function App() {
             highShieldMode={highShieldMode}
             onOpenCommandPalette={handleOpenCommandPalette}
             vibeMatchPreview={vibeMatchPreview}
+            schematicOpen={schematicOpen}
+            schematicElements={schematicElements}
+            onOpenSchematic={() => {
+              setGameDrawerOpen(false);
+              setSchematicOpen(true);
+            }}
+            onCloseSchematic={() => setSchematicOpen(false)}
+            onEmitSchematicDelta={handleEmitSchematicDelta}
           />
         </Suspense>
       )}

@@ -19,6 +19,10 @@ import {
   type CodepadState,
   type LogicLabState,
 } from './engineeringLab.ts';
+import {
+  validateSchematicDeltaPacket,
+  type SchematicDeltaPacket,
+} from './blueprintSchematic.ts';
 
 export const RTC_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -74,6 +78,10 @@ export type P2pDataPacket =
   | {
       kind: 'logic_sync';
       state: LogicLabState;
+    }
+  | {
+      kind: 'schematic_delta';
+      packet: SchematicDeltaPacket;
     };
 
 /**
@@ -199,6 +207,12 @@ export function parseP2pDataPacket(raw: unknown): P2pDataPacket | null {
     const state = validateLogicLabPayload(obj.state);
     if (!state) return null;
     return { kind: 'logic_sync', state };
+  }
+
+  if (obj.kind === 'schematic_delta') {
+    const packet = validateSchematicDeltaPacket(obj.packet);
+    if (!packet) return null;
+    return { kind: 'schematic_delta', packet };
   }
 
   return null;

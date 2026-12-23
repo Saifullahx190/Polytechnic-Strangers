@@ -11,6 +11,7 @@ import {
 } from '../shared/webrtcSignaling';
 import type { VoiceClipChunkPacket } from '../shared/walkieTalkie';
 import type { CodepadState, LogicLabState } from '../shared/engineeringLab';
+import type { SchematicDeltaPacket } from '../shared/blueprintSchematic';
 
 interface UseRtcDataChannelOptions {
   /** Active 1-on-1 room ID (null when not in an active matched chat). */
@@ -33,6 +34,8 @@ interface UseRtcDataChannelOptions {
   onRemoteCodepadSync?: (state: CodepadState) => void;
   /** Called when a validated Digital Logic-Gate sandbox state arrives directly over P2P. */
   onRemoteLogicSync?: (state: LogicLabState) => void;
+  /** Called when a validated Blueprint Schematic delta batch arrives directly over P2P. */
+  onRemoteSchematicDelta?: (packet: SchematicDeltaPacket) => void;
 }
 
 export interface UseRtcDataChannelResult {
@@ -52,6 +55,8 @@ export interface UseRtcDataChannelResult {
   sendCodepadSyncP2p: (state: CodepadState) => boolean;
   /** Attempts to send a Digital Logic Lab state over P2P DataChannel. */
   sendLogicSyncP2p: (state: LogicLabState) => boolean;
+  /** Attempts to send a batched Blueprint Schematic delta over P2P DataChannel. */
+  sendSchematicDeltaP2p: (packet: SchematicDeltaPacket) => boolean;
   /** Immediately closes RTCPeerConnection & RTCDataChannel with zero leaks. */
   teardownP2p: () => void;
 }
@@ -76,6 +81,7 @@ export function useRtcDataChannel({
   onRemoteVoiceChunk,
   onRemoteCodepadSync,
   onRemoteLogicSync,
+  onRemoteSchematicDelta,
 }: UseRtcDataChannelOptions): UseRtcDataChannelResult {
   const [isP2pActive, setIsP2pActive] = useState(false);
 
@@ -94,6 +100,7 @@ export function useRtcDataChannel({
   const onRemoteVoiceChunkRef = useRef(onRemoteVoiceChunk);
   const onRemoteCodepadSyncRef = useRef(onRemoteCodepadSync);
   const onRemoteLogicSyncRef = useRef(onRemoteLogicSync);
+  const onRemoteSchematicDeltaRef = useRef(onRemoteSchematicDelta);
 
   useEffect(() => {
     emitSignalRef.current = emitSignal;
@@ -116,6 +123,9 @@ export function useRtcDataChannel({
   useEffect(() => {
     onRemoteLogicSyncRef.current = onRemoteLogicSync;
   }, [onRemoteLogicSync]);
+  useEffect(() => {
+    onRemoteSchematicDeltaRef.current = onRemoteSchematicDelta;
+  }, [onRemoteSchematicDelta]);
 
   const closeConnectionOnly = useCallback(() => {
     if (offerTimeoutRef.current !== null) {
@@ -210,6 +220,8 @@ export function useRtcDataChannel({
         onRemoteCodepadSyncRef.current?.(packet.state);
       } else if (packet.kind === 'logic_sync') {
         onRemoteLogicSyncRef.current?.(packet.state);
+      } else if (packet.kind === 'schematic_delta') {
+        onRemoteSchematicDeltaRef.current?.(packet.packet);
       }
     };
 
@@ -449,6 +461,12 @@ export function useRtcDataChannel({
     [sendPacket],
   );
 
+  const sendSchematicDeltaP2p = useCallback(
+    (packet: SchematicDeltaPacket): boolean =>
+      sendPacket({ kind: 'schematic_delta', packet }),
+    [sendPacket],
+  );
+
   return {
     isP2pActive,
     handleIncomingSignal,
@@ -458,6 +476,7 @@ export function useRtcDataChannel({
     sendVoiceChunkP2p,
     sendCodepadSyncP2p,
     sendLogicSyncP2p,
+    sendSchematicDeltaP2p,
     teardownP2p,
   };
 }

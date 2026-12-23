@@ -21,6 +21,7 @@ export type CommandActionId =
   | 'arcade-games'
   | 'codepad-lab'
   | 'logic-lab'
+  | 'schematic-canvas'
   | 'bteb-result'
   | 'cgpa-calc'
   | 'theme-toggle'
@@ -117,6 +118,16 @@ export const BLUEPRINT_COMMANDS: readonly BlueprintCommandItem[] = [
     descEn: 'Simulate AND, OR, NOT, NAND, NOR, XOR & live truth tables',
     descBn: 'AND, OR, NAND, XOR গেট ও লাইভ ট্রুথ টেবিল সিমুলেট করুন',
     keywords: ['logic', 'gate', 'circuit', 'eee', 'electronics', 'nand', 'xor', 'লজিক', 'সার্কিট'],
+    prefersActiveChat: true,
+  },
+  {
+    id: 'schematic-canvas',
+    category: 'labs',
+    labelEn: 'Blueprint Schematic & Chalkboard',
+    labelBn: 'ব্লুপ্রিন্ট স্কেমেটিক ও চকবোর্ড',
+    descEn: 'Collaborate live on circuit diagrams, flowcharts & CAD sketches (P2P / E2E)',
+    descBn: 'সার্কিট ডায়াগ্রাম, ফ্লোচার্ট ও ব্লুপ্রিন্ট স্কেচ একসাথে আঁকুন',
+    keywords: ['schematic', 'chalkboard', 'canvas', 'draw', 'cad', 'blueprint', 'flowchart', 'diagram', 'স্কেমেটিক', 'চকবোর্ড', 'আঁকা', 'ডায়াগ্রাম'],
     prefersActiveChat: true,
   },
   {
