@@ -13,6 +13,7 @@ import {
   Download,
   FileSearch,
   GraduationCap,
+  HeartHandshake,
   IdCard,
   Moon,
   RotateCcw,
@@ -72,9 +73,13 @@ const LazyBtebInstituteResultsTab = lazy(
 const LazyBtebFormFillupFeeTab = lazy(
   () => import('./toolkit/BtebFormFillupFeeTab'),
 );
+const LazyBtebPassRescueTab = lazy(
+  () => import('./toolkit/BtebPassRescueTab'),
+);
 
 export type ToolkitTab =
   | 'results'
+  | 'rescue'
   | 'institutes'
   | 'cgpa'
   | 'booklist'
@@ -95,6 +100,7 @@ interface BtebToolkitScreenProps {
   initialTab?: ToolkitTab;
   onBackToHome: () => void;
   onFlexCardExported?: (institute?: string) => void;
+  onStudyWithPeer?: (department: Department, topicHint?: string) => void;
 }
 
 const EMPTY_SEMESTERS: readonly string[] = ['', '', '', '', '', '', '', ''];
@@ -120,10 +126,14 @@ export function BtebToolkitScreen({
   initialTab = 'cgpa',
   onBackToHome,
   onFlexCardExported,
+  onStudyWithPeer,
 }: BtebToolkitScreenProps) {
   const s = getUiStrings(lang);
 
   const [activeTab, setActiveTab] = useState<ToolkitTab>(initialTab);
+  const [rescueInitialReferredCodes, setRescueInitialReferredCodes] = useState<
+    string[]
+  >([]);
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
@@ -487,6 +497,12 @@ export function BtebToolkitScreen({
                   label: lang === 'bn' ? 'বিটিইবি রেজাল্ট' : 'BTEB Result',
                 },
                 {
+                  id: 'rescue' as const,
+                  testId: 'toolkit-tab-rescue',
+                  icon: HeartHandshake,
+                  label: lang === 'bn' ? 'পাস রেসকিউ' : 'Pass Rescue',
+                },
+                {
                   id: 'institutes' as const,
                   testId: 'toolkit-tab-institutes',
                   icon: Building2,
@@ -580,7 +596,38 @@ export function BtebToolkitScreen({
             lang={lang}
             defaultInstitute={defaultInstitute}
             onCardExported={(msg) => setExportFeedback(msg)}
+            onLaunchPassRescue={(referredCodes) => {
+              setRescueInitialReferredCodes(referredCodes);
+              handleSelectTab('rescue');
+              if (typeof window !== 'undefined') {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
           />
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 0B: LAZY REFERRED RESCUE & PASS ENGINE (SM-2 + 40% PLANNER)  */}
+        {/* ================================================================ */}
+        {activeTab === 'rescue' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'রেফার্ড রেসকিউ ও SM-2 ফ্ল্যাশকার্ড লোড হচ্ছে…'
+                  : 'Loading Pass Rescue & SM-2 Flashcards…'}
+              </div>
+            }
+          >
+            <LazyBtebPassRescueTab
+              lang={lang}
+              initialReferredCodes={rescueInitialReferredCodes}
+              onConsumeInitialReferredCodes={() =>
+                setRescueInitialReferredCodes([])
+              }
+              onStudyWithPeer={onStudyWithPeer}
+            />
+          </Suspense>
         )}
 
         {/* ================================================================ */}

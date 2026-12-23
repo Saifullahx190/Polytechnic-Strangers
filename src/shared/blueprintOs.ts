@@ -24,6 +24,7 @@ export type CommandActionId =
   | 'logic-lab'
   | 'schematic-canvas'
   | 'bteb-result'
+  | 'pass-rescue'
   | 'cgpa-calc'
   | 'theme-toggle'
   | 'language-toggle'
@@ -148,6 +149,15 @@ export const BLUEPRINT_COMMANDS: readonly BlueprintCommandItem[] = [
     descEn: 'Check BTEB Diploma results with instant semester history',
     descBn: 'দ্রুত ডিপ্লোমা বোর্ড রেজাল্ট ও হিস্ট্রি দেখুন',
     keywords: ['bteb', 'result', 'roll', 'board', 'diploma', 'রেজাল্ট', 'বোর্ড', 'রোল'],
+  },
+  {
+    id: 'pass-rescue',
+    category: 'toolkit',
+    labelEn: 'Pass Rescue & SM-2 Flashcards',
+    labelBn: 'পাস রেসকিউ ও SM-2 ফ্ল্যাশকার্ড',
+    descEn: 'Referred subject recovery: SM-2 flashcards, 40% pass-mark strategist & 14-day plan',
+    descBn: 'রেফার্ড সাবজেক্ট পাস করার SM-2 ফ্ল্যাশকার্ড, ৪০% পাস-মার্ক ও ১৪ দিনের প্ল্যান',
+    keywords: ['rescue', 'pass', 'referred', 'sm2', 'flashcard', 'study', 'plan', 'fail', 'math', 'physics', 'রেফার্ড', 'পাস', 'রেসকিউ', 'ফ্ল্যাশকার্ড'],
   },
   {
     id: 'cgpa-calc',

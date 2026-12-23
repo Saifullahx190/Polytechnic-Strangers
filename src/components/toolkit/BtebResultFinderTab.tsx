@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Building2,
   CheckCircle2,
   Download,
   ExternalLink,
   FileSearch,
+  HeartHandshake,
   PenLine,
   Search,
   Share2,
@@ -48,6 +50,7 @@ interface BtebResultFinderTabProps {
   lang: UiLanguage;
   defaultInstitute: string;
   onCardExported: (message: string) => void;
+  onLaunchPassRescue?: (referredCodes: string[]) => void;
 }
 
 type LookupSubMode = 'single' | 'batch';
@@ -56,6 +59,7 @@ export function BtebResultFinderTab({
   lang,
   defaultInstitute,
   onCardExported,
+  onLaunchPassRescue,
 }: BtebResultFinderTabProps) {
   const [subMode, setSubMode] = useState<LookupSubMode>('single');
   const [autoDetect, setAutoDetect] = useState(true);
@@ -1399,6 +1403,48 @@ export function BtebResultFinderTab({
                 )}
               </div>
             </div>
+
+            {/* Seamless 1-Tap Zero-Shame Bridge to Referred Rescue & Pass Engine */}
+            {activeCardData.status === 'REFERRED' && onLaunchPassRescue && (
+              <div
+                data-testid="referred-rescue-cta-card"
+                className="rounded-2xl border border-emerald-500/35 bg-emerald-50/90 dark:bg-emerald-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <HeartHandshake
+                    className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-emerald-900 dark:text-emerald-200">
+                      {lang === 'bn'
+                        ? 'টেনশন নেই — স্মার্ট প্ল্যানে সহজেই পাস করবে'
+                        : 'No stress — turn this around with a calm 25-min daily plan'}
+                    </p>
+                    <p className="text-[11px] sm:text-xs text-emerald-800/90 dark:text-emerald-300/85">
+                      {lang === 'bn'
+                        ? 'তোমার রেফার্ড কোডগুলো অটো-সিলেক্ট করে SM-2 ফ্ল্যাশকার্ড ও ৪০% পাস-মার্ক স্ট্র্যাটেজি খুলে যাবে।'
+                        : 'Pre-loads your referred subjects into SM-2 flashcards, 40% pass-mark strategist & 14-day checklist.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="launch-pass-rescue-btn"
+                  onClick={() =>
+                    onLaunchPassRescue(activeCardData.referredSubjects)
+                  }
+                  className="min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                >
+                  <span>
+                    {lang === 'bn'
+                      ? '১৪ দিনের পাস রেসকিউ প্ল্যান বানাও'
+                      : 'Build 14-Day Pass Rescue Plan'}
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
         ) : noSheetsUploaded ? (
           <div

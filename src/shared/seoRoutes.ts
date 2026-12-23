@@ -10,6 +10,7 @@ export const DEFAULT_SITE_ORIGIN = 'https://polytechnicstrangers.bd';
 
 export type ToolkitRouteTabId =
   | 'results'
+  | 'rescue'
   | 'institutes'
   | 'cgpa'
   | 'booklist'
@@ -54,6 +55,7 @@ export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
 
 export const TOOLKIT_TAB_TO_SEO_PATH: Readonly<Record<ToolkitRouteTabId, string>> = {
   results: '/bteb-result',
+  rescue: '/toolkit',
   institutes: '/institute-results',
   cgpa: '/cgpa-calculator',
   booklist: '/bteb-booklist',

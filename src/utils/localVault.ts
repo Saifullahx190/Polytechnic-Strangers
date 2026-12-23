@@ -34,6 +34,10 @@ import {
   sanitizeCustomExamRoutineData,
   type CustomExamRoutineData,
 } from '../shared/btebAcademicTools';
+import {
+  sanitizePassRescueState,
+  type PassRescueVaultState,
+} from '../shared/passRescue';
 
 export const LOCAL_VAULT_DB_NAME = 'ps_local_vault_v1';
 export const LOCAL_VAULT_STORE_NAME = 'kv';
@@ -47,6 +51,7 @@ export const PASSPORT_FALLBACK_KEY = 'ps_adda_passport_v1';
 export const VIBE_TAGS_FALLBACK_KEY = 'ps_vibe_tags_v1';
 export const CAREER_COMPASS_FALLBACK_KEY = 'ps_career_compass_v1';
 export const CUSTOM_ROUTINE_FALLBACK_KEY = 'ps_custom_exam_routine_v1';
+export const PASS_RESCUE_FALLBACK_KEY = 'ps_pass_rescue_v1';
 
 const VAULT_KEY_FRIENDS = 'friends';
 const VAULT_KEY_SAVED_CHATS = 'saved_chats';
@@ -56,6 +61,7 @@ const VAULT_KEY_PASSPORT = 'adda_passport';
 const VAULT_KEY_VIBE_TAGS = 'vibe_tags';
 const VAULT_KEY_CAREER_COMPASS = 'career_compass';
 const VAULT_KEY_CUSTOM_ROUTINE = 'custom_exam_routine';
+const VAULT_KEY_PASS_RESCUE = 'pass_rescue';
 const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
 
 export const MAX_TOOLKIT_RESULT_HISTORY = 10;
@@ -809,6 +815,30 @@ export class LocalVaultClient {
     await this.writeValue(
       VAULT_KEY_CUSTOM_ROUTINE,
       CUSTOM_ROUTINE_FALLBACK_KEY,
+      clean,
+      false,
+    );
+    return clean;
+  }
+
+  async loadPassRescueState(): Promise<PassRescueVaultState> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_PASS_RESCUE,
+      PASS_RESCUE_FALLBACK_KEY,
+    );
+    return sanitizePassRescueState(raw);
+  }
+
+  async savePassRescueState(
+    data: Omit<PassRescueVaultState, 'updatedAt'> & { updatedAt?: number },
+  ): Promise<PassRescueVaultState> {
+    const clean = sanitizePassRescueState({
+      ...data,
+      updatedAt: data.updatedAt ?? Date.now(),
+    });
+    await this.writeValue(
+      VAULT_KEY_PASS_RESCUE,
+      PASS_RESCUE_FALLBACK_KEY,
       clean,
       false,
     );

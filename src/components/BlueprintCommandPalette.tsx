@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   CornerDownLeft,
   Trophy,
+  HeartHandshake,
 } from 'lucide-react';
 import type { UiLanguage } from '../shared/i18n';
 import {
@@ -70,6 +71,8 @@ function renderCommandIcon(id: CommandActionId, darkMode: boolean) {
       return <PenTool className={cls} />;
     case 'bteb-result':
       return <FileSearch className={cls} />;
+    case 'pass-rescue':
+      return <HeartHandshake className={cls} />;
     case 'cgpa-calc':
       return <Calculator className={cls} />;
     case 'theme-toggle':

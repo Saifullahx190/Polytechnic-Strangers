@@ -78,6 +78,11 @@ export type TabSyncMessage =
       tags: VibeTagId[];
       senderId: string;
       sentAt: number;
+    }
+  | {
+      type: 'rescue_state_updated';
+      senderId: string;
+      sentAt: number;
     };
 
 export interface BroadcastChannelLike {
@@ -163,6 +168,9 @@ export function parseTabSyncMessage(raw: unknown): TabSyncMessage | null {
         senderId: obj.senderId,
         sentAt,
       };
+
+    case 'rescue_state_updated':
+      return { type: 'rescue_state_updated', senderId: obj.senderId, sentAt };
 
     default:
       return null;
@@ -299,6 +307,14 @@ export class TabSyncClient {
     return this.post({
       type: 'vibe_tags_updated',
       tags: sanitizeVibeTags(tags),
+      senderId: this.tabId,
+      sentAt: Date.now(),
+    });
+  }
+
+  broadcastRescueStateUpdated(): boolean {
+    return this.post({
+      type: 'rescue_state_updated',
       senderId: this.tabId,
       sentAt: Date.now(),
     });

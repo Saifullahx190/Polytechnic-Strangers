@@ -5,6 +5,7 @@ import {
   type AppScreen,
   type CampusRevealPayload,
   type ChatMessage,
+  type Department,
   type DirectChatInvite,
   type FriendRecord,
   type MatchInfo,
@@ -459,6 +460,8 @@ export default function App() {
       ''
     ).toLowerCase();
     if (tab === 'results' || tab === 'result') return 'results';
+    if (tab === 'rescue' || tab === 'pass-rescue' || tab === 'referred')
+      return 'rescue';
     if (tab === 'institutes' || tab === 'institute') return 'institutes';
     if (tab === 'booklist' || tab === 'books') return 'booklist';
     if (tab === 'notices' || tab === 'routine' || tab === 'exam-routine')
@@ -3570,6 +3573,33 @@ export default function App() {
     }
   }, []);
 
+  const handleStudyWithPeerFromToolkit = useCallback(
+    (department: Department) => {
+      setPreferences((prev) => {
+        const nextInterests = prev.interests.includes('Board Exam Prep')
+          ? prev.interests
+          : [...prev.interests.slice(0, 4), 'Board Exam Prep' as const];
+        return {
+          ...prev,
+          chatMode: 'study',
+          department,
+          matchMode:
+            department !== 'Any Department' ? 'same_department' : 'any',
+          interests: nextInterests,
+        };
+      });
+      handleCloseToolkit();
+      if (agreedToRules && (!TURNSTILE_SITE_KEY || turnstileToken)) {
+        window.setTimeout(() => {
+          enterMatchmaking();
+        }, 60);
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [agreedToRules, enterMatchmaking, handleCloseToolkit, turnstileToken],
+  );
+
   const handleOpenLegal = useCallback((slug: LegalPageSlug) => {
     setLegalSlug(slug);
     runViewTransition(() => setScreen('legal'));
@@ -3933,6 +3963,11 @@ export default function App() {
         case 'bteb-result': {
           leaveActiveSessionIfNeeded();
           handleOpenToolkit('results');
+          return;
+        }
+        case 'pass-rescue': {
+          leaveActiveSessionIfNeeded();
+          handleOpenToolkit('rescue');
           return;
         }
         case 'cgpa-calc': {
@@ -4411,6 +4446,7 @@ export default function App() {
             defaultShift={preferences.shift}
             initialTab={toolkitInitialTab}
             onBackToHome={handleCloseToolkit}
+            onStudyWithPeer={handleStudyWithPeerFromToolkit}
             onFlexCardExported={(inst) => {
               socketRef.current?.emit('championship:flex_share', {
                 institute: inst,
