@@ -250,6 +250,11 @@ const LazyBlueprintCommandPalette = lazy(() =>
     default: m.BlueprintCommandPalette,
   })),
 );
+const LazyCampusShowdownDrawer = lazy(() =>
+  import('./components/CampusShowdownDrawer').then((m) => ({
+    default: m.CampusShowdownDrawer,
+  })),
+);
 import {
   canEnterMatchmaking,
   evaluateChatMatchedEvent,
@@ -625,6 +630,7 @@ export default function App() {
   const [savedChatsDrawerOpen, setSavedChatsDrawerOpen] =
     useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [showdownOpen, setShowdownOpen] = useState<boolean>(false);
   const [wsLatencyMs, setWsLatencyMs] = useState<number | null>(null);
   const [highShieldMode, setHighShieldMode] = useState<boolean>(false);
   const matchInfoRef = useRef<MatchInfo | null>(null);
@@ -914,6 +920,7 @@ export default function App() {
 
   const closeAllOverlays = useCallback(() => {
     setCommandPaletteOpen(false);
+    setShowdownOpen(false);
     setRulesModalOpen(false);
     setSafetyHelpOpen(false);
     setTransparencyModalOpen(false);
@@ -933,6 +940,7 @@ export default function App() {
         setCommandPaletteOpen((prev) => {
           const next = !prev;
           if (next) {
+            setShowdownOpen(false);
             setRulesModalOpen(false);
             setSafetyHelpOpen(false);
             setTransparencyModalOpen(false);
@@ -1599,9 +1607,13 @@ export default function App() {
           totalActive: Math.max(1, payload.totalActive ?? 1),
           safetyStats: payload.safetyStats,
           championship: payload.championship,
+          recentActivity: Array.isArray(payload.recentActivity)
+            ? payload.recentActivity
+            : undefined,
           divisionPulse: Array.isArray(payload.divisionPulse)
             ? payload.divisionPulse
             : undefined,
+          showdown: payload.showdown,
         });
       }
     });
@@ -3833,6 +3845,10 @@ export default function App() {
           }, 120);
           return;
         }
+        case 'campus-showdown': {
+          setShowdownOpen(true);
+          return;
+        }
         case 'tong-adda': {
           setTongError(null);
           setTongTopicModalOpen(true);
@@ -4049,6 +4065,7 @@ export default function App() {
           onStartDivisionMatch={handleStartDivisionMatch}
           vibeTags={vibeTags}
           onChangeVibeTags={handleChangeVibeTags}
+          onOpenShowdown={() => setShowdownOpen(true)}
         />
       )}
 
@@ -4468,6 +4485,20 @@ export default function App() {
                 'Verification check could not load. Please check your connection and try again.',
               );
             }}
+          />
+        </Suspense>
+      )}
+
+      {showdownOpen && (
+        <Suspense fallback={null}>
+          <LazyCampusShowdownDrawer
+            open={showdownOpen}
+            lang={lang}
+            snapshot={campusPulse.showdown}
+            onClose={() => setShowdownOpen(false)}
+            onStartChat={
+              screen === 'landing' ? handleStartChatting : undefined
+            }
           />
         </Suspense>
       )}

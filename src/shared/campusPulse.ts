@@ -4,6 +4,7 @@ import type { SafetyTransparencySummary } from './transparency.ts';
 import type { CampusChampionshipSnapshot } from './championship.ts';
 import type { DivisionPulseItem } from './divisions.ts';
 import type { AmbientActivityItem } from './activityTicker.ts';
+import type { CampusShowdownSnapshot } from './campusShowdown.ts';
 
 export interface CampusPulseItem {
   department: Department;
@@ -23,6 +24,7 @@ export interface CampusPulsePayload {
   totalActive: number;
   safetyStats?: SafetyTransparencySummary;
   championship?: CampusChampionshipSnapshot;
+  showdown?: CampusShowdownSnapshot;
   divisionPulse?: DivisionPulseItem[];
   recentActivity?: AmbientActivityItem[];
 }

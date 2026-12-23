@@ -18,6 +18,7 @@ import {
   Languages,
   ShieldCheck,
   CornerDownLeft,
+  Trophy,
 } from 'lucide-react';
 import type { UiLanguage } from '../shared/i18n';
 import {
@@ -53,6 +54,8 @@ function renderCommandIcon(id: CommandActionId, darkMode: boolean) {
       return <GraduationCap className={cls} />;
     case 'campus-map':
       return <MapPin className={cls} />;
+    case 'campus-showdown':
+      return <Trophy className={cls} />;
     case 'tong-adda':
       return <Coffee className={cls} />;
     case 'confessions':

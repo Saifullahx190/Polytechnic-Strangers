@@ -165,6 +165,7 @@ interface LandingScreenProps {
   onStartDivisionMatch?: (division: BangladeshDivisionId) => void;
   vibeTags?: readonly VibeTagId[];
   onChangeVibeTags?: (next: VibeTagId[]) => void;
+  onOpenShowdown?: () => void;
 }
 
 export function LandingScreen({
@@ -231,6 +232,7 @@ export function LandingScreen({
   onStartDivisionMatch,
   vibeTags = [],
   onChangeVibeTags,
+  onOpenShowdown,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
@@ -327,6 +329,16 @@ export function LandingScreen({
             >
               {lang === 'bn' ? 'কনফেশন' : 'Wall'}
             </button>
+            {onOpenShowdown && (
+              <button
+                type="button"
+                onClick={onOpenShowdown}
+                data-testid="nav-showdown-btn"
+                className="px-2.5 py-1.5 rounded-lg hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-500/10 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {lang === 'bn' ? 'শোডাউন' : 'Showdown'}
+              </button>
+            )}
           </nav>
 
           {/* Right: Live Online Dot + EN/বাং + ⌘K + Discreet Engine Status Popover + Theme */}
@@ -635,6 +647,35 @@ export function LandingScreen({
                     lang={lang}
                     hapticsEnabled={hapticsEnabled}
                   />
+                )}
+
+                {onOpenShowdown && (
+                  <div className="pt-1.5">
+                    <button
+                      type="button"
+                      onClick={onOpenShowdown}
+                      data-testid="landing-showdown-link"
+                      className="inline-flex items-center gap-1.5 min-h-[36px] py-1 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-300 transition-colors cursor-pointer group"
+                    >
+                      <span aria-hidden="true">🏆</span>
+                      <span>
+                        {lang === 'bn' ? 'আজকের শীর্ষে:' : "Today's Leader:"}{' '}
+                        <strong className="font-semibold text-zinc-900 dark:text-zinc-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-300">
+                          {campusPulse.showdown?.leaderDept
+                            ? lang === 'bn'
+                              ? campusPulse.showdown.leaderDept.labelBn
+                              : campusPulse.showdown.leaderDept.shortLabel
+                            : 'CST'}
+                        </strong>
+                      </span>
+                      <span aria-hidden="true" className="text-zinc-400 dark:text-zinc-600">
+                        ·
+                      </span>
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-400 group-hover:underline underline-offset-2">
+                        {lang === 'bn' ? 'শোডাউন দেখো →' : 'View Showdown →'}
+                      </span>
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

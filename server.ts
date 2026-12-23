@@ -107,6 +107,12 @@ import {
   PEACEFUL_CHAT_MIN_MESSAGES_EACH,
   type ChampionshipAwardReason,
 } from './src/shared/championship.ts';
+import {
+  CampusShowdownStore,
+  SHOWDOWN_PEACEFUL_CHAT_MIN_MESSAGES_EACH,
+  SHOWDOWN_PEACEFUL_CHAT_MIN_MS,
+  type ShowdownAwardReason,
+} from './src/shared/campusShowdown.ts';
 import { ActivityTickerBuffer } from './src/shared/activityTicker.ts';
 import { validateRtcSignalPayload } from './src/shared/webrtcSignaling.ts';
 import {
@@ -319,6 +325,7 @@ interface EphemeralRoom {
   pomodoro: PomodoroServerState | null;
   pomodoroTimer: NodeJS.Timeout | null;
   championshipChatAwarded: boolean;
+  showdownChatAwarded: boolean;
   strokes: SketchStroke[];
   chemistryPoints: number;
   lastSpeakerSocketId: string | null;
@@ -454,6 +461,9 @@ const dailyPollStore = new DailyPollStore();
 
 // Live Daily/Weekly Campus Championship & Department Battle (anti-bot capped, zero PII)
 const campusChampionship = new CampusChampionshipStore();
+
+// Live 24/7 Campus Showdown (8-Dept Tug-of-War & Govt vs. Private, UTC+6 daily counters, zero PII)
+const campusShowdown = new CampusShowdownStore();
 
 // Live Public Safety & Transparency anonymized counters (zero PII)
 const safetyTransparency = new SafetyTransparencyTracker();
@@ -1007,6 +1017,11 @@ async function startServer() {
         activeDepartments,
         now,
       ),
+      showdown: campusShowdown.getSnapshot(
+        activeInstitutes,
+        activeDepartments,
+        now,
+      ),
       divisionPulse: computeDivisionPulse(divisionSamples),
       recentActivity: activityTicker.getSnapshot(8, now),
     };
@@ -1161,6 +1176,7 @@ async function startServer() {
     blockedPairs.prune(now);
     campusVibeStore.prune(now);
     campusChampionship.pruneExpiredLogs(now);
+    campusShowdown.pruneExpiredLogs(now);
     while (reportsStore.length > 0 && now - reportsStore[0].createdAt >= REPORT_TTL_MS) {
       reportsStore.shift();
     }
@@ -1369,6 +1385,7 @@ async function startServer() {
       activeRoom.pomodoroTimer = null;
 
       if (activeRoom.pomodoro.phase === 'focus') {
+        const sprintRound = activeRoom.pomodoro.cycle;
         activeRoom.pomodoro = transitionPomodoroToBreak(
           activeRoom.pomodoro,
           Date.now(),
@@ -1376,6 +1393,17 @@ async function startServer() {
         );
         emitRoomPomodoroState(activeRoom);
         bumpRoomChemistry(activeRoom, 8);
+        const [sA, sB] = activeRoom.participants;
+        awardShowdownForSocket(
+          sA,
+          'study_sprint',
+          `sprint:${activeRoom.id}:${sprintRound}:${sA}`,
+        );
+        awardShowdownForSocket(
+          sB,
+          'study_sprint',
+          `sprint:${activeRoom.id}:${sprintRound}:${sB}`,
+        );
         schedulePomodoroTimer(roomId);
       } else {
         activeRoom.pomodoro = null;
@@ -1621,6 +1649,53 @@ async function startServer() {
     }, REFLEX_SECOND_TAP_TIMEOUT_MS);
   }
 
+  function isSocketNonAbusive(socketId: string, now = Date.now()): boolean {
+    const safety = safetyBySocketId.get(socketId);
+    if (!safety) return true;
+    if (safety.strikes > 0) return false;
+    if (safety.cooldownUntil !== null && safety.cooldownUntil > now) return false;
+    return true;
+  }
+
+  function awardShowdownForSocket(
+    socketId: string,
+    reason: ShowdownAwardReason,
+    dedupeKey?: string,
+    overrideInstitute?: string | null,
+  ) {
+    const now = Date.now();
+    if (!isSocketNonAbusive(socketId, now)) return null;
+    const ipKey = ipBySocketId.get(socketId) ?? socketId;
+    const roomId = roomBySocketId.get(socketId);
+    const room = roomId ? roomsById.get(roomId) : undefined;
+    const prefs =
+      room?.prefsBySocket[socketId] ?? lastPrefsBySocketId.get(socketId);
+
+    const institute =
+      overrideInstitute &&
+      overrideInstitute.trim() &&
+      overrideInstitute.trim() !== ANY_INSTITUTE
+        ? overrideInstitute.trim().slice(0, 120)
+        : prefs?.institute;
+    const department = prefs?.department;
+
+    const result = campusShowdown.awardPoints({
+      sessionKey: ipKey,
+      reason,
+      department,
+      institute,
+      dedupeKey,
+      nowMs: now,
+    });
+    if (result.awarded) {
+      if (stateAdapter.mode === 'redis') {
+        campusShowdown.replicateAwardToAdapter(stateAdapter, result);
+      }
+      broadcastCampusPulse(false);
+    }
+    return result;
+  }
+
   function awardChampionshipForSocket(
     socketId: string,
     reason: ChampionshipAwardReason,
@@ -1652,16 +1727,46 @@ async function startServer() {
     if (result.awarded) {
       broadcastCampusPulse(false);
     }
+    if (reason === 'arcade_win') {
+      awardShowdownForSocket(
+        socketId,
+        'arcade_win',
+        dedupeKey ? `sd:${dedupeKey}` : undefined,
+        overrideInstitute,
+      );
+    }
     return result;
   }
 
   function maybeAwardPeacefulChatChampionship(room: EphemeralRoom) {
-    if (room.championshipChatAwarded) return;
     const now = Date.now();
-    if (now - room.createdAt < PEACEFUL_CHAT_MIN_DURATION_MS) return;
+    const elapsed = now - room.createdAt;
     const [sockA, sockB] = room.participants;
     const countA = room.sentCountsBySocket[sockA] ?? 0;
     const countB = room.sentCountsBySocket[sockB] ?? 0;
+
+    // Live Campus Showdown: peaceful non-abusive chat lasting >= 60s
+    if (
+      !room.showdownChatAwarded &&
+      elapsed >= SHOWDOWN_PEACEFUL_CHAT_MIN_MS &&
+      countA >= SHOWDOWN_PEACEFUL_CHAT_MIN_MESSAGES_EACH &&
+      countB >= SHOWDOWN_PEACEFUL_CHAT_MIN_MESSAGES_EACH
+    ) {
+      room.showdownChatAwarded = true;
+      awardShowdownForSocket(
+        sockA,
+        'peaceful_chat_60s',
+        `sd_chat60:${room.id}:${sockA}`,
+      );
+      awardShowdownForSocket(
+        sockB,
+        'peaceful_chat_60s',
+        `sd_chat60:${room.id}:${sockB}`,
+      );
+    }
+
+    if (room.championshipChatAwarded) return;
+    if (elapsed < PEACEFUL_CHAT_MIN_DURATION_MS) return;
     if (
       countA < PEACEFUL_CHAT_MIN_MESSAGES_EACH ||
       countB < PEACEFUL_CHAT_MIN_MESSAGES_EACH
@@ -1687,6 +1792,19 @@ async function startServer() {
       }
       activeRoom.vivaRevealTimer = null;
       if (activeRoom.game.phase !== 'reveal') return;
+      const completedQuestionIdx = activeRoom.game.currentIndex;
+      const completedMatchNumber = activeRoom.game.matchNumber;
+      const [vivaA, vivaB] = activeRoom.participants;
+      awardShowdownForSocket(
+        vivaA,
+        'viva_duel',
+        `viva_round:${activeRoom.id}:${completedMatchNumber}:${completedQuestionIdx}:${vivaA}`,
+      );
+      awardShowdownForSocket(
+        vivaB,
+        'viva_duel',
+        `viva_round:${activeRoom.id}:${completedMatchNumber}:${completedQuestionIdx}:${vivaB}`,
+      );
       const advanced = advanceVivaQuestion(
         activeRoom.game,
         activeRoom.participants,
@@ -1824,6 +1942,7 @@ async function startServer() {
       pomodoro: null,
       pomodoroTimer: null,
       championshipChatAwarded: false,
+      showdownChatAwarded: false,
       strokes: [],
       chemistryPoints: 0,
       lastSpeakerSocketId: null,

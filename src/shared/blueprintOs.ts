@@ -16,6 +16,7 @@ export type CommandActionId =
   | 'start-adda'
   | 'study-duet'
   | 'campus-map'
+  | 'campus-showdown'
   | 'tong-adda'
   | 'confessions'
   | 'arcade-games'
@@ -71,6 +72,15 @@ export const BLUEPRINT_COMMANDS: readonly BlueprintCommandItem[] = [
     descEn: 'Open live 8-division Bangladesh radar & 1-tap regional matching',
     descBn: 'বাংলাদেশের ৮ বিভাগের লাইভ ক্যাম্পাস পালস রাডার ও ১-ট্যাপ ম্যাচ',
     keywords: ['radar', 'pulse', 'map', 'division', 'campus', 'bangladesh', 'রাডার', 'পালস', 'ম্যাপ', 'বিভাগ', 'ক্যাম্পাস'],
+  },
+  {
+    id: 'campus-showdown',
+    category: 'connect',
+    labelEn: 'Live Campus Showdown (Dept & Govt vs. Private)',
+    labelBn: 'লাইভ ক্যাম্পাস শোডাউন (ডিপার্টমেন্ট বনাম সেক্টর)',
+    descEn: 'Open 24/7 Dept vs. Dept rankings, Govt vs. Private tug-of-war & 9:16 card',
+    descBn: '২৪/৭ ডিপার্টমেন্ট র‍্যাঙ্কিং, সরকারি বনাম বেসরকারি টাগ-অফ-ওয়ার ও ৯:১৬ কার্ড',
+    keywords: ['showdown', 'tug', 'dept', 'department', 'govt', 'private', 'leaderboard', 'cst', 'civil', 'eee', 'trophy', 'শোডাউন', 'ডিপার্টমেন্ট', 'সরকারি', 'বেসরকারি', 'লিডারবোর্ড'],
   },
   {
     id: 'tong-adda',
