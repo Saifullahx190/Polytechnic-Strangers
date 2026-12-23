@@ -35,6 +35,16 @@ export interface DivisionMeta {
   directoryCampusCount: number;
 }
 
+export type DivisionActivityTier = 'quiet' | 'active' | 'buzzing';
+
+/** Minimum active peers in a division to elevate from `active` to `buzzing` */
+export const DIVISION_BUZZING_THRESHOLD = 5;
+
+/** Minimum peers at a single institute before exposing institute-level public counts */
+export const INSTITUTE_PRIVACY_THRESHOLD = 2;
+
+const MAX_TRACKED_CAMPUSES_PER_DIVISION = 256;
+
 export interface DivisionPulseItem {
   id: BangladeshDivisionId;
   nameEn: string;
@@ -44,6 +54,16 @@ export interface DivisionPulseItem {
   directoryCampusCount: number;
   /** Normalized 0..1 activity intensity for pulse beacon radius & glow */
   intensity: number;
+  /** Coarse anonymized activity tier for zero-PII radar visualization */
+  activityTier: DivisionActivityTier;
+}
+
+export function computeDivisionActivityTier(
+  onlineCount: number,
+): DivisionActivityTier {
+  if (!Number.isFinite(onlineCount) || onlineCount <= 0) return 'quiet';
+  if (onlineCount >= DIVISION_BUZZING_THRESHOLD) return 'buzzing';
+  return 'active';
 }
 
 const DIRECTORY_COUNTS_BY_LABEL = new Map<string, number>(
@@ -279,7 +299,10 @@ export function computeDivisionPulse(
     counts.set(divId, (counts.get(divId) ?? 0) + 1);
     const inst = sample.institute?.trim();
     if (inst && inst !== ANY_INSTITUTE) {
-      campuses.get(divId)?.add(inst.toLowerCase());
+      const divCampuses = campuses.get(divId);
+      if (divCampuses && divCampuses.size < MAX_TRACKED_CAMPUSES_PER_DIVISION) {
+        divCampuses.add(inst.toLowerCase());
+      }
     }
   }
 
@@ -306,6 +329,77 @@ export function computeDivisionPulse(
       activeCampusCount,
       directoryCampusCount: meta.directoryCampusCount,
       intensity: Number(intensity.toFixed(2)),
+      activityTier: computeDivisionActivityTier(onlineCount),
     };
   });
+}
+
+/**
+ * Normalizes incoming telemetry into a complete 8-division array with safe defaults.
+ */
+export function normalizeDivisionPulseList(
+  items?: readonly DivisionPulseItem[] | null,
+): DivisionPulseItem[] {
+  if (!items || items.length === 0) {
+    return computeDivisionPulse([]);
+  }
+  const byId = new Map<BangladeshDivisionId, DivisionPulseItem>();
+  for (const item of items) {
+    if (isValidDivisionId(item.id)) {
+      const safeCount = Math.max(0, Math.floor(item.onlineCount || 0));
+      byId.set(item.id, {
+        ...item,
+        onlineCount: safeCount,
+        activeCampusCount: Math.max(0, Math.floor(item.activeCampusCount || 0)),
+        activityTier:
+          item.activityTier === 'quiet' ||
+          item.activityTier === 'active' ||
+          item.activityTier === 'buzzing'
+            ? item.activityTier
+            : computeDivisionActivityTier(safeCount),
+      });
+    }
+  }
+  return BANGLADESH_DIVISIONS.map((meta) => {
+    const existing = byId.get(meta.id);
+    if (existing) return existing;
+    return {
+      id: meta.id,
+      nameEn: meta.nameEn,
+      nameBn: meta.nameBn,
+      onlineCount: 0,
+      activeCampusCount: 0,
+      directoryCampusCount: meta.directoryCampusCount,
+      intensity: 0,
+      activityTier: 'quiet',
+    };
+  });
+}
+
+/**
+ * Builds clean matchmaking preferences when a student taps a division or "All BD"
+ * on the Campus Pulse Radar. Clears conflicting single-institute constraints so
+ * regional matching pairs immediately across all polytechnics in that division.
+ */
+export function buildDivisionQuickMatchPreferences<
+  T extends {
+    division?: DivisionPreference;
+    institute: string;
+    matchMode: string;
+  },
+>(current: T, division: DivisionPreference): T {
+  const safeDivision = sanitizeDivisionPreference(division);
+  if (safeDivision === 'any') {
+    return {
+      ...current,
+      division: 'any',
+    };
+  }
+  return {
+    ...current,
+    division: safeDivision,
+    institute: ANY_INSTITUTE,
+    matchMode:
+      current.matchMode === 'same_institute' ? 'any' : current.matchMode,
+  };
 }

@@ -235,6 +235,10 @@ import {
   evaluateChatMatchedEvent,
   type CommandActionId,
 } from './shared/blueprintOs';
+import {
+  buildDivisionQuickMatchPreferences,
+  type BangladeshDivisionId,
+} from './shared/divisions';
 import { isToolkitLocation } from './shared/btebToolkit';
 import {
   LEGAL_PAGE_META,
@@ -2325,6 +2329,35 @@ export default function App() {
     enterMatchmaking();
   }, [agreedToRules, turnstileToken, enterMatchmaking]);
 
+  const handleStartDivisionMatch = useCallback(
+    (division: BangladeshDivisionId) => {
+      const nextPrefs = buildDivisionQuickMatchPreferences(
+        preferencesRef.current,
+        division,
+      );
+      preferencesRef.current = nextPrefs;
+      setPreferences(nextPrefs);
+      socketRef.current?.emit('preferences:update', { preferences: nextPrefs });
+
+      if (!agreedToRules) {
+        setQueueError(
+          langRef.current === 'bn'
+            ? 'বিভাগ নির্বাচিত হয়েছে! ম্যাচ শুরু করতে উপরে নিয়মাবলীতে টিক দিন।'
+            : 'Division selected! Tick the community rules box above to start matching.',
+        );
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (TURNSTILE_SITE_KEY && !turnstileToken) {
+        setQueueError('Please complete the human verification check first.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      enterMatchmaking();
+    },
+    [agreedToRules, turnstileToken, enterMatchmaking],
+  );
+
   const handleCancelMatching = useCallback(() => {
     screenRef.current = 'landing';
     socketRef.current?.emit('queue:leave');
@@ -3752,6 +3785,7 @@ export default function App() {
           wsLatencyMs={wsLatencyMs}
           highShieldMode={highShieldMode}
           onOpenCommandPalette={handleOpenCommandPalette}
+          onStartDivisionMatch={handleStartDivisionMatch}
         />
       )}
 

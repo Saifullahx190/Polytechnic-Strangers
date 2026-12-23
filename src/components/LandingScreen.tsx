@@ -6,6 +6,7 @@ import {
   ChevronDown,
   CloudRain,
   Coffee,
+  Command,
   Compass,
   ExternalLink,
   FileText,
@@ -15,7 +16,6 @@ import {
   ShieldCheck,
   Sun,
   Users,
-  Vibrate,
   X,
 } from 'lucide-react';
 import {
@@ -49,12 +49,16 @@ import { AddaPassportPill } from './AddaPassportPill';
 import { CampusChampionshipCard } from './CampusChampionshipCard';
 import { DailyPollCard } from './DailyPollCard';
 import { BlueprintDraftingGrid } from './BlueprintDraftingGrid';
-import { EngineStatusStrip } from './EngineStatusStrip';
+import { EngineStatusPopover } from './EngineStatusStrip';
 import { BlueprintFloatingDock } from './BlueprintFloatingDock';
 import { triggerHaptic } from '../utils/haptics';
 import { PWAInstallButton } from './PWAInstallButton';
 import { BlueprintLazyFallback } from './BlueprintLazyFallback';
-import { getDivisionMeta, type BangladeshDivisionId } from '../shared/divisions';
+import {
+  buildDivisionQuickMatchPreferences,
+  getDivisionMeta,
+  type BangladeshDivisionId,
+} from '../shared/divisions';
 import type {
   AddaPassportData,
   StoryCardBorderAccentId,
@@ -90,16 +94,6 @@ const HERO_CAMPUS_QUICK_PICKS: readonly {
     institute: 'Khulna Polytechnic Institute',
     shortEn: 'Khulna Poly',
     shortBn: 'খুলনা পলি',
-  },
-  {
-    institute: 'Mymensingh Polytechnic Institute',
-    shortEn: 'Mymensingh Poly',
-    shortBn: 'ময়মনসিংহ পলি',
-  },
-  {
-    institute: 'Sylhet Polytechnic Institute',
-    shortEn: 'Sylhet Poly',
-    shortBn: 'সিলেট পলি',
   },
 ];
 
@@ -166,6 +160,7 @@ interface LandingScreenProps {
   wsLatencyMs?: number | null;
   highShieldMode?: boolean;
   onOpenCommandPalette?: () => void;
+  onStartDivisionMatch?: (division: BangladeshDivisionId) => void;
 }
 
 export function LandingScreen({
@@ -229,6 +224,7 @@ export function LandingScreen({
   wsLatencyMs = null,
   highShieldMode = false,
   onOpenCommandPalette,
+  onStartDivisionMatch,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
@@ -263,9 +259,10 @@ export function LandingScreen({
       {/* Interactive GPU-Composited Blueprint Drafting Grid */}
       <BlueprintDraftingGrid isNightOwl={isNightOwl} />
 
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/90 backdrop-blur-md">
+      {/* Single Ultra-Clean Top Bar (Desktop integrated nav + Live Online Dot + EN/বাং + ⌘K + Discreet Engine Status Popover + Theme) */}
+      <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/92 dark:bg-[#12161f]/92 backdrop-blur-md">
         <div className="max-w-5xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+          {/* Left: Brand */}
           <div className="flex items-center gap-2 min-w-0">
             <span
               className={`w-2.5 h-2.5 rounded-sm rotate-45 shrink-0 transition-colors duration-300 ${
@@ -273,13 +270,13 @@ export function LandingScreen({
               }`}
               aria-hidden="true"
             />
-            <span className="font-display text-sm sm:text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
+            <span className="font-display text-sm sm:text-base font-bold tracking-tight text-zinc-900 dark:text-zinc-50 truncate">
               Polytechnic Strangers
             </span>
             {isNightOwl && (
               <span
                 data-testid="header-night-owl-pill"
-                className="hidden sm:inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-400 whitespace-nowrap shrink-0"
+                className="hidden lg:inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-400 whitespace-nowrap shrink-0"
               >
                 <Moon className="w-3 h-3 shrink-0" aria-hidden="true" />
                 <span>{s.nightOwlStatus}</span>
@@ -287,15 +284,54 @@ export function LandingScreen({
             )}
           </div>
 
-          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-            {/* Live "Online Now" status pill backed by real WebSocket count */}
+          {/* Center: Clean Integrated Desktop Navigation (replaces floating dock on >=768px) */}
+          <nav
+            aria-label={lang === 'bn' ? 'প্রধান নেভিগেশন' : 'Primary navigation'}
+            className="hidden md:flex items-center gap-1 text-xs font-medium text-zinc-600 dark:text-zinc-400"
+          >
+            <button
+              type="button"
+              onClick={onOpenTongAdda}
+              className="px-2.5 py-1.5 rounded-lg hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/50 dark:hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {lang === 'bn' ? 'টং আড্ডা' : 'Tong'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('campus-pulse-map')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }
+              className="px-2.5 py-1.5 rounded-lg hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/50 dark:hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {lang === 'bn' ? 'পালস রাডার' : 'Radar'}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenToolkit}
+              className="px-2.5 py-1.5 rounded-lg hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/50 dark:hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {lang === 'bn' ? 'টুলকিট' : 'Toolkit'}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenConfessions}
+              className="px-2.5 py-1.5 rounded-lg hover:text-zinc-950 dark:hover:text-zinc-100 hover:bg-zinc-200/50 dark:hover:bg-white/[0.05] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {lang === 'bn' ? 'কনফেশন' : 'Wall'}
+            </button>
+          </nav>
+
+          {/* Right: Live Online Dot + EN/বাং + ⌘K + Discreet Engine Status Popover + Theme */}
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <div
               data-testid="online-now-pill"
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] backdrop-blur-sm px-2 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] px-2.5 py-1 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
               aria-live="polite"
             >
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   isSocketConnected ? 'bg-emerald-500' : 'bg-amber-400'
                 }`}
                 aria-hidden="true"
@@ -304,12 +340,9 @@ export function LandingScreen({
                 {isSocketConnected ? (
                   <>
                     {onlineCount}
-                    <span className="hidden min-[360px]:inline">
+                    <span className="hidden min-[380px]:inline">
                       {' '}
                       {s.onlineShort}
-                    </span>
-                    <span className="hidden min-[430px]:inline">
-                      {lang === 'en' ? ' Now' : ''}
                     </span>
                   </>
                 ) : (
@@ -318,7 +351,6 @@ export function LandingScreen({
               </span>
             </div>
 
-            {/* 1-Tap EN / বাং Language Switch */}
             <button
               type="button"
               onClick={onToggleLang}
@@ -326,39 +358,45 @@ export function LandingScreen({
               aria-label={
                 lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
               }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[40px] px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 hover:text-teal-700 dark:hover:text-teal-300 transition-transform active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer"
+              className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[38px] px-2 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'en' ? 'বাং' : 'EN'}
             </button>
 
-            {/* Subtle Haptics Feedback Toggle (default ON, silently ignored on unsupported browsers) */}
-            <button
-              type="button"
-              onClick={onToggleHaptics}
-              data-testid="landing-haptics-toggle"
-              aria-pressed={hapticsEnabled}
-              aria-label={
-                hapticsEnabled
-                  ? 'Disable haptic vibration feedback'
-                  : 'Enable haptic vibration feedback'
-              }
-              title={
-                hapticsEnabled
-                  ? lang === 'bn'
-                    ? 'হ্যাপটিক ভাইব্রেশন: চালু'
-                    : 'Haptic feedback: ON'
-                  : lang === 'bn'
-                    ? 'হ্যাপটিক ভাইব্রেশন: বন্ধ'
-                    : 'Haptic feedback: OFF'
-              }
-              className={`min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl border transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0 ${
-                hapticsEnabled
-                  ? 'border-teal-500/35 bg-teal-500/10 text-teal-700 dark:text-teal-300 hover:bg-teal-500/15'
-                  : 'border-transparent text-zinc-500 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-500 dark:hover:text-zinc-200 dark:hover:bg-zinc-800'
-              }`}
-            >
-              <Vibrate className="w-4 h-4" aria-hidden="true" />
-            </button>
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                data-testid="command-palette-trigger"
+                aria-label={
+                  lang === 'bn'
+                    ? 'কমান্ড প্যালেট খুলুন (Ctrl+K)'
+                    : 'Open Command Palette (Ctrl+K)'
+                }
+                title={
+                  lang === 'bn' ? 'দ্রুত জাম্প (Ctrl+K)' : 'Quick Jump (Ctrl+K)'
+                }
+                className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 sm:px-2.5 flex items-center justify-center gap-1 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] hover:border-emerald-500/50 text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer shrink-0"
+              >
+                <Command
+                  className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <kbd className="hidden sm:inline font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
+
+            <EngineStatusPopover
+              lang={lang}
+              connected={isSocketConnected}
+              wsLatencyMs={wsLatencyMs}
+              highShieldMode={highShieldMode}
+              hapticsEnabled={hapticsEnabled}
+              onToggleHaptics={onToggleHaptics}
+              onOpenCommandPalette={onOpenCommandPalette}
+            />
 
             <button
               type="button"
@@ -369,12 +407,12 @@ export function LandingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-teal-600 cursor-pointer shrink-0"
+              className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
-                <Sun className="w-5 h-5" />
+                <Sun className="w-4 h-4" />
               ) : (
-                <Moon className="w-5 h-5" />
+                <Moon className="w-4 h-4" />
               )}
             </button>
           </div>
@@ -382,18 +420,7 @@ export function LandingScreen({
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 pt-3 sm:pt-5 pb-8 sm:pb-12 space-y-4 sm:space-y-6">
-        {/* Blueprint OS Engine Status Strip (AES-256 · WS · Live RTT ms · Auto-Shield · ⌘K) */}
-        {onOpenCommandPalette && (
-          <EngineStatusStrip
-            lang={lang}
-            connected={isSocketConnected}
-            wsLatencyMs={wsLatencyMs}
-            highShieldMode={highShieldMode}
-            isNightOwl={isNightOwl}
-            onOpenCommandPalette={onOpenCommandPalette}
-          />
-        )}
+      <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 pt-4 sm:pt-7 pb-8 sm:pb-12 space-y-5 sm:space-y-7">
 
         {/* Smart Campus Invite Welcome Banner (?inst=<slug>) */}
         {inviteWelcomeInstitute && (
@@ -512,55 +539,24 @@ export function LandingScreen({
           </div>
         )}
 
-        {/* Calm Single-Line Anonymized Ambient Activity Ticker (Zero-PII) */}
-        <AmbientActivityTicker
-          items={campusPulse.recentActivity}
-          connected={isSocketConnected}
-          lang={lang}
-        />
-
-        {/* Zero-Friction Above-the-Fold Hero: Sharp Headline, Live Online Pulse, Compact Campus Quick-Pick & Primary Start Chat CTA */}
+        {/* High-Focus Studio Hero Card (Borderless Live Pulse Line + Crisp Headline + 5 Quick Campuses + Primary Emerald CTA) */}
         <section
           data-testid="zero-friction-hero"
           aria-label={lang === 'bn' ? 'দ্রুত চ্যাট শুরু' : 'Quick start chat'}
-          className="rounded-3xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/95 dark:bg-[#12161f] p-4 sm:p-6 lg:p-7"
+          className="rounded-3xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/95 dark:bg-[#12161f] p-5 sm:p-7 lg:p-8"
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-8 items-center">
-            {/* Hero Headline + Live Anonymized Online Pulse + Local Adda Passport */}
-            <div className="lg:col-span-7 space-y-2.5 sm:space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-9 items-center">
+            {/* Left: Muted Live Pulse Line + Sharp Headline + Calm Subtitle + 5 Quick Campus Pills */}
+            <div className="lg:col-span-7 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  aria-live="polite"
-                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-400 min-w-0"
-                >
-                  <span className="inline-flex items-center gap-1.5 font-mono font-medium text-emerald-700 dark:text-emerald-400 tabular-nums">
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        isSocketConnected ? 'bg-emerald-500' : 'bg-amber-400'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <span>
-                      {isSocketConnected
-                        ? `${onlineCount} ${s.onlineShort}`
-                        : s.connecting}
-                    </span>
-                  </span>
-                  <span className="text-zinc-300 dark:text-zinc-700" aria-hidden="true">
-                    ·
-                  </span>
-                  <span className="truncate">
-                    {campusPulse.topDepartments.length > 0
-                      ? campusPulse.topDepartments
-                          .slice(0, 3)
-                          .map((item) => getShortDepartmentName(item.department))
-                          .join(' · ')
-                      : lang === 'bn'
-                        ? '১২৭+ পলিটেকনিক · E2E সুরক্ষিত'
-                        : '127+ Polytechnics · E2E Encrypted'}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <AmbientActivityTicker
+                    items={campusPulse.recentActivity}
+                    connected={isSocketConnected}
+                    lang={lang}
+                    variant="inline"
+                  />
                 </div>
-
                 <AddaPassportPill
                   passport={passport}
                   lang={lang}
@@ -569,8 +565,8 @@ export function LandingScreen({
               </div>
 
               <h1
-                className={`font-display text-2xl sm:text-3xl lg:text-[2.35rem] font-bold tracking-tight text-zinc-900 dark:text-zinc-50 [text-wrap:balance] ${
-                  lang === 'bn' ? 'leading-[1.34]' : 'leading-[1.14]'
+                className={`font-display text-2xl sm:text-3xl lg:text-[2.4rem] font-bold tracking-tight text-zinc-900 dark:text-zinc-50 [text-wrap:balance] ${
+                  lang === 'bn' ? 'leading-[1.36]' : 'leading-[1.14]'
                 }`}
               >
                 {s.heroTagline}
@@ -580,25 +576,8 @@ export function LandingScreen({
                 {s.heroSubtitle}
               </p>
 
-              {/* Compact 1-Tap Campus Quick-Pick Strip */}
-              <div className="pt-1 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400">
-                  <span className="font-medium">
-                    {lang === 'bn' ? 'ক্যাম্পাস দ্রুত বেছে নাও' : 'Quick campus pick'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      document
-                        .getElementById('match-filters')
-                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }}
-                    className="font-medium text-emerald-700 dark:text-emerald-400 hover:underline underline-offset-2 cursor-pointer whitespace-nowrap"
-                  >
-                    {lang === 'bn' ? 'সব ১২৭+ ক্যাম্পাস ↓' : 'All 127+ campuses ↓'}
-                  </button>
-                </div>
-
+              {/* Compact 1-Row Quick Campus Selector (5 clean picks + More campuses) */}
+              <div className="pt-1">
                 <div
                   data-testid="hero-campus-quickpick"
                   role="group"
@@ -619,7 +598,7 @@ export function LandingScreen({
                             division: 'any',
                           })
                         }
-                        className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium transition-colors active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`micro-spring min-h-[44px] sm:min-h-[36px] px-3 rounded-xl border text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           selected
                             ? 'border-emerald-500/70 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 font-semibold'
                             : 'border-zinc-200/90 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-300 hover:border-zinc-300 dark:hover:border-white/[0.18]'
@@ -629,6 +608,18 @@ export function LandingScreen({
                       </button>
                     );
                   })}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      document
+                        .getElementById('match-filters')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    }}
+                    className="micro-spring min-h-[44px] sm:min-h-[36px] px-3 rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {lang === 'bn' ? 'আরো ক্যাম্পাস ↓' : 'More campuses ↓'}
+                  </button>
                 </div>
               </div>
             </div>
@@ -743,8 +734,8 @@ export function LandingScreen({
                   {preferences.institute !== ANY_INSTITUTE
                     ? preferences.institute
                     : lang === 'bn'
-                      ? 'কোনো লগইন বা রোল লাগে না'
-                      : 'Zero signup · Zero chat logs'}
+                      ? 'কোনো লগইন নেই · E2E সুরক্ষিত'
+                      : 'Zero signup · E2E encrypted'}
                 </span>
                 <button
                   type="button"
@@ -755,10 +746,61 @@ export function LandingScreen({
                   }}
                   className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-emerald-700 dark:hover:text-emerald-400 underline-offset-2 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {lang === 'bn' ? 'ফিল্টার ও স্টাডি মোড ↓' : 'Filters & Study mode ↓'}
+                  {lang === 'bn' ? 'ফিল্টার ও ডিপার্টমেন্ট ↓' : 'Filters & Dept ↓'}
                 </button>
               </div>
             </div>
+          </div>
+
+          {/* Calm Low-Noise Secondary Mode Links (zero crowded badge stacks) */}
+          <div className="mt-5 pt-3.5 border-t border-zinc-200/75 dark:border-white/[0.07] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-zinc-600 dark:text-zinc-400">
+            <button
+              type="button"
+              onClick={() => {
+                onChangePreferences({ ...preferences, chatMode: 'study' });
+                document
+                  .getElementById('match-filters')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+            >
+              <GraduationCap className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
+              <span>{lang === 'bn' ? 'স্টাডি / DUET' : 'Study / DUET'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenTongAdda}
+              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+            >
+              <Coffee className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
+              <span>{lang === 'bn' ? 'টং আড্ডা' : 'Tong Adda'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('campus-pulse-map')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              }
+              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-zinc-400 dark:text-zinc-500" aria-hidden="true" />
+              <span>{lang === 'bn' ? 'ক্যাম্পাস পালস রাডার' : 'Campus Pulse Radar'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenConfessions}
+              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+            >
+              <span>{lang === 'bn' ? 'কনফেশন ওয়াল' : 'Confessions'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenToolkit}
+              className="min-h-[36px] inline-flex items-center gap-1.5 hover:text-emerald-700 dark:hover:text-emerald-400 transition-colors cursor-pointer"
+            >
+              <span>{lang === 'bn' ? 'BTEB টুলকিট' : 'BTEB Toolkit'}</span>
+            </button>
           </div>
         </section>
 
@@ -863,27 +905,21 @@ export function LandingScreen({
                 }
               >
                 <LazyBangladeshPulseMap
-                lang={lang}
-                divisionPulse={campusPulse.divisionPulse}
-                activeDivisionFilter={preferences.division ?? 'any'}
-                onSelectDivisionMatch={(division: BangladeshDivisionId) => {
-                  onChangePreferences({
-                    ...preferences,
-                    division,
-                    institute: ANY_INSTITUTE,
-                    matchMode:
-                      preferences.matchMode === 'same_institute'
-                        ? 'any'
-                        : preferences.matchMode,
-                  });
-                }}
-                onClearDivisionFilter={() => {
-                  onChangePreferences({
-                    ...preferences,
-                    division: 'any',
-                  });
-                }}
-              />
+                  lang={lang}
+                  divisionPulse={campusPulse.divisionPulse}
+                  activeDivisionFilter={preferences.division ?? 'any'}
+                  onSelectDivisionMatch={(division: BangladeshDivisionId) => {
+                    onChangePreferences(
+                      buildDivisionQuickMatchPreferences(preferences, division),
+                    );
+                  }}
+                  onStartDivisionMatch={onStartDivisionMatch}
+                  onClearDivisionFilter={() => {
+                    onChangePreferences(
+                      buildDivisionQuickMatchPreferences(preferences, 'any'),
+                    );
+                  }}
+                />
               </Suspense>
             </div>
 
@@ -1420,8 +1456,8 @@ export function LandingScreen({
         </div>
       </main>
 
-      {/* Quiet Minimal Footer (bottom-padded cleanly above Floating Dock) */}
-      <footer className="pt-4 pb-24 sm:pb-24 px-4 sm:px-6 border-t border-zinc-200/70 dark:border-zinc-800/70 bg-stone-50/70 dark:bg-zinc-950/70 backdrop-blur-sm">
+      {/* Quiet Minimal Footer (bottom-padded cleanly above Mobile Bottom Nav; crisp on Desktop) */}
+      <footer className="pt-4 pb-24 md:pb-6 px-4 sm:px-6 border-t border-zinc-200/70 dark:border-zinc-800/70 bg-stone-50/70 dark:bg-zinc-950/70 backdrop-blur-sm">
         <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-500 dark:text-zinc-400">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span>Polytechnic Strangers · polytechnicstrangers.bd</span>

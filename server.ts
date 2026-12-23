@@ -23,7 +23,11 @@ import {
 } from './src/shared/constants.ts';
 import { ANY_INSTITUTE } from './src/shared/institutes.ts';
 import { computeCampusPulse } from './src/shared/campusPulse.ts';
-import { computeDivisionPulse, type DivisionActivitySample } from './src/shared/divisions.ts';
+import {
+  computeDivisionPulse,
+  INSTITUTE_PRIVACY_THRESHOLD,
+  type DivisionActivitySample,
+} from './src/shared/divisions.ts';
 import {
   POMODORO_BREAK_MS,
   POMODORO_FOCUS_MS,
@@ -962,6 +966,7 @@ async function startServer() {
       4,
       activeInstitutes,
       5,
+      INSTITUTE_PRIVACY_THRESHOLD,
     );
     return {
       ...pulse,

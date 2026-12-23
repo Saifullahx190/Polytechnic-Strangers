@@ -34,8 +34,10 @@ export interface CampusPulsePayload {
 export function computeCampusLeaderboard(
   institutes: Iterable<string | null | undefined>,
   maxInstitutes = 5,
+  minCount = 1,
 ): CampusLeaderboardItem[] {
   const counts = new Map<string, number>();
+  const threshold = Math.max(1, Math.floor(minCount));
 
   for (const inst of institutes) {
     if (!inst) continue;
@@ -45,6 +47,7 @@ export function computeCampusLeaderboard(
   }
 
   const sorted = Array.from(counts.entries())
+    .filter(([, count]) => count >= threshold)
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .slice(0, maxInstitutes);
 
@@ -68,6 +71,7 @@ export function computeCampusPulse(
   maxDepartments = 4,
   institutes?: Iterable<string | null | undefined>,
   maxInstitutes = 5,
+  minInstituteCount = 1,
 ): CampusPulsePayload {
   const counts = new Map<Department, number>();
 
@@ -82,7 +86,7 @@ export function computeCampusPulse(
     .map(([department, count]) => ({ department, count }));
 
   const topInstitutes = institutes
-    ? computeCampusLeaderboard(institutes, maxInstitutes)
+    ? computeCampusLeaderboard(institutes, maxInstitutes, minInstituteCount)
     : [];
 
   return {

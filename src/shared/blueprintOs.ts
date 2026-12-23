@@ -65,11 +65,11 @@ export const BLUEPRINT_COMMANDS: readonly BlueprintCommandItem[] = [
   {
     id: 'campus-map',
     category: 'connect',
-    labelEn: '8-Division Campus Pulse Map',
-    labelBn: '৮ বিভাগের ক্যাম্পাস পালস ম্যাপ',
-    descEn: 'Inspect live anonymized activity across all 8 Bangladesh divisions',
-    descBn: 'বাংলাদেশের ৮ বিভাগের লাইভ ক্যাম্পাস পালস দেখুন',
-    keywords: ['map', 'division', 'campus', 'bangladesh', 'pulse', 'ম্যাপ', 'বিভাগ', 'ক্যাম্পাস'],
+    labelEn: 'Campus Pulse Radar (8 Divisions)',
+    labelBn: 'ক্যাম্পাস পালস রাডার (৮ বিভাগ)',
+    descEn: 'Open live 8-division Bangladesh radar & 1-tap regional matching',
+    descBn: 'বাংলাদেশের ৮ বিভাগের লাইভ ক্যাম্পাস পালস রাডার ও ১-ট্যাপ ম্যাচ',
+    keywords: ['radar', 'pulse', 'map', 'division', 'campus', 'bangladesh', 'রাডার', 'পালস', 'ম্যাপ', 'বিভাগ', 'ক্যাম্পাস'],
   },
   {
     id: 'tong-adda',

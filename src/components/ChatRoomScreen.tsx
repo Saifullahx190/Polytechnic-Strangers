@@ -25,6 +25,7 @@ import {
   Mic,
   Moon,
   MoreVertical,
+  Plus,
   Send,
   Share2,
   ShieldAlert,
@@ -416,6 +417,7 @@ export function ChatRoomScreen({
   const [e2eePopoverOpen, setE2eePopoverOpen] = useState(false);
   const [stampsTrayOpen, setStampsTrayOpen] = useState(false);
   const [vibeBurstOpen, setVibeBurstOpen] = useState(false);
+  const [toolsTrayOpen, setToolsTrayOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [showNewMessageBtn, setShowNewMessageBtn] = useState(false);
@@ -450,6 +452,7 @@ export function ChatRoomScreen({
     setMenuOpen(false);
     setStampsTrayOpen(false);
     setVibeBurstOpen(false);
+    setToolsTrayOpen(false);
     setShowNewMessageBtn(false);
     isNearBottomRef.current = true;
     isTypingRef.current = false;
@@ -463,6 +466,35 @@ export function ChatRoomScreen({
     }
     setE2eePopoverOpen(false);
   }, [matchInfo.roomId]);
+
+  useEffect(() => {
+    if (strangerDisconnected) {
+      setToolsTrayOpen(false);
+    }
+  }, [strangerDisconnected]);
+
+  useEffect(() => {
+    if (!toolsTrayOpen) return;
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolsTrayOpen(false);
+    };
+    window.addEventListener('keydown', onEscape);
+    return () => window.removeEventListener('keydown', onEscape);
+  }, [toolsTrayOpen]);
+
+  const hasActiveChatTool = Boolean(
+    gameDrawerOpen ||
+      roomGame ||
+      sketchpadOpen ||
+      codepadOpen ||
+      logicLabOpen ||
+      pomodoroState ||
+      walkieState.active ||
+      walkieState.peerEnabled ||
+      walkieState.youEnabled ||
+      stampsTrayOpen ||
+      vibeBurstOpen,
+  );
 
   useEffect(() => {
     if (!e2eePopoverOpen) return;
@@ -2209,18 +2241,21 @@ export function ChatRoomScreen({
             </div>
           )}
 
-          {/* Streamlined Single-Row Studio Interactive Toolbar (no-scrollbar horizontal row — stays compact down to 320px) */}
-          {!strangerDisconnected && (
+          {/* Collapsible "+ Tools" Composer Tray (hidden by default so 1-on-1 chat stays calm with >=75% message viewport) */}
+          {toolsTrayOpen && !strangerDisconnected && (
             <div
               data-testid="chat-toolbar"
-              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+              className="animate-bubble-in flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#0d1118]/95 px-2 py-1.5"
             >
               <button
                 type="button"
                 data-testid="icebreaker-btn"
                 disabled={inputLocked}
-                onClick={onTriggerIcebreaker}
-                className="min-h-[34px] px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                onClick={() => {
+                  onTriggerIcebreaker();
+                  setToolsTrayOpen(false);
+                }}
+                className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-xs font-medium text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
               >
                 <Sparkles
                   className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
@@ -2236,11 +2271,12 @@ export function ChatRoomScreen({
                 onClick={() => {
                   triggerHaptic('tap', hapticsEnabled);
                   onToggleGameDrawer();
+                  setToolsTrayOpen(false);
                 }}
-                className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   gameDrawerOpen || roomGame || sketchpadOpen || codepadOpen || logicLabOpen
                     ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-800 dark:text-zinc-100'
+                    : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-800 dark:text-zinc-100'
                 }`}
               >
                 <span className="text-xs leading-none shrink-0" aria-hidden="true">
@@ -2305,7 +2341,7 @@ export function ChatRoomScreen({
                   )}
               </button>
 
-              {(matchInfo.chatMode === 'study' || codepadOpen) && onOpenCodepad && (
+              {onOpenCodepad && (
                 <button
                   type="button"
                   data-testid="codepad-toolbar-btn"
@@ -2313,11 +2349,12 @@ export function ChatRoomScreen({
                   onClick={() => {
                     triggerHaptic('tap', hapticsEnabled);
                     onOpenCodepad();
+                    setToolsTrayOpen(false);
                   }}
-                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                  className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
                     codepadOpen
                       ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                      : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
+                      : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
                   }`}
                 >
                   <Code2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
@@ -2325,7 +2362,7 @@ export function ChatRoomScreen({
                 </button>
               )}
 
-              {(matchInfo.chatMode === 'study' || logicLabOpen) && onOpenLogicLab && (
+              {onOpenLogicLab && (
                 <button
                   type="button"
                   data-testid="logic-lab-toolbar-btn"
@@ -2333,11 +2370,12 @@ export function ChatRoomScreen({
                   onClick={() => {
                     triggerHaptic('tap', hapticsEnabled);
                     onOpenLogicLab();
+                    setToolsTrayOpen(false);
                   }}
-                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                  className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
                     logicLabOpen
                       ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                      : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
+                      : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
                   }`}
                 >
                   <Cpu className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
@@ -2357,11 +2395,12 @@ export function ChatRoomScreen({
                     } else {
                       onStartPomodoro();
                     }
+                    setToolsTrayOpen(false);
                   }}
-                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
+                  className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 ${
                     pomodoroState
                       ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                      : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
+                      : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-700 dark:text-zinc-200'
                   }`}
                 >
                   <Timer className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
@@ -2384,11 +2423,12 @@ export function ChatRoomScreen({
                 onClick={() => {
                   setVibeBurstOpen(false);
                   setStampsTrayOpen((prev) => !prev);
+                  setToolsTrayOpen(false);
                 }}
-                className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   stampsTrayOpen || chemistry.stampsUnlocked
                     ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                    : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300'
+                    : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300'
                 }`}
               >
                 {chemistry.stampsUnlocked ? (
@@ -2406,11 +2446,12 @@ export function ChatRoomScreen({
                 onClick={() => {
                   setStampsTrayOpen(false);
                   setVibeBurstOpen((prev) => !prev);
+                  setToolsTrayOpen(false);
                 }}
-                className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   vibeBurstOpen
                     ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                    : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300'
+                    : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300'
                 }`}
               >
                 <Flame className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
@@ -2422,19 +2463,37 @@ export function ChatRoomScreen({
                   type="button"
                   data-testid="walkie-toolbar-btn"
                   aria-pressed={walkieState.youEnabled}
-                  onClick={() => onToggleWalkieTalkie(!walkieState.youEnabled)}
-                  className={`min-h-[34px] px-2.5 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  onClick={() => {
+                    onToggleWalkieTalkie(!walkieState.youEnabled);
+                    setToolsTrayOpen(false);
+                  }}
+                  className={`min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border text-xs font-medium inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     walkieState.active
                       ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
                       : walkieState.peerEnabled || walkieState.youEnabled
                         ? 'border-amber-500/45 bg-amber-500/10 text-amber-700 dark:text-amber-300'
-                        : 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300'
+                        : 'border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-zinc-600 dark:text-zinc-300'
                   }`}
                 >
                   <Mic className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
                   <span>
                     {lang === 'bn' ? 'ওয়াকি-টকি' : 'Walkie'}
                   </span>
+                </button>
+              )}
+
+              {onOpenCommandPalette && (
+                <button
+                  type="button"
+                  data-testid="chat-tools-cmdk-btn"
+                  onClick={() => {
+                    setToolsTrayOpen(false);
+                    onOpenCommandPalette();
+                  }}
+                  className="min-h-[44px] sm:min-h-[36px] px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-white hover:bg-stone-100 dark:bg-[#191e2a] dark:hover:bg-white/[0.08] text-xs font-mono font-semibold text-zinc-600 dark:text-zinc-300 inline-flex items-center justify-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Command className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+                  <span>⌘K</span>
                 </button>
               )}
             </div>
@@ -2568,6 +2627,49 @@ export function ChatRoomScreen({
                     : s.next}
               </span>
             </button>
+
+            {!strangerDisconnected && (
+              <button
+                type="button"
+                data-testid="chat-tools-toggle"
+                aria-expanded={toolsTrayOpen}
+                aria-label={
+                  toolsTrayOpen
+                    ? lang === 'bn'
+                      ? 'টুলস বন্ধ করো'
+                      : 'Close chat tools'
+                    : lang === 'bn'
+                      ? 'গেম, কোডপ্যাড ও টুলস খোলো'
+                      : 'Open chat tools, games, and labs'
+                }
+                onClick={() => {
+                  triggerHaptic('tap', hapticsEnabled);
+                  setToolsTrayOpen((prev) => !prev);
+                }}
+                className={`relative min-h-[44px] min-w-[44px] px-2.5 sm:px-3 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1 transition-all active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer ${
+                  toolsTrayOpen
+                    ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                    : hasActiveChatTool
+                      ? 'border-emerald-500/40 bg-emerald-500/[0.08] text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
+                      : 'border-zinc-200/80 dark:border-zinc-700/80 bg-stone-100 hover:bg-stone-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-200'
+                }`}
+              >
+                {toolsTrayOpen ? (
+                  <X className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Plus className="w-4 h-4 shrink-0" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {lang === 'bn' ? 'টুলস' : 'Tools'}
+                </span>
+                {hasActiveChatTool && !toolsTrayOpen && (
+                  <span
+                    className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-zinc-900"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            )}
 
             <div className="flex-1 min-w-0 relative">
               <textarea

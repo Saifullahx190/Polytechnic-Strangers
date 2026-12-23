@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellRing, ExternalLink, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { Bell, BellRing, Command, ExternalLink, Moon, ShieldCheck, Sun } from 'lucide-react';
 import type { MatchPreferences } from '../shared/constants';
 import { getDepartmentAccent, getShortDepartmentName } from '../shared/departmentTheme';
 import { ANY_INSTITUTE } from '../shared/institutes';
@@ -10,7 +10,7 @@ import type { ThemeMode } from '../hooks/useTheme';
 import type { MatchNotificationPermission } from '../utils/matchNotifications';
 import { AdSlot } from './AdSlot';
 import { BlueprintDraftingGrid } from './BlueprintDraftingGrid';
-import { EngineStatusStrip } from './EngineStatusStrip';
+import { EngineStatusPopover } from './EngineStatusStrip';
 
 interface MatchingScreenProps {
   onlineCount: number;
@@ -219,6 +219,36 @@ export function MatchingScreen({
               {lang === 'en' ? 'বাং' : 'EN'}
             </button>
 
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                data-testid="command-palette-trigger"
+                aria-label={
+                  lang === 'bn'
+                    ? 'কমান্ড প্যালেট খুলুন (Ctrl+K)'
+                    : 'Open Command Palette (Ctrl+K)'
+                }
+                className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 sm:px-2.5 flex items-center justify-center gap-1 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] hover:border-emerald-500/50 text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer shrink-0"
+              >
+                <Command
+                  className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"
+                  aria-hidden="true"
+                />
+                <kbd className="hidden sm:inline font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
+                  ⌘K
+                </kbd>
+              </button>
+            )}
+
+            <EngineStatusPopover
+              lang={lang}
+              connected={isSocketConnected}
+              wsLatencyMs={wsLatencyMs}
+              highShieldMode={highShieldMode}
+              onOpenCommandPalette={onOpenCommandPalette}
+            />
+
             <button
               type="button"
               onClick={onToggleTheme}
@@ -227,31 +257,17 @@ export function MatchingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] transition-transform active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer"
+              className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer"
             >
               {theme === 'dark' ? (
-                <Sun className="w-5 h-5" />
+                <Sun className="w-4 h-4" />
               ) : (
-                <Moon className="w-5 h-5" />
+                <Moon className="w-4 h-4" />
               )}
             </button>
           </div>
         </div>
       </header>
-
-      {onOpenCommandPalette && (
-        <div className="max-w-5xl w-full mx-auto px-3 sm:px-6 pt-2.5">
-          <EngineStatusStrip
-            lang={lang}
-            connected={isSocketConnected}
-            wsLatencyMs={wsLatencyMs}
-            highShieldMode={highShieldMode}
-            isNightOwl={isNightOwl}
-            onOpenCommandPalette={onOpenCommandPalette}
-            compact
-          />
-        </div>
-      )}
 
       {/* Blueprint Radar Searching State */}
       <main className="flex-1 flex flex-col items-center justify-center px-4 pt-8 sm:pt-12 pb-[max(2.5rem,env(safe-area-inset-bottom))]">

@@ -14,10 +14,10 @@ interface BlueprintFloatingDockProps {
 }
 
 /**
- * OS-grade compact Floating Navigation Dock for entry screens.
- * - Single slim floating bar (~56px height + safe-area inset) staying strictly under 15% viewport height.
- * - >=44px touch targets with tactile micro-spring press physics (`scale(0.97)`).
- * - Calm dark graphite + Blueprint Emerald signature accent, zero neon clutter.
+ * Mobile-only sticky bottom tab bar (`md:hidden`).
+ * - Desktop (`>= 768px`) uses the clean integrated header navigation bar, eliminating
+ *   floating-pill overlap on laptop & desktop viewports permanently.
+ * - Mobile (`< 768px`) gets a crisp, full-width, safe-area-aware bottom tab bar with >=44px touch targets.
  */
 export const BlueprintFloatingDock: React.FC<BlueprintFloatingDockProps> = React.memo(
   ({
@@ -37,20 +37,19 @@ export const BlueprintFloatingDock: React.FC<BlueprintFloatingDockProps> = React
 
     return (
       <nav
-        aria-label={lang === 'bn' ? 'দ্রুত নেভিগেশন ডক' : 'Quick Navigation Dock'}
-        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-1.5rem)] max-w-md pb-[env(safe-area-inset-bottom)] pointer-events-none"
+        data-testid="mobile-bottom-nav"
+        aria-label={lang === 'bn' ? 'মোবাইল নেভিগেশন' : 'Mobile Navigation'}
+        className={`md:hidden fixed inset-x-0 bottom-0 z-30 border-t pb-[env(safe-area-inset-bottom)] backdrop-blur-md ${
+          isNightOwl
+            ? 'bg-white/95 dark:bg-[#12161f]/95 border-amber-200/80 dark:border-amber-500/20'
+            : 'bg-white/95 dark:bg-[#12161f]/95 border-zinc-200/90 dark:border-white/[0.08]'
+        }`}
       >
-        <div
-          className={`pointer-events-auto flex items-center justify-between gap-1 rounded-2xl border p-1.5 shadow-lg shadow-slate-950/15 dark:shadow-black/50 backdrop-blur-md ${
-            isNightOwl
-              ? 'bg-white/92 dark:bg-[#12161f]/92 border-amber-200/80 dark:border-amber-500/25'
-              : 'bg-white/92 dark:bg-[#12161f]/92 border-slate-200/90 dark:border-white/[0.1]'
-          }`}
-        >
+        <div className="max-w-lg mx-auto px-2 py-1.5 grid grid-cols-5 gap-1">
           <button
             type="button"
             onClick={trigger(onStartAdda)}
-            className="micro-spring flex-1 min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-[11px] sm:text-xs transition-colors cursor-pointer"
+            className="micro-spring min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl bg-emerald-600/12 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-semibold text-[11px] transition-colors cursor-pointer"
           >
             <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{lang === 'bn' ? 'আড্ডা' : 'Adda'}</span>
@@ -59,38 +58,38 @@ export const BlueprintFloatingDock: React.FC<BlueprintFloatingDockProps> = React
           <button
             type="button"
             onClick={trigger(onOpenTong)}
-            className="micro-spring flex-1 min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-2 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] font-medium text-[11px] sm:text-xs transition-colors cursor-pointer"
+            className="micro-spring min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] font-medium text-[11px] transition-colors cursor-pointer"
           >
-            <Coffee className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            <Coffee className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{lang === 'bn' ? 'টং' : 'Tong'}</span>
           </button>
 
           <button
             type="button"
             onClick={trigger(onOpenToolkit)}
-            className="micro-spring flex-1 min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-2 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] font-medium text-[11px] sm:text-xs transition-colors cursor-pointer"
+            className="micro-spring min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] font-medium text-[11px] transition-colors cursor-pointer"
           >
-            <Calculator className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            <Calculator className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{lang === 'bn' ? 'টুলকিট' : 'Toolkit'}</span>
           </button>
 
           <button
             type="button"
             onClick={trigger(onOpenConfessions)}
-            className="micro-spring flex-1 min-h-[44px] flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 px-2 rounded-xl text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] font-medium text-[11px] sm:text-xs transition-colors cursor-pointer"
+            className="micro-spring min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-white/[0.05] font-medium text-[11px] transition-colors cursor-pointer"
           >
-            <Flame className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+            <Flame className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="truncate">{lang === 'bn' ? 'ওয়াল' : 'Wall'}</span>
           </button>
 
           <button
             type="button"
             onClick={trigger(onOpenCommandPalette)}
-            className="micro-spring shrink-0 min-h-[44px] min-w-[44px] flex items-center justify-center px-2.5 rounded-xl border border-slate-200 dark:border-white/[0.09] bg-slate-50 dark:bg-[#191e2a] text-emerald-600 dark:text-emerald-400 hover:border-emerald-500/50 transition-colors cursor-pointer"
+            className="micro-spring min-h-[46px] flex flex-col items-center justify-center gap-0.5 rounded-xl text-zinc-600 dark:text-zinc-400 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-zinc-100 dark:hover:bg-white/[0.05] font-medium text-[11px] transition-colors cursor-pointer"
             aria-label={lang === 'bn' ? 'কমান্ড প্যালেট' : 'Command Palette'}
-            title={lang === 'bn' ? 'কমান্ড প্যালেট (Ctrl+K)' : 'Command Palette (Ctrl+K)'}
           >
-            <Command className="w-4 h-4" aria-hidden="true" />
+            <Command className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span className="truncate">{lang === 'bn' ? 'মেনু' : 'Menu'}</span>
           </button>
         </div>
       </nav>
