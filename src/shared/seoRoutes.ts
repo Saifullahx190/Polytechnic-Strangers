@@ -1,10 +1,20 @@
 /**
- * Canonical Technical SEO Route Registry, Server-Side HTML Meta/JSON-LD Injector
- * and Dynamic `/sitemap.xml` Generator for Polytechnic Strangers.
+ * Canonical Technical SEO Route Registry, Programmatic SEO Meta/JSON-LD Resolver,
+ * Zero-Wait Crawlable SSR Fallback Injector, and Dynamic `/sitemap.xml` Generator
+ * for Polytechnic Strangers.
  *
  * Pure, zero-DOM, Node ESM-safe module shared between Express (`server.ts`)
- * and React (`App.tsx`, `BtebToolkitScreen.tsx`).
+ * and React (`App.tsx`, `BtebToolkitScreen.tsx`, `PolytechnicLandingScreen.tsx`,
+ * `DepartmentLandingScreen.tsx`, `AdminDashboard.tsx`).
  */
+
+import {
+  DEPARTMENT_SEO_PAGES,
+  POLYTECHNIC_SEO_PAGES,
+  parseProgrammaticRoute,
+  type DepartmentSeoPage,
+  type PolytechnicSeoPage,
+} from './programmaticSeo.ts';
 
 export const DEFAULT_SITE_ORIGIN = 'https://polytechnicstrangers.bd';
 
@@ -25,6 +35,11 @@ export interface SeoFaqItem {
   answer: string;
 }
 
+export interface SeoBreadcrumbItem {
+  name: string;
+  path: string;
+}
+
 export interface SeoRouteDefinition {
   path: string;
   toolkitTab?: ToolkitRouteTabId;
@@ -37,11 +52,19 @@ export interface SeoRouteDefinition {
   changefreq: 'daily' | 'weekly' | 'monthly';
   appCategory: 'SocialNetworkingApplication' | 'EducationalApplication';
   faqs: readonly SeoFaqItem[];
+  headingEn?: string;
+  headingBn?: string;
+  overviewBn?: string;
 }
 
 export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
   Record<
-    '/bteb-result' | '/institute-results' | '/cgpa-calculator' | '/bteb-booklist' | '/exam-routine' | '/form-fillup-fee',
+    | '/bteb-result'
+    | '/institute-results'
+    | '/cgpa-calculator'
+    | '/bteb-booklist'
+    | '/exam-routine'
+    | '/form-fillup-fee',
     ToolkitRouteTabId
   >
 > = {
@@ -81,6 +104,10 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '1.0',
     changefreq: 'daily',
     appCategory: 'SocialNetworkingApplication',
+    headingEn: 'Polytechnic Strangers — Bangladesh Polytechnic Network & BTEB Super-Hub',
+    headingBn: 'পলিটেকনিক স্ট্রেঞ্জার্স — অ্যানোনিমাস ক্যাম্পাস চ্যাট ও বিটিইবি একাডেমিক সুপার-হাব',
+    overviewBn:
+      'বাংলাদেশের ১২৭+ সরকারি ও বেসরকারি পলিটেকনিক শিক্ষার্থীর জন্য সম্পূর্ণ ফ্রি, সাইনআপ-মুক্ত এনক্রিপ্টেড চ্যাট, টং আড্ডা এবং বিটিইবি রেজাল্ট, সিজিপিএ ও বুকলিস্ট হাব।',
     faqs: [
       {
         question: 'Is Polytechnic Strangers free and anonymous for Bangladesh Polytechnic students?',
@@ -100,7 +127,7 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     title:
       'BTEB Student Academic Super-Hub — Result Finder, CGPA, Booklist, Routine & Fee | Polytechnic Strangers',
     description:
-      'All-in-one BTEB Diploma in Engineering Academic Hub: <10ms Auto-Detect Roll Result Finder, Institute Analytics, Probidhan 2022/2016 CGPA Simulator, Booklist, Custom Routine & Form Fill-up Fee.',
+      'All-in-one BTEB Diploma in Engineering Academic Hub: <10ms Auto-Detect Roll Result Finder, Institute Analytics, Probidhan 2022/2016 CGPA Simulator, Booklist, Pass Rescue & Form Fill-up Fee.',
     keywords:
       'BTEB Toolkit Bangladesh, BTEB Result Zone alternative, Diploma in Engineering tools, BTEB CGPA, Probidhan 2022 booklist, BTEB exam routine, BTEB form fillup fee',
     ogTitle: 'BTEB Academic Super-Hub — Faster Result Finder, CGPA & Booklist',
@@ -109,11 +136,15 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.95',
     changefreq: 'daily',
     appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Student Academic Super-Hub',
+    headingBn: 'বিটিইবি স্টুডেন্ট একাডেমিক সুপার-হাব',
+    overviewBn:
+      'এক জায়গায় বিটিইবি রোল রেজাল্ট ফাইন্ডার, পাস রেসকিউ SM-2 ফ্ল্যাশকার্ড, ইনস্টিটিউট অ্যানালিটিক্স, প্রবিধান ২০২২ সিজিপিএ ক্যালকুলেটর ও বুকলিস্ট।',
     faqs: [
       {
         question: 'Does the BTEB Toolkit work offline on mobile data?',
         answer:
-          'Yes. The Probidhan 2022/2016 CGPA Calculator, Booklist, Custom Exam Routine Builder, and Form Fill-up Fee Estimator work offline on your device and save drafts locally in IndexedDB.',
+          'Yes. The Probidhan 2022/2016 CGPA Calculator, Booklist, Pass Rescue SM-2 Flashcards, Custom Exam Routine Builder, and Form Fill-up Fee Estimator work offline on your device and save drafts locally in IndexedDB.',
       },
       {
         question: 'How fast is the BTEB Result Finder compared to official PDF downloads?',
@@ -137,6 +168,8 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.95',
     changefreq: 'daily',
     appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Result Finder 2026 (Auto-Detect Roll & 10-Friend Squad)',
+    headingBn: 'বিটিইবি রেজাল্ট ফাইন্ডার ২০২৬ — দ্রুত রোল ও স্কোয়াড রেজাল্ট চেক',
     faqs: [
       {
         question: 'How do I check my BTEB Diploma in Engineering result by roll number?',
@@ -170,6 +203,8 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.90',
     changefreq: 'daily',
     appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Institute-Wise Result Browser & Pass Rate Analytics',
+    headingBn: 'পলিটেকনিক ইনস্টিটিউট-ভিত্তিক বিটিইবি রেজাল্ট ও পাশের হার',
     faqs: [
       {
         question: 'How can I see my Polytechnic Institute pass rate for a BTEB result sheet?',
@@ -203,6 +238,8 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.95',
     changefreq: 'weekly',
     appCategory: 'EducationalApplication',
+    headingEn: 'BTEB CGPA Calculator (Probidhan 2022 & 2016)',
+    headingBn: 'বিটিইবি সিজিপিএ ক্যালকুলেটর (প্রবিধান ২০২২ ও ২০১৬)',
     faqs: [
       {
         question: 'What is the official BTEB Probidhan 2022 semester weightage?',
@@ -236,6 +273,8 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.90',
     changefreq: 'weekly',
     appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Probidhan 2022 Booklist & Subject Codes',
+    headingBn: 'প্রবিধান ২০২২ পলিটেকনিক বুকলিস্ট ও বিষয় কোড',
     faqs: [
       {
         question: 'Which departments are included in the Probidhan 2022 Booklist?',
@@ -264,6 +303,8 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.90',
     changefreq: 'daily',
     appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Exam Routine 2026 & Custom Routine Builder',
+    headingBn: 'বিটিইবি পরীক্ষার রুটিন ২০২৬ ও কাস্টম রুটিন বিল্ডার',
     faqs: [
       {
         question: 'How do I create my own personalized BTEB Exam Routine?',
@@ -292,6 +333,8 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.85',
     changefreq: 'weekly',
     appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Form Fill-up Fee Calculator 2026',
+    headingBn: 'বিটিইবি ফর্ম ফিলাপ ফি ক্যালকুলেটর ২০২৬',
     faqs: [
       {
         question: 'How is the BTEB Irregular / Referred Form Fill-up Fee calculated?',
@@ -318,6 +361,7 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.50',
     changefreq: 'monthly',
     appCategory: 'SocialNetworkingApplication',
+    headingEn: 'About Polytechnic Strangers Bangladesh',
     faqs: [],
   },
   {
@@ -332,6 +376,7 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.50',
     changefreq: 'monthly',
     appCategory: 'SocialNetworkingApplication',
+    headingEn: 'Privacy Policy — Zero-History Architecture',
     faqs: [],
   },
   {
@@ -346,6 +391,7 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.50',
     changefreq: 'monthly',
     appCategory: 'SocialNetworkingApplication',
+    headingEn: 'Terms of Service & Campus Guidelines',
     faqs: [],
   },
   {
@@ -360,6 +406,7 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
     priority: '0.50',
     changefreq: 'monthly',
     appCategory: 'SocialNetworkingApplication',
+    headingEn: 'Contact Polytechnic Strangers Support',
     faqs: [],
   },
 ] as const;
@@ -367,6 +414,23 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
 const SEO_ROUTE_BY_PATH = new Map<string, SeoRouteDefinition>(
   SEO_ROUTES.map((route) => [route.path, route]),
 );
+
+const NOT_FOUND_ROUTE_DEF: SeoRouteDefinition = {
+  path: '/404',
+  title: 'Page Not Found (404) | Polytechnic Strangers',
+  description:
+    'The requested Bangladesh Polytechnic or BTEB page could not be found. Browse all 127+ Polytechnic Institutes, BTEB Result Finder, CGPA Calculator, and Probidhan 2022 Booklist.',
+  keywords: '404, Polytechnic Strangers, BTEB Result Finder',
+  ogTitle: 'Page Not Found — Polytechnic Strangers',
+  ogDescription:
+    'Return to Polytechnic Strangers home or open the BTEB Student Academic Super-Hub.',
+  priority: '0.0',
+  changefreq: 'monthly',
+  appCategory: 'EducationalApplication',
+  headingEn: '404 — Page Not Found',
+  headingBn: '৪০৪ — পেজটি পাওয়া যায়নি',
+  faqs: [],
+};
 
 export function normalizeRoutePath(rawPathname: string): string {
   const withoutQuery = (rawPathname || '/').split('?')[0].split('#')[0];
@@ -392,6 +456,22 @@ export function resolveToolkitTabFromPath(rawPathname: string): ToolkitRouteTabI
 
 export function getSeoPathForToolkitTab(tab: ToolkitRouteTabId): string {
   return TOOLKIT_TAB_TO_SEO_PATH[tab] ?? '/toolkit';
+}
+
+export function isKnownAppRoute(rawPathname: string): boolean {
+  const normalized = normalizeRoutePath(rawPathname);
+  if (
+    SEO_ROUTE_BY_PATH.has(normalized) ||
+    normalized === '/cgpa' ||
+    normalized === '/admin'
+  ) {
+    return true;
+  }
+  const prog = parseProgrammaticRoute(normalized);
+  if (prog) {
+    return prog.kind === 'polytechnic' || prog.kind === 'department';
+  }
+  return false;
 }
 
 export function normalizeSiteOrigin(rawOrigin?: string): string {
@@ -437,7 +517,69 @@ export function serializeSafeJsonLd(payload: unknown): string {
 export interface ResolvedSeoMeta {
   route: SeoRouteDefinition;
   canonicalUrl: string;
+  httpStatus: 200 | 404;
+  robotsContent: string;
+  breadcrumbs: readonly SeoBreadcrumbItem[];
   jsonLdObject: Record<string, unknown>;
+  fallbackLinks: readonly { label: string; href: string }[];
+}
+
+function buildBreadcrumbListNode(
+  breadcrumbs: readonly SeoBreadcrumbItem[],
+  origin: string,
+): Record<string, unknown> {
+  return {
+    '@type': 'BreadcrumbList',
+    itemListElement: breadcrumbs.map((crumb, idx) => ({
+      '@type': 'ListItem',
+      position: idx + 1,
+      name: crumb.name,
+      item: crumb.path === '/' ? `${origin}/` : `${origin}${crumb.path}`,
+    })),
+  };
+}
+
+function buildPolytechnicRouteDef(page: PolytechnicSeoPage): SeoRouteDefinition {
+  const sectorWord = page.type === 'govt' ? 'Government' : 'Private';
+  return {
+    path: page.path,
+    title: `${page.name} — BTEB Results, Campus Chat & CGPA | Polytechnic Strangers`,
+    description: `${page.name} (${page.division}, ${sectorWord} Polytechnic): check BTEB Diploma results & pass rate, connect with campus peers anonymously, calculate Probidhan 2022 CGPA & browse booklists.`,
+    keywords: `${page.name}, ${page.name} BTEB Result, ${page.division} Polytechnic, Bangladesh Polytechnic Chat, BTEB Probidhan 2022, ${page.typeLabelBn}`,
+    ogTitle: `${page.name} — BTEB Results & Anonymous Campus Hub`,
+    ogDescription: `Browse ${page.name} BTEB institute pass rates, chat anonymously with campus peers, and use Probidhan 2022 CGPA & Booklist tools.`,
+    priority: '0.80',
+    changefreq: 'weekly',
+    appCategory: 'EducationalApplication',
+    headingEn: `${page.name} (${page.typeLabelEn})`,
+    headingBn: `${page.name} — ${page.divisionBn} (${page.typeLabelBn})`,
+    overviewBn: `${page.divisionBn}-এর ${page.typeLabelBn} ${page.name}-এর শিক্ষার্থীদের জন্য বিটিইবি ইনস্টিটিউট রেজাল্ট, সিজিপিএ ক্যালকুলেটর, বুকলিস্ট এবং সাইনআপ-মুক্ত ক্যাম্পাস চ্যাট।`,
+    faqs: page.faqs.map((f) => ({
+      question: f.questionEn,
+      answer: f.answerEn,
+    })),
+  };
+}
+
+function buildDepartmentRouteDef(page: DepartmentSeoPage): SeoRouteDefinition {
+  return {
+    path: page.path,
+    title: `BTEB ${page.titleEn} (${page.shortLabel}) — Probidhan 2022 Booklist, Codes & DUET Guide | Polytechnic Strangers`,
+    description: `${page.summaryEn}`,
+    keywords: `BTEB ${page.shortLabel} Booklist 2022, ${page.titleEn} Subject Codes, Tech Code ${page.techCode}, DUET ${page.shortLabel} Preparation, ${page.titleBn} বুকলিস্ট`,
+    ogTitle: `${page.titleEn} (${page.shortLabel}) — Probidhan 2022 Booklist & DUET Guide`,
+    ogDescription: page.summaryEn,
+    priority: '0.85',
+    changefreq: 'weekly',
+    appCategory: 'EducationalApplication',
+    headingEn: `${page.titleEn} (${page.shortLabel} · Code ${page.techCode})`,
+    headingBn: `${page.titleBn} — প্রবিধান ২০২২ বুকলিস্ট ও ডুয়েট গাইড`,
+    overviewBn: page.summaryBn,
+    faqs: page.faqs.map((f) => ({
+      question: f.questionEn,
+      answer: f.answerEn,
+    })),
+  };
 }
 
 export function resolveSeoRouteMeta(
@@ -446,9 +588,188 @@ export function resolveSeoRouteMeta(
 ): ResolvedSeoMeta {
   const origin = normalizeSiteOrigin(siteOrigin);
   const normalized = normalizeRoutePath(rawPathname);
-  const route = SEO_ROUTE_BY_PATH.get(normalized) ?? SEO_ROUTES[0];
+
+  // 1. Programmatic routes: /polytechnic/:slug and /department/:slug
+  const prog = parseProgrammaticRoute(normalized);
+  if (prog) {
+    if (prog.kind === 'polytechnic') {
+      const page = prog.page;
+      const route = buildPolytechnicRouteDef(page);
+      const canonicalUrl = `${origin}${page.path}`;
+      const breadcrumbs: SeoBreadcrumbItem[] = [
+        { name: 'Home', path: '/' },
+        { name: 'Institute Results', path: '/institute-results' },
+        { name: page.name, path: page.path },
+      ];
+
+      const orgNode: Record<string, unknown> = {
+        '@type': 'EducationalOrganization',
+        name: page.name,
+        url: canonicalUrl,
+        description: route.description,
+        address: {
+          '@type': 'PostalAddress',
+          addressRegion: page.division,
+          addressCountry: 'BD',
+        },
+        areaServed: {
+          '@type': 'Country',
+          name: 'Bangladesh',
+        },
+      };
+
+      const graphNodes: Array<Record<string, unknown>> = [
+        orgNode,
+        buildBreadcrumbListNode(breadcrumbs, origin),
+        {
+          '@type': 'FAQPage',
+          mainEntity: route.faqs.map((item) => ({
+            '@type': 'Question',
+            name: item.question,
+            acceptedAnswer: { '@type': 'Answer', text: item.answer },
+          })),
+        },
+      ];
+
+      return {
+        route,
+        canonicalUrl,
+        httpStatus: 200,
+        robotsContent: 'index, follow',
+        breadcrumbs,
+        jsonLdObject: {
+          '@context': 'https://schema.org',
+          '@graph': graphNodes,
+        },
+        fallbackLinks: [
+          {
+            label: `Check ${page.name} Results`,
+            href: `/institute-results?q=${encodeURIComponent(page.name)}`,
+          },
+          { label: 'BTEB Result Finder', href: '/bteb-result' },
+          { label: 'BTEB CGPA Calculator', href: '/cgpa-calculator' },
+          { label: 'Probidhan 2022 Booklist', href: '/bteb-booklist' },
+        ],
+      };
+    }
+
+    if (prog.kind === 'department') {
+      const page = prog.page;
+      const route = buildDepartmentRouteDef(page);
+      const canonicalUrl = `${origin}${page.path}`;
+      const breadcrumbs: SeoBreadcrumbItem[] = [
+        { name: 'Home', path: '/' },
+        { name: 'BTEB Booklist', path: '/bteb-booklist' },
+        { name: `${page.titleEn} (${page.shortLabel})`, path: page.path },
+      ];
+
+      const webAppNode: Record<string, unknown> = {
+        '@type': 'WebApplication',
+        name: route.ogTitle,
+        url: canonicalUrl,
+        applicationCategory: 'EducationalApplication',
+        operatingSystem: 'All',
+        inLanguage: ['en', 'bn'],
+        description: route.description,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'BDT' },
+      };
+
+      const graphNodes: Array<Record<string, unknown>> = [
+        webAppNode,
+        buildBreadcrumbListNode(breadcrumbs, origin),
+        {
+          '@type': 'FAQPage',
+          mainEntity: route.faqs.map((item) => ({
+            '@type': 'Question',
+            name: item.question,
+            acceptedAnswer: { '@type': 'Answer', text: item.answer },
+          })),
+        },
+      ];
+
+      return {
+        route,
+        canonicalUrl,
+        httpStatus: 200,
+        robotsContent: 'index, follow',
+        breadcrumbs,
+        jsonLdObject: {
+          '@context': 'https://schema.org',
+          '@graph': graphNodes,
+        },
+        fallbackLinks: [
+          { label: 'All BTEB Booklists', href: '/bteb-booklist' },
+          { label: 'BTEB CGPA Calculator', href: '/cgpa-calculator' },
+          { label: 'BTEB Result Finder', href: '/bteb-result' },
+          { label: 'Institute Results', href: '/institute-results' },
+        ],
+      };
+    }
+
+    // Unknown /polytechnic/:bad or /department/:bad -> genuine HTTP 404 (no soft-404!)
+    const notFoundCanonical = `${origin}${normalized}`;
+    const breadcrumbs: SeoBreadcrumbItem[] = [
+      { name: 'Home', path: '/' },
+      { name: 'Not Found', path: normalized },
+    ];
+    return {
+      route: NOT_FOUND_ROUTE_DEF,
+      canonicalUrl: notFoundCanonical,
+      httpStatus: 404,
+      robotsContent: 'noindex, nofollow',
+      breadcrumbs,
+      jsonLdObject: {
+        '@context': 'https://schema.org',
+        '@graph': [buildBreadcrumbListNode(breadcrumbs, origin)],
+      },
+      fallbackLinks: [
+        { label: 'Home', href: '/' },
+        { label: 'BTEB Result Finder', href: '/bteb-result' },
+        { label: 'Institute Results', href: '/institute-results' },
+        { label: 'Probidhan 2022 Booklist', href: '/bteb-booklist' },
+      ],
+    };
+  }
+
+  // 2. Known static, toolkit, alias (/cgpa), or /admin routes
+  const effectivePath = normalized === '/cgpa' ? '/cgpa-calculator' : normalized;
+  const knownRoute = SEO_ROUTE_BY_PATH.get(effectivePath);
+
+  if (!knownRoute && normalized !== '/admin') {
+    const notFoundCanonical = `${origin}${normalized}`;
+    const breadcrumbs: SeoBreadcrumbItem[] = [
+      { name: 'Home', path: '/' },
+      { name: 'Not Found', path: normalized },
+    ];
+    return {
+      route: NOT_FOUND_ROUTE_DEF,
+      canonicalUrl: notFoundCanonical,
+      httpStatus: 404,
+      robotsContent: 'noindex, nofollow',
+      breadcrumbs,
+      jsonLdObject: {
+        '@context': 'https://schema.org',
+        '@graph': [buildBreadcrumbListNode(breadcrumbs, origin)],
+      },
+      fallbackLinks: [
+        { label: 'Home', href: '/' },
+        { label: 'BTEB Toolkit', href: '/toolkit' },
+        { label: 'BTEB Result Finder', href: '/bteb-result' },
+      ],
+    };
+  }
+
+  const route = knownRoute ?? SEO_ROUTES[0];
   const canonicalUrl =
     route.path === '/' ? `${origin}/` : `${origin}${route.path}`;
+
+  const breadcrumbs: SeoBreadcrumbItem[] =
+    route.path === '/'
+      ? [{ name: 'Home', path: '/' }]
+      : [
+          { name: 'Home', path: '/' },
+          { name: route.headingEn ?? route.ogTitle, path: route.path },
+        ];
 
   const webAppNode: Record<string, unknown> = {
     '@type': 'WebApplication',
@@ -470,7 +791,10 @@ export function resolveSeoRouteMeta(
     },
   };
 
-  const graphNodes: Array<Record<string, unknown>> = [webAppNode];
+  const graphNodes: Array<Record<string, unknown>> = [
+    webAppNode,
+    buildBreadcrumbListNode(breadcrumbs, origin),
+  ];
   if (route.faqs.length > 0) {
     graphNodes.push({
       '@type': 'FAQPage',
@@ -488,10 +812,22 @@ export function resolveSeoRouteMeta(
   return {
     route,
     canonicalUrl,
+    httpStatus: 200,
+    robotsContent: normalized === '/admin' ? 'noindex, nofollow' : 'index, follow',
+    breadcrumbs,
     jsonLdObject: {
       '@context': 'https://schema.org',
       '@graph': graphNodes,
     },
+    fallbackLinks: [
+      { label: 'BTEB Result Finder', href: '/bteb-result' },
+      { label: 'Institute Results', href: '/institute-results' },
+      { label: 'CGPA Calculator', href: '/cgpa-calculator' },
+      { label: 'Probidhan 2022 Booklist', href: '/bteb-booklist' },
+      { label: 'Exam Routine', href: '/exam-routine' },
+      { label: 'Dhaka Polytechnic Institute', href: '/polytechnic/dhaka-polytechnic-institute' },
+      { label: 'CST Department', href: '/department/cst' },
+    ],
   };
 }
 
@@ -507,22 +843,55 @@ function replaceOrInjectTag(
 }
 
 /**
- * Dynamically injects route-specific `<title>`, `<meta name="description">`,
- * `<meta name="keywords">`, `<link rel="canonical">`, Open Graph, Twitter Card,
- * and escaped `WebApplication` + `FAQPage` JSON-LD directly into `index.html`.
+ * Builds a lightweight, semantic crawlable HTML fallback block rendered inside
+ * `#root` so Googlebot immediately receives real `<h1>`, bilingual copy, and
+ * internal links in 0ms—cleanly replaced when React mounts with zero CLS jump.
  */
-export function injectRouteSeoIntoHtml(
+export function buildSsrSeoFallbackHtml(resolved: ResolvedSeoMeta): string {
+  const h1Text = escapeHtmlText(resolved.route.headingEn ?? resolved.route.ogTitle);
+  const subtitleBn = resolved.route.headingBn
+    ? `<p lang="bn">${escapeHtmlText(resolved.route.headingBn)}</p>`
+    : '';
+  const descEn = escapeHtmlText(resolved.route.description);
+  const descBn = resolved.route.overviewBn
+    ? `<p lang="bn">${escapeHtmlText(resolved.route.overviewBn)}</p>`
+    : '';
+  const linksHtml = resolved.fallbackLinks
+    .map(
+      (link) =>
+        `<a href="${escapeHtmlText(link.href)}">${escapeHtmlText(link.label)}</a>`,
+    )
+    .join(' · ');
+
+  return `<div id="ssr-seo-fallback" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0"><h1>${h1Text}</h1>${subtitleBn}<p>${descEn}</p>${descBn}<nav aria-label="Polytechnic Strangers Navigation">${linksHtml}</nav></div>`;
+}
+
+export interface RenderedRouteHtmlResult {
+  html: string;
+  status: 200 | 404;
+  canonicalUrl: string;
+  isNotFound: boolean;
+}
+
+/**
+ * Dynamically injects route-specific `<title>`, `<meta name="description">`,
+ * `<meta name="keywords">`, `<meta name="robots">`, `<link rel="canonical">`,
+ * Open Graph, Twitter Card, escaped JSON-LD (`WebApplication` /
+ * `EducationalOrganization` + `BreadcrumbList` + `FAQPage`), and semantic
+ * `<div id="ssr-seo-fallback">` directly into `index.html`.
+ */
+export function renderRouteHtmlWithStatus(
   baseHtml: string,
   rawPathname: string,
   siteOrigin?: string,
-): string {
-  const { route, canonicalUrl, jsonLdObject } = resolveSeoRouteMeta(
-    rawPathname,
-    siteOrigin,
-  );
+): RenderedRouteHtmlResult {
+  const resolved = resolveSeoRouteMeta(rawPathname, siteOrigin);
+  const { route, canonicalUrl, jsonLdObject, robotsContent, httpStatus } = resolved;
+
   const safeTitle = escapeHtmlText(route.title);
   const safeDesc = escapeHtmlText(route.description);
   const safeKeywords = escapeHtmlText(route.keywords);
+  const safeRobots = escapeHtmlText(robotsContent);
   const safeOgTitle = escapeHtmlText(route.ogTitle);
   const safeOgDesc = escapeHtmlText(route.ogDescription);
   const safeCanonical = escapeHtmlText(canonicalUrl);
@@ -544,6 +913,11 @@ export function injectRouteSeoIntoHtml(
     out,
     /<meta\s+name="keywords"[\s\S]*?\/>/i,
     `<meta name="keywords" content="${safeKeywords}" />`,
+  );
+  out = replaceOrInjectTag(
+    out,
+    /<meta\s+name="robots"[\s\S]*?\/>/i,
+    `<meta name="robots" content="${safeRobots}" />`,
   );
   out = replaceOrInjectTag(
     out,
@@ -586,12 +960,66 @@ export function injectRouteSeoIntoHtml(
     `<script type="application/ld+json">${safeJsonLd}</script>`,
   );
 
-  return out;
+  // Inject zero-CLS semantic crawlable fallback inside #root (replaced cleanly when React mounts)
+  const ssrFallback = buildSsrSeoFallbackHtml(resolved);
+  out = out.replace(
+    /<div\s+id="root"\s*>[\s\S]*?<\/div>/i,
+    () => `<div id="root">${ssrFallback}</div>`,
+  );
+
+  return {
+    html: out,
+    status: httpStatus,
+    canonicalUrl,
+    isNotFound: httpStatus === 404,
+  };
+}
+
+export function injectRouteSeoIntoHtml(
+  baseHtml: string,
+  rawPathname: string,
+  siteOrigin?: string,
+): string {
+  return renderRouteHtmlWithStatus(baseHtml, rawPathname, siteOrigin).html;
+}
+
+export interface SeoSitemapHealthSummary {
+  totalUrls: number;
+  coreRoutesCount: number;
+  polytechnicCount: number;
+  departmentCount: number;
+  sitemapUrl: string;
+  canonicalOrigin: string;
+  schemasEnabled: readonly string[];
+}
+
+export function getSeoSitemapHealthSummary(
+  siteOrigin?: string,
+): SeoSitemapHealthSummary {
+  const origin = normalizeSiteOrigin(siteOrigin);
+  const coreRoutesCount = SEO_ROUTES.length;
+  const polytechnicCount = POLYTECHNIC_SEO_PAGES.length;
+  const departmentCount = DEPARTMENT_SEO_PAGES.length;
+  return {
+    totalUrls: coreRoutesCount + polytechnicCount + departmentCount,
+    coreRoutesCount,
+    polytechnicCount,
+    departmentCount,
+    sitemapUrl: `${origin}/sitemap.xml`,
+    canonicalOrigin: origin,
+    schemasEnabled: [
+      'WebApplication',
+      'EducationalOrganization',
+      'BreadcrumbList',
+      'FAQPage',
+    ],
+  };
 }
 
 /**
  * Generates a valid, dynamic UTF-8 XML sitemap covering `/`, `/toolkit`,
- * all 6 dedicated BTEB SEO routes, and all 4 legal pages.
+ * all 6 dedicated BTEB SEO routes, all 4 legal pages, all 127+ `/polytechnic/:slug`
+ * pages, and all 8 `/department/:slug` pages.
  */
 export function buildSitemapXml(
   siteOrigin?: string,
@@ -603,17 +1031,41 @@ export function buildSitemapXml(
     ? rawDate
     : new Date().toISOString().slice(0, 10);
 
-  const entries = SEO_ROUTES.map((route) => {
-    const loc = route.path === '/' ? `${origin}/` : `${origin}${route.path}`;
-    return [
-      '  <url>',
-      `    <loc>${escapeHtmlText(loc)}</loc>`,
-      `    <lastmod>${safeLastMod}</lastmod>`,
-      `    <changefreq>${route.changefreq}</changefreq>`,
-      `    <priority>${route.priority}</priority>`,
-      '  </url>',
-    ].join('\n');
-  }).join('\n');
+  const urlSpecs: Array<{
+    path: string;
+    changefreq: 'daily' | 'weekly' | 'monthly';
+    priority: string;
+  }> = [
+    ...SEO_ROUTES.map((r) => ({
+      path: r.path,
+      changefreq: r.changefreq,
+      priority: r.priority,
+    })),
+    ...DEPARTMENT_SEO_PAGES.map((d) => ({
+      path: d.path,
+      changefreq: 'weekly' as const,
+      priority: '0.85',
+    })),
+    ...POLYTECHNIC_SEO_PAGES.map((p) => ({
+      path: p.path,
+      changefreq: 'weekly' as const,
+      priority: p.type === 'govt' ? '0.82' : '0.78',
+    })),
+  ];
+
+  const entries = urlSpecs
+    .map((route) => {
+      const loc = route.path === '/' ? `${origin}/` : `${origin}${route.path}`;
+      return [
+        '  <url>',
+        `    <loc>${escapeHtmlText(loc)}</loc>`,
+        `    <lastmod>${safeLastMod}</lastmod>`,
+        `    <changefreq>${route.changefreq}</changefreq>`,
+        `    <priority>${route.priority}</priority>`,
+        '  </url>',
+      ].join('\n');
+    })
+    .join('\n');
 
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',

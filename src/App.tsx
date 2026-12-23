@@ -256,6 +256,13 @@ const LazyCampusShowdownDrawer = lazy(() =>
     default: m.CampusShowdownDrawer,
   })),
 );
+const LazyPolytechnicLandingScreen = lazy(
+  () => import('./components/PolytechnicLandingScreen'),
+);
+const LazyDepartmentLandingScreen = lazy(
+  () => import('./components/DepartmentLandingScreen'),
+);
+const LazyNotFoundScreen = lazy(() => import('./components/NotFoundScreen'));
 import {
   canEnterMatchmaking,
   evaluateChatMatchedEvent,
@@ -272,7 +279,14 @@ import {
   type LegalPageSlug,
 } from './shared/legalRoutes';
 import {
+  parseProgrammaticRoute,
+  type DepartmentSeoPage,
+  type PolytechnicSeoPage,
+} from './shared/programmaticSeo';
+import {
   getSeoPathForToolkitTab,
+  isKnownAppRoute,
+  resolveSeoRouteMeta,
   resolveToolkitTabFromPath,
 } from './shared/seoRoutes';
 import {
@@ -429,19 +443,49 @@ export default function App() {
         : null) ?? 'about',
   );
 
+  const [activePolytechnicPage, setActivePolytechnicPage] =
+    useState<PolytechnicSeoPage | null>(() => {
+      if (typeof window === 'undefined') return null;
+      const parsed = parseProgrammaticRoute(window.location.pathname);
+      return parsed?.kind === 'polytechnic' ? parsed.page : null;
+    });
+
+  const [activeDepartmentPage, setActiveDepartmentPage] =
+    useState<DepartmentSeoPage | null>(() => {
+      if (typeof window === 'undefined') return null;
+      const parsed = parseProgrammaticRoute(window.location.pathname);
+      return parsed?.kind === 'department' ? parsed.page : null;
+    });
+
+  const [notFoundPath, setNotFoundPath] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/',
+  );
+
+  const [toolkitInstituteQuery, setToolkitInstituteQuery] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams(window.location.search);
+    return (params.get('q') || params.get('institute') || '').trim();
+  });
+
   const [screen, setScreen] = useState<AppScreen>(() => {
     if (typeof window !== 'undefined' && window.location.pathname !== '/admin') {
-      if (parseLegalRoute(window.location.pathname)) {
+      const pathname = window.location.pathname;
+      if (parseLegalRoute(pathname)) {
         return 'legal';
       }
       if (
-        isToolkitLocation(
-          window.location.pathname,
-          window.location.search,
-          window.location.hash,
-        )
+        isToolkitLocation(pathname, window.location.search, window.location.hash)
       ) {
         return 'toolkit';
+      }
+      const prog = parseProgrammaticRoute(pathname);
+      if (prog) {
+        if (prog.kind === 'polytechnic') return 'polytechnic';
+        if (prog.kind === 'department') return 'department';
+        return 'not_found';
+      }
+      if (!isKnownAppRoute(pathname)) {
+        return 'not_found';
       }
     }
     return 'landing';
@@ -482,27 +526,58 @@ export default function App() {
 
   useEffect(() => {
     const syncRouteFromUrl = () => {
-      const admin = window.location.pathname === '/admin';
+      const pathname = window.location.pathname;
+      const admin = pathname === '/admin';
       setIsAdminRoute(admin);
       if (admin) return;
-      const parsedLegal = parseLegalRoute(window.location.pathname);
+      const parsedLegal = parseLegalRoute(pathname);
       if (parsedLegal) {
         setLegalSlug(parsedLegal);
         setScreen('legal');
         return;
       }
       if (
-        isToolkitLocation(
-          window.location.pathname,
-          window.location.search,
-          window.location.hash,
-        )
+        isToolkitLocation(pathname, window.location.search, window.location.hash)
       ) {
+        const params = new URLSearchParams(window.location.search);
+        setToolkitInstituteQuery(
+          (params.get('q') || params.get('institute') || '').trim(),
+        );
         setToolkitInitialTab(resolveToolkitTabFromUrl());
         setScreen('toolkit');
-      } else if (
+        return;
+      }
+      const prog = parseProgrammaticRoute(pathname);
+      if (prog) {
+        if (prog.kind === 'polytechnic') {
+          setActivePolytechnicPage(prog.page);
+          setActiveDepartmentPage(null);
+          setScreen('polytechnic');
+          return;
+        }
+        if (prog.kind === 'department') {
+          setActiveDepartmentPage(prog.page);
+          setActivePolytechnicPage(null);
+          setScreen('department');
+          return;
+        }
+        setActivePolytechnicPage(null);
+        setActiveDepartmentPage(null);
+        setNotFoundPath(pathname);
+        setScreen('not_found');
+        return;
+      }
+      if (!isKnownAppRoute(pathname)) {
+        setNotFoundPath(pathname);
+        setScreen('not_found');
+        return;
+      }
+      if (
         screenRef.current === 'toolkit' ||
-        screenRef.current === 'legal'
+        screenRef.current === 'legal' ||
+        screenRef.current === 'polytechnic' ||
+        screenRef.current === 'department' ||
+        screenRef.current === 'not_found'
       ) {
         setScreen('landing');
       }
@@ -2489,23 +2564,54 @@ export default function App() {
   // Keep page <title>, meta description, and canonical link aligned with SPA route
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    const isToolkit = !isAdminRoute && screen === 'toolkit';
-    const isLegal = !isAdminRoute && screen === 'legal';
-    const legalMeta = LEGAL_PAGE_META[legalSlug];
+    if (screen === 'polytechnic' || screen === 'department') {
+      // Dedicated programmatic screens sync title, canonical & structured JSON-LD themselves.
+      return;
+    }
 
-    document.title = isAdminRoute
-      ? 'Moderation Admin — Polytechnic Strangers'
-      : isLegal
-        ? legalMeta.documentTitle
-        : isToolkit
-          ? 'BTEB CGPA Calculator (Probidhan 2022 & 2016) & Polytechnic ID Card — Polytechnic Strangers'
-          : 'Polytechnic Strangers — Anonymous Campus Chat, Tong Adda & BTEB CGPA Calculator';
+    const origin =
+      typeof window !== 'undefined'
+        ? window.location.origin
+        : 'https://polytechnicstrangers.bd';
+
+    if (isAdminRoute) {
+      document.title = 'Moderation Admin — Polytechnic Strangers';
+      return;
+    }
+
+    if (screen === 'not_found') {
+      const resolved404 = resolveSeoRouteMeta(notFoundPath || '/404', origin);
+      document.title = resolved404.route.title;
+      const metaDesc = document.querySelector<HTMLMetaElement>(
+        'meta[name="description"]',
+      );
+      if (metaDesc) metaDesc.content = resolved404.route.description;
+      return;
+    }
+
+    const isToolkit = screen === 'toolkit';
+    const isLegal = screen === 'legal';
+    const legalMeta = LEGAL_PAGE_META[legalSlug];
+    const resolvedToolkit = resolveSeoRouteMeta(
+      getSeoPathForToolkitTab(toolkitInitialTab),
+      origin,
+    );
+
+    document.title = isLegal
+      ? legalMeta.documentTitle
+      : isToolkit
+        ? resolvedToolkit.route.title
+        : 'Polytechnic Strangers — Anonymous Campus Chat, Tong Adda & BTEB CGPA Calculator';
 
     const metaDesc = document.querySelector<HTMLMetaElement>(
       'meta[name="description"]',
     );
-    if (metaDesc && isLegal) {
-      metaDesc.content = legalMeta.description;
+    if (metaDesc) {
+      if (isLegal) {
+        metaDesc.content = legalMeta.description;
+      } else if (isToolkit) {
+        metaDesc.content = resolvedToolkit.route.description;
+      }
     }
 
     const canonical = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
@@ -2513,10 +2619,10 @@ export default function App() {
       canonical.href = isLegal
         ? legalMeta.canonicalUrl
         : isToolkit
-          ? 'https://polytechnicstrangers.bd/toolkit'
-          : 'https://polytechnicstrangers.bd/';
+          ? resolvedToolkit.canonicalUrl
+          : `${origin}/`;
     }
-  }, [isAdminRoute, screen, legalSlug]);
+  }, [isAdminRoute, screen, legalSlug, notFoundPath, toolkitInitialTab]);
 
   const enterMatchmaking = useCallback(() => {
     if (!canEnterMatchmaking(screenRef.current)) return;
@@ -3620,7 +3726,8 @@ export default function App() {
     runViewTransition(() => setScreen('landing'));
     if (
       typeof window !== 'undefined' &&
-      parseLegalRoute(window.location.pathname)
+      (parseLegalRoute(window.location.pathname) ||
+        window.location.pathname !== '/')
     ) {
       try {
         window.history.pushState(null, '', '/');
@@ -3629,6 +3736,84 @@ export default function App() {
       }
     }
   }, []);
+
+  const handleNavigateProgrammaticPath = useCallback(
+    (path: string) => {
+      const prog = parseProgrammaticRoute(path);
+      if (prog?.kind === 'polytechnic') {
+        setActivePolytechnicPage(prog.page);
+        setActiveDepartmentPage(null);
+        runViewTransition(() => setScreen('polytechnic'));
+      } else if (prog?.kind === 'department') {
+        setActiveDepartmentPage(prog.page);
+        setActivePolytechnicPage(null);
+        runViewTransition(() => setScreen('department'));
+      } else {
+        setActivePolytechnicPage(null);
+        setActiveDepartmentPage(null);
+        setNotFoundPath(path);
+        runViewTransition(() => setScreen('not_found'));
+      }
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname !== path) {
+          try {
+            window.history.pushState(null, '', path);
+          } catch {
+            // Ignore history restrictions in sandboxed environments
+          }
+        }
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    [],
+  );
+
+  const handleCheckInstituteResultsFromLanding = useCallback(
+    (instituteName: string) => {
+      const cleanName = instituteName.trim();
+      setToolkitInstituteQuery(cleanName);
+      setToolkitInitialTab('institutes');
+      runViewTransition(() => setScreen('toolkit'));
+      if (typeof window !== 'undefined') {
+        const query = cleanName ? `?q=${encodeURIComponent(cleanName)}` : '';
+        const targetUrl = `/institute-results${query}`;
+        try {
+          window.history.pushState(null, '', targetUrl);
+        } catch {
+          // Ignore history restrictions in sandboxed environments
+        }
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    [],
+  );
+
+  const handleChatWithCampusPeersFromLanding = useCallback(
+    (instituteName: string) => {
+      setPreferences((prev) => ({
+        ...prev,
+        institute: instituteName,
+        matchMode: 'same_institute',
+        chatMode: 'adda',
+      }));
+      runViewTransition(() => setScreen('landing'));
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        try {
+          window.history.pushState(null, '', '/');
+        } catch {
+          // Ignore history restrictions in sandboxed environments
+        }
+      }
+      if (agreedToRules && (!TURNSTILE_SITE_KEY || turnstileToken)) {
+        window.setTimeout(() => {
+          enterMatchmaking();
+        }, 60);
+      } else if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    },
+    [agreedToRules, enterMatchmaking, turnstileToken],
+  );
 
   const handleSelectPassportAccent = useCallback(
     (accentId: StoryCardBorderAccentId) => {
@@ -4445,6 +4630,7 @@ export default function App() {
             defaultDepartment={preferences.department}
             defaultShift={preferences.shift}
             initialTab={toolkitInitialTab}
+            initialInstituteQuery={toolkitInstituteQuery}
             onBackToHome={handleCloseToolkit}
             onStudyWithPeer={handleStudyWithPeerFromToolkit}
             onFlexCardExported={(inst) => {
@@ -4452,6 +4638,71 @@ export default function App() {
                 institute: inst,
               });
             }}
+          />
+        </Suspense>
+      )}
+
+      {screen === 'polytechnic' && activePolytechnicPage && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Loading Polytechnic Hub…"
+            />
+          }
+        >
+          <LazyPolytechnicLandingScreen
+            page={activePolytechnicPage}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            lang={lang}
+            onToggleLang={toggleLang}
+            onBackToHome={handleCloseLegal}
+            onCheckInstituteResults={handleCheckInstituteResultsFromLanding}
+            onChatWithCampusPeers={handleChatWithCampusPeersFromLanding}
+            onOpenToolkitTab={handleOpenToolkit}
+            onNavigatePath={handleNavigateProgrammaticPath}
+          />
+        </Suspense>
+      )}
+
+      {screen === 'department' && activeDepartmentPage && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Loading Department Guide…"
+            />
+          }
+        >
+          <LazyDepartmentLandingScreen
+            page={activeDepartmentPage}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            lang={lang}
+            onToggleLang={toggleLang}
+            onBackToHome={handleCloseLegal}
+            onFindDeptStudyPartner={handleStudyWithPeerFromToolkit}
+            onOpenToolkitTab={handleOpenToolkit}
+            onNavigatePath={handleNavigateProgrammaticPath}
+          />
+        </Suspense>
+      )}
+
+      {screen === 'not_found' && (
+        <Suspense
+          fallback={
+            <BlueprintLazyFallback
+              variant="fullscreen"
+              label="Loading…"
+            />
+          }
+        >
+          <LazyNotFoundScreen
+            requestedPath={notFoundPath}
+            lang={lang}
+            onBackToHome={handleCloseLegal}
+            onOpenToolkitTab={handleOpenToolkit}
           />
         </Suspense>
       )}

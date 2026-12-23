@@ -8,10 +8,13 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Cpu,
   Database,
   FileText,
   Flag,
+  Gauge,
+  Globe,
   HardDrive,
   Lock,
   LogOut,
@@ -29,6 +32,13 @@ import {
 import type { ThemeMode } from '../hooks/useTheme';
 import { AdminBtebResultPanel } from './AdminBtebResultPanel';
 import { AdminBtebNoticesPanel } from './AdminBtebNoticesPanel';
+import { getSeoSitemapHealthSummary } from '../shared/seoRoutes';
+import {
+  getWebVitalsSnapshot,
+  subscribeWebVitals,
+  type WebVitalRating,
+  type WebVitalsSnapshot,
+} from '../utils/webVitals';
 
 interface AdminStats {
   onlineUsers: number;
@@ -227,6 +237,20 @@ export function AdminDashboard({
   const [manualReason, setManualReason] = useState('');
   const [busyIp, setBusyIp] = useState<string | null>(null);
   const [togglingShield, setTogglingShield] = useState(false);
+
+  // Admin-only live Core Web Vitals & SEO Sitemap Health state
+  const [webVitals, setWebVitals] = useState<WebVitalsSnapshot>(() =>
+    getWebVitalsSnapshot(),
+  );
+  const [copiedSitemap, setCopiedSitemap] = useState(false);
+
+  useEffect(() => subscribeWebVitals(setWebVitals), []);
+
+  useEffect(() => {
+    if (!copiedSitemap) return;
+    const timer = window.setTimeout(() => setCopiedSitemap(false), 2200);
+    return () => window.clearTimeout(timer);
+  }, [copiedSitemap]);
 
   useEffect(() => {
     let active = true;
@@ -1213,6 +1237,227 @@ export function AdminDashboard({
                 </div>
               </section>
             )}
+
+            {/* Admin-Only Live Core Web Vitals & Programmatic SEO Sitemap Health */}
+            {(() => {
+              const origin =
+                typeof window !== 'undefined'
+                  ? window.location.origin
+                  : 'https://polytechnicstrangers.bd';
+              const seoHealth = getSeoSitemapHealthSummary(origin);
+              const badgeFor = (rating: WebVitalRating) => {
+                if (rating === 'good') {
+                  return {
+                    label: 'Good',
+                    cls: 'border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
+                  };
+                }
+                if (rating === 'needs-improvement') {
+                  return {
+                    label: 'Needs Work',
+                    cls: 'border-amber-300 dark:border-amber-500/30 bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-300',
+                  };
+                }
+                if (rating === 'poor') {
+                  return {
+                    label: 'Poor',
+                    cls: 'border-rose-300 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300',
+                  };
+                }
+                return {
+                  label: 'Waiting',
+                  cls: 'border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#191e2a] text-zinc-500 dark:text-zinc-400',
+                };
+              };
+
+              const lcpBadge = badgeFor(webVitals.lcpRating);
+              const clsBadge = badgeFor(webVitals.clsRating);
+              const inpBadge = badgeFor(webVitals.inpRating);
+
+              const handleCopySitemapUrl = async () => {
+                try {
+                  await navigator.clipboard.writeText(seoHealth.sitemapUrl);
+                  setCopiedSitemap(true);
+                } catch {
+                  setActionError('Could not copy sitemap URL to clipboard.');
+                }
+              };
+
+              return (
+                <section
+                  aria-label="Core Web Vitals and SEO health"
+                  data-testid="admin-cwv-seo-card"
+                  className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] overflow-hidden"
+                >
+                  <div className="px-4 py-3 border-b border-zinc-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Gauge className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <h2 className="font-display text-sm font-semibold">
+                        Core Web Vitals (Live) &amp; SEO Sitemap Health
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="admin-copy-sitemap-btn"
+                      onClick={() => void handleCopySitemapUrl()}
+                      className="min-h-[34px] px-3 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-stone-50 dark:bg-[#191e2a] hover:border-emerald-500/50 text-xs font-semibold text-zinc-800 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      {copiedSitemap ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Sitemap URL Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Copy Sitemap URL</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-zinc-200 dark:divide-white/[0.08]">
+                    {/* Native PerformanceObserver Core Web Vitals */}
+                    <div className="lg:col-span-6 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                          Browser Native PerformanceObserver (0 KB)
+                        </p>
+                        <span className="text-[10px] font-mono text-zinc-400 dark:text-zinc-500">
+                          {webVitals.supported ? 'Active' : 'Unsupported'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="rounded-xl border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50/70 dark:bg-[#0f131b] p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                              LCP
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border ${lcpBadge.cls}`}
+                            >
+                              {lcpBadge.label}
+                            </span>
+                          </div>
+                          <p
+                            data-testid="admin-cwv-lcp"
+                            className="font-mono text-base font-bold tabular-nums"
+                          >
+                            {webVitals.lcpMs !== null
+                              ? `${webVitals.lcpMs} ms`
+                              : '—'}
+                          </p>
+                          <p className="text-[10px] text-zinc-400 font-mono">
+                            Target ≤ 2500ms
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50/70 dark:bg-[#0f131b] p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                              CLS
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border ${clsBadge.cls}`}
+                            >
+                              {clsBadge.label}
+                            </span>
+                          </div>
+                          <p
+                            data-testid="admin-cwv-cls"
+                            className="font-mono text-base font-bold tabular-nums"
+                          >
+                            {webVitals.cls !== null
+                              ? webVitals.cls.toFixed(3)
+                              : '0.000'}
+                          </p>
+                          <p className="text-[10px] text-zinc-400 font-mono">
+                            Target ≤ 0.100
+                          </p>
+                        </div>
+
+                        <div className="rounded-xl border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50/70 dark:bg-[#0f131b] p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                              INP
+                            </span>
+                            <span
+                              className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border ${inpBadge.cls}`}
+                            >
+                              {inpBadge.label}
+                            </span>
+                          </div>
+                          <p
+                            data-testid="admin-cwv-inp"
+                            className="font-mono text-base font-bold tabular-nums"
+                          >
+                            {webVitals.inpMs !== null
+                              ? `${webVitals.inpMs} ms`
+                              : '—'}
+                          </p>
+                          <p className="text-[10px] text-zinc-400 font-mono">
+                            Target ≤ 200ms
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Programmatic SEO & Sitemap Coverage */}
+                    <div className="lg:col-span-6 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[11px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400 inline-flex items-center gap-1.5">
+                          <Globe className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Indexable Sitemap &amp; Schema Status</span>
+                        </p>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded border border-emerald-300 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 font-semibold">
+                          Canonical + SSR Active
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono tabular-nums">
+                        <div className="rounded-lg border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50/70 dark:bg-[#0f131b] px-2.5 py-2">
+                          <p className="text-[10px] text-zinc-400">Total URLs</p>
+                          <p
+                            data-testid="admin-seo-total-urls"
+                            className="text-sm font-bold text-emerald-600 dark:text-emerald-400"
+                          >
+                            {seoHealth.totalUrls}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50/70 dark:bg-[#0f131b] px-2.5 py-2">
+                          <p className="text-[10px] text-zinc-400">Core/Tools</p>
+                          <p className="text-sm font-bold">
+                            {seoHealth.coreRoutesCount}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50/70 dark:bg-[#0f131b] px-2.5 py-2">
+                          <p className="text-[10px] text-zinc-400">Polytechnics</p>
+                          <p className="text-sm font-bold">
+                            {seoHealth.polytechnicCount}
+                          </p>
+                        </div>
+                        <div className="rounded-lg border border-zinc-200/80 dark:border-white/[0.06] bg-stone-50/70 dark:bg-[#0f131b] px-2.5 py-2">
+                          <p className="text-[10px] text-zinc-400">Depts</p>
+                          <p className="text-sm font-bold">
+                            {seoHealth.departmentCount}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                        <span className="truncate">
+                          {seoHealth.sitemapUrl}
+                        </span>
+                        <span className="text-[10px] text-emerald-600 dark:text-emerald-400 shrink-0">
+                          {seoHealth.schemasEnabled.join(' · ')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* Main 2-Column Moderation Workspace */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">

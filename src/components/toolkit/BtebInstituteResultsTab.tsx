@@ -21,16 +21,36 @@ import type { UiLanguage } from '../../shared/i18n';
 
 interface BtebInstituteResultsTabProps {
   lang: UiLanguage;
+  initialInstituteQuery?: string;
 }
 
-export function BtebInstituteResultsTab({ lang }: BtebInstituteResultsTabProps) {
+function resolveInitialInstituteQuery(propQuery?: string): string {
+  if (propQuery && propQuery.trim().length > 0) {
+    return propQuery.trim();
+  }
+  if (typeof window !== 'undefined') {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('q') || params.get('institute') || '';
+    if (fromUrl.trim().length > 0) {
+      return fromUrl.trim();
+    }
+  }
+  return '';
+}
+
+export function BtebInstituteResultsTab({
+  lang,
+  initialInstituteQuery,
+}: BtebInstituteResultsTabProps) {
   const [datasets, setDatasets] = useState<BtebDatasetSummary[]>([]);
   const [selectedDatasetId, setSelectedDatasetId] = useState<string>('');
   const [analytics, setAnalytics] = useState<BtebSheetAnalyticsSummary | null>(null);
   const [loadingSheet, setLoadingSheet] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [instituteSearch, setInstituteSearch] = useState('');
+  const [instituteSearch, setInstituteSearch] = useState<string>(() =>
+    resolveInitialInstituteQuery(initialInstituteQuery),
+  );
   const [selectedInstitute, setSelectedInstitute] =
     useState<BtebInstituteSummaryItem | null>(null);
 
@@ -45,6 +65,13 @@ export function BtebInstituteResultsTab({ lang }: BtebInstituteResultsTabProps) 
 
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    const resolved = resolveInitialInstituteQuery(initialInstituteQuery);
+    if (resolved) {
+      setInstituteSearch(resolved);
+    }
+  }, [initialInstituteQuery]);
 
   const fetchSheetAnalytics = async (datasetId?: string) => {
     setLoadingSheet(true);
@@ -75,7 +102,21 @@ export function BtebInstituteResultsTab({ lang }: BtebInstituteResultsTabProps) 
       setAnalytics(data.analytics ?? null);
       const activeId = data.analytics?.dataset.id ?? list[0]?.id ?? '';
       setSelectedDatasetId(activeId);
-      setSelectedInstitute(data.analytics?.institutes[0] ?? null);
+      const allInstitutes = data.analytics?.institutes ?? [];
+      const activeQuery = (
+        instituteSearch || resolveInitialInstituteQuery(initialInstituteQuery)
+      )
+        .trim()
+        .toLowerCase();
+      const matched = activeQuery
+        ? allInstitutes.find(
+            (item) =>
+              item.instituteName.toLowerCase().includes(activeQuery) ||
+              item.label.toLowerCase().includes(activeQuery) ||
+              (item.instituteCode && item.instituteCode.includes(activeQuery)),
+          )
+        : undefined;
+      setSelectedInstitute(matched ?? allInstitutes[0] ?? null);
       setPage(1);
     } catch {
       setErrorMsg(

@@ -265,6 +265,11 @@ import {
   shouldServeSpaFallback,
 } from './server/ddosGuard.ts';
 import { RollingLatencyBuffer } from './server/telemetry.ts';
+import {
+  applyHtmlCacheHeaders,
+  applyImmutableAssetCacheHeaders,
+  sendCachedPublicResponse,
+} from './server/cacheHeaders.ts';
 
 import {
   buildAdsTxtContent,
@@ -273,8 +278,8 @@ import {
 import {
   DEFAULT_SITE_ORIGIN,
   buildSitemapXml,
-  injectRouteSeoIntoHtml,
   normalizeSiteOrigin,
+  renderRouteHtmlWithStatus,
 } from './src/shared/seoRoutes.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -5572,19 +5577,23 @@ async function startServer() {
     });
   });
 
-  // Public Roll-Based BTEB Result Finder API (strictly validated & per-IP rate-limited)
-  app.get('/api/bteb-results/datasets', (req, res) => {
+  // Public Roll-Based BTEB Result Finder Sheets Metadata (SWR cached + weak ETag)
+  const handlePublicBtebSheets = (req: express.Request, res: express.Response) => {
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
     if (clientIp !== 'unknown' && !allowWithShield(btebResultApiLimiter, clientIp)) {
       res.setHeader('Retry-After', '15');
       res.status(429).json({ error: 'Too many requests. Please try again in a moment.' });
       return;
     }
-    res.setHeader('Cache-Control', 'public, max-age=30');
-    res.json({
-      datasets: btebResultStore.listDatasetSummaries(),
+    sendCachedPublicResponse(req, res, {
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify({
+        datasets: btebResultStore.listDatasetSummaries(),
+      }),
     });
-  });
+  };
+  app.get('/api/bteb-results/datasets', handlePublicBtebSheets);
+  app.get('/api/bteb/sheets', handlePublicBtebSheets);
 
   app.get('/api/bteb-results', (req, res) => {
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
@@ -5813,20 +5822,24 @@ async function startServer() {
     res.json(pageResult);
   });
 
-  // Public BTEB Exam Routine & Official Notice Board (zero PII, cached 30s)
-  app.get('/api/bteb-notices', (req, res) => {
+  // Public BTEB Exam Routine & Official Notice Board (zero PII, SWR cached + weak ETag)
+  const handlePublicBtebNotices = (req: express.Request, res: express.Response) => {
     const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
     if (clientIp !== 'unknown' && !allowWithShield(btebResultApiLimiter, clientIp)) {
       res.setHeader('Retry-After', '15');
       res.status(429).json({ error: 'Too many requests. Please try again in a moment.' });
       return;
     }
-    res.setHeader('Cache-Control', 'public, max-age=30');
-    res.json({
-      notices: btebNoticesStore.list(),
-      officialLinks: DEFAULT_OFFICIAL_BTEB_LINKS,
+    sendCachedPublicResponse(req, res, {
+      contentType: 'application/json; charset=utf-8',
+      body: JSON.stringify({
+        notices: btebNoticesStore.list(),
+        officialLinks: DEFAULT_OFFICIAL_BTEB_LINKS,
+      }),
     });
-  });
+  };
+  app.get('/api/bteb-notices', handlePublicBtebNotices);
+  app.get('/api/bteb/notices', handlePublicBtebNotices);
 
   // Protected Admin BTEB Result Sheet Management (/api/admin/bteb-results)
   app.get('/api/admin/bteb-results', (req, res) => {
@@ -6029,11 +6042,36 @@ async function startServer() {
     res.status(404).json({ error: 'Not found' });
   });
 
-  // Dynamic XML Sitemap covering /, /toolkit, all 6 dedicated BTEB SEO routes & legal pages
-  app.get('/sitemap.xml', (_req, res) => {
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.send(buildSitemapXml(PUBLIC_SITE_ORIGIN));
+  // Dynamic XML Sitemap covering /, /toolkit, all 6 dedicated BTEB SEO routes, 127+ Polytechnics, 8 Departments & legal pages
+  app.get('/sitemap.xml', (req, res) => {
+    sendCachedPublicResponse(req, res, {
+      contentType: 'application/xml; charset=utf-8',
+      body: buildSitemapXml(PUBLIC_SITE_ORIGIN),
+    });
+  });
+
+  // Dynamic robots.txt with canonical Sitemap URL, SWR cache & weak ETag (both dev & prod)
+  const ROBOTS_TXT_BODY = [
+    `# Polytechnic Strangers — ${PUBLIC_SITE_ORIGIN}`,
+    'User-agent: *',
+    'Allow: /',
+    'Allow: /toolkit',
+    'Allow: /polytechnic/',
+    'Allow: /department/',
+    'Disallow: /admin',
+    'Disallow: /admin/',
+    'Disallow: /api/',
+    'Disallow: /socket.io/',
+    '',
+    `Sitemap: ${PUBLIC_SITE_ORIGIN}/sitemap.xml`,
+    '',
+  ].join('\n');
+
+  app.get('/robots.txt', (req, res) => {
+    sendCachedPublicResponse(req, res, {
+      contentType: 'text/plain; charset=utf-8',
+      body: ROBOTS_TXT_BODY,
+    });
   });
 
   if (!IS_PROD) {
@@ -6060,17 +6098,19 @@ async function startServer() {
         ) {
           try {
             const rawHtml = fs.readFileSync(devIndexHtmlPath, 'utf8');
-            const seoInjected = injectRouteSeoIntoHtml(
+            const rendered = renderRouteHtmlWithStatus(
               rawHtml,
               req.path,
               PUBLIC_SITE_ORIGIN,
             );
             const transformed = await vite.transformIndexHtml(
               req.originalUrl,
-              seoInjected,
+              rendered.html,
             );
-            res.setHeader('Cache-Control', 'no-cache');
-            res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8');
+            applyHtmlCacheHeaders(res);
+            res
+              .status(rendered.status)
+              .setHeader('Content-Type', 'text/html; charset=utf-8');
             res.end(transformed);
             return;
           } catch (err) {
@@ -6107,7 +6147,7 @@ async function startServer() {
         maxAge: '365d',
         immutable: true,
         setHeaders: (res) => {
-          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          applyImmutableAssetCacheHeaders(res);
         },
       }),
     );
@@ -6124,12 +6164,6 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'manifest.webmanifest'));
     });
 
-    app.get('/robots.txt', (_req, res) => {
-      res.setHeader('Cache-Control', 'public, max-age=3600');
-      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.sendFile(path.join(distPath, 'robots.txt'));
-    });
-
     app.use(
       express.static(distPath, {
         index: false,
@@ -6142,7 +6176,7 @@ async function startServer() {
         res.status(404).end();
         return;
       }
-      res.setHeader('Cache-Control', 'no-cache');
+      applyHtmlCacheHeaders(res);
       const baseHtml =
         cachedDistIndexHtml ??
         (() => {
@@ -6153,13 +6187,13 @@ async function startServer() {
           }
         })();
       if (baseHtml) {
-        const html = injectRouteSeoIntoHtml(
+        const rendered = renderRouteHtmlWithStatus(
           baseHtml,
           req.path,
           PUBLIC_SITE_ORIGIN,
         );
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
-        res.status(200).send(html);
+        res.status(rendered.status).send(rendered.html);
         return;
       }
       res.sendFile(distIndexPath);

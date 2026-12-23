@@ -10,7 +10,10 @@ export type BlueprintScreen =
   | 'about'
   | 'privacy'
   | 'terms'
-  | 'contact';
+  | 'contact'
+  | 'polytechnic'
+  | 'department'
+  | 'not_found';
 
 export type CommandActionId =
   | 'start-adda'

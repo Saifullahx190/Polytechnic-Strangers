@@ -98,6 +98,7 @@ interface BtebToolkitScreenProps {
   defaultDepartment: Department;
   defaultShift: Shift;
   initialTab?: ToolkitTab;
+  initialInstituteQuery?: string;
   onBackToHome: () => void;
   onFlexCardExported?: (institute?: string) => void;
   onStudyWithPeer?: (department: Department, topicHint?: string) => void;
@@ -124,6 +125,7 @@ export function BtebToolkitScreen({
   defaultDepartment,
   defaultShift,
   initialTab = 'cgpa',
+  initialInstituteQuery,
   onBackToHome,
   onFlexCardExported,
   onStudyWithPeer,
@@ -1147,7 +1149,10 @@ export function BtebToolkitScreen({
               </div>
             }
           >
-            <LazyBtebInstituteResultsTab lang={lang} />
+            <LazyBtebInstituteResultsTab
+              lang={lang}
+              initialInstituteQuery={initialInstituteQuery}
+            />
           </Suspense>
         )}
 

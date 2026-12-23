@@ -197,4 +197,7 @@ export type AppScreen =
   | 'chat'
   | 'tong'
   | 'toolkit'
-  | 'legal';
+  | 'legal'
+  | 'polytechnic'
+  | 'department'
+  | 'not_found';
