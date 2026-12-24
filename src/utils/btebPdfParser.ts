@@ -13,7 +13,7 @@ import {
   BtebStreamParser,
   MAX_BTEB_ENTRIES_PER_DATASET,
   type BtebStreamSummary,
-} from '../shared/btebResults';
+} from '../shared/btebResults.ts';
 
 export interface PdfParseProgress {
   currentPage: number;
@@ -42,7 +42,7 @@ interface TextItemLike {
   transform?: number[];
 }
 
-function reconstructPageLines(items: readonly unknown[]): string {
+export function reconstructPageLines(items: readonly unknown[]): string {
   const lines: string[] = [];
   let currentLine = '';
   let lastY: number | null = null;
@@ -233,6 +233,7 @@ export async function parseOfficialBtebPdfFile(
     await loadingTask.destroy().catch(() => {});
   }
 
+  parser.finalize();
   const summary = parser.getSummary(5);
   return {
     parser,

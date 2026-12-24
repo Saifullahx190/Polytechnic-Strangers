@@ -29,6 +29,8 @@ export interface DetectedBtebMetadata {
   variantDetected: boolean;
   examYear?: string;
   examYearDetected: boolean;
+  publishedDate?: string;
+  publishedDateDetected: boolean;
   suggestedTitle: string;
   needsReview: boolean;
   reviewReasons: string[];
@@ -255,6 +257,149 @@ function detectExamYearInText(
   return undefined;
 }
 
+const BENGALI_TO_ASCII_DIGITS: Record<string, string> = {
+  '০': '0',
+  '১': '1',
+  '২': '2',
+  '৩': '3',
+  '৪': '4',
+  '৫': '5',
+  '৬': '6',
+  '৭': '7',
+  '৮': '8',
+  '৯': '9',
+};
+
+const MONTH_NAME_TO_NUM: Record<string, number> = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+function toAsciiDigits(input: string): string {
+  return input.replace(/[০-৯]/g, (ch) => BENGALI_TO_ASCII_DIGITS[ch] ?? ch);
+}
+
+function formatValidatedIsoDate(
+  year: number,
+  month: number,
+  day: number,
+): string | undefined {
+  if (
+    !Number.isInteger(year) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(day) ||
+    year < 2010 ||
+    year > 2040 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return undefined;
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
+  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/**
+ * Extracts official BTEB Page-1 publication date and normalizes it to ISO `YYYY-MM-DD`.
+ * Supports `Date : 15-12-2026`, `Date: 15/12/2026`, `Date: 2026-12-15`,
+ * `Date: 15 December 2026`, `Date: Dec 15, 2026`, and Bengali `তারিখ : ১৫-১২-২০২৬`.
+ */
+export function detectPublishedDateInText(text: string): string | undefined {
+  if (!text) return undefined;
+  const ascii = toAsciiDigits(text);
+
+  // 1) Explicit labeled DD-MM-YYYY / DD/MM/YYYY / DD.MM.YYYY (e.g., `Date : 15-12-2026`)
+  const labeledDmy = ascii.match(
+    /(?:\b(?:published\s+)?date|তারিখ)\s*[:=\-–—]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(20\d{2})\b/i,
+  );
+  if (labeledDmy) {
+    const iso = formatValidatedIsoDate(
+      Number.parseInt(labeledDmy[3], 10),
+      Number.parseInt(labeledDmy[2], 10),
+      Number.parseInt(labeledDmy[1], 10),
+    );
+    if (iso) return iso;
+  }
+
+  // 2) Explicit labeled ISO YYYY-MM-DD / YYYY/MM/DD (e.g., `Date: 2026-12-15`)
+  const labeledIso = ascii.match(
+    /(?:\b(?:published\s+)?date|তারিখ)\s*[:=\-–—]\s*(20\d{2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})\b/i,
+  );
+  if (labeledIso) {
+    const iso = formatValidatedIsoDate(
+      Number.parseInt(labeledIso[1], 10),
+      Number.parseInt(labeledIso[2], 10),
+      Number.parseInt(labeledIso[3], 10),
+    );
+    if (iso) return iso;
+  }
+
+  // 3) Explicit labeled "15 December 2026" or "15 Dec, 2026"
+  const labeledDayMonthYear = ascii.match(
+    /(?:\b(?:published\s+)?date|তারিখ)\s*[:=\-–—]\s*(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9}),?\s+(20\d{2})\b/i,
+  );
+  if (labeledDayMonthYear) {
+    const monthNum = MONTH_NAME_TO_NUM[labeledDayMonthYear[2].toLowerCase()];
+    if (monthNum) {
+      const iso = formatValidatedIsoDate(
+        Number.parseInt(labeledDayMonthYear[3], 10),
+        monthNum,
+        Number.parseInt(labeledDayMonthYear[1], 10),
+      );
+      if (iso) return iso;
+    }
+  }
+
+  // 4) Explicit labeled "Dec 15, 2026" or "December 15 2026"
+  const labeledMonthDayYear = ascii.match(
+    /(?:\b(?:published\s+)?date|তারিখ)\s*[:=\-–—]\s*([A-Za-z]{3,9})\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\b/i,
+  );
+  if (labeledMonthDayYear) {
+    const monthNum = MONTH_NAME_TO_NUM[labeledMonthDayYear[1].toLowerCase()];
+    if (monthNum) {
+      const iso = formatValidatedIsoDate(
+        Number.parseInt(labeledMonthDayYear[3], 10),
+        monthNum,
+        Number.parseInt(labeledMonthDayYear[2], 10),
+      );
+      if (iso) return iso;
+    }
+  }
+
+  return undefined;
+}
+
 function buildSuggestedTitle(
   filename: string,
   exam: BtebExam,
@@ -335,6 +480,12 @@ export function detectBtebSheetMetadata(
   const examYear = yearFromName ?? yearFromPage1;
   const examYearDetected = Boolean(examYear);
 
+  // Published date detection: prefer Page-1 official header (`Date : 15-12-2026`), fallback to filename
+  const pubDateFromPage1 = detectPublishedDateInText(headerSlice);
+  const pubDateFromName = detectPublishedDateInText(rawName);
+  const publishedDate = pubDateFromPage1 ?? pubDateFromName;
+  const publishedDateDetected = Boolean(publishedDate);
+
   const reviewReasons: string[] = [];
   if (!semesterDetected) {
     reviewReasons.push('Semester not detected — please select 1st–8th before publishing.');
@@ -360,6 +511,8 @@ export function detectBtebSheetMetadata(
     variantDetected,
     examYear,
     examYearDetected,
+    publishedDate,
+    publishedDateDetected,
     suggestedTitle,
     needsReview: reviewReasons.length > 0,
     reviewReasons,

@@ -8,12 +8,20 @@ import {
   BtebBatchUploadManager,
   BtebResultStore,
   BtebStreamParser,
+  extractOrderedSemesterGpaChips,
+  isOfficialCgpaEntry,
   isValidBtebRegulation,
   parseBtebResultSheet,
   parseMultiSemesterGpas,
   parseReferredSubjectBadge,
   validateBtebBatchPayload,
 } from './btebResults.ts';
+import {
+  detectBtebSheetMetadata,
+  detectPublishedDateInText,
+} from './btebMetadataDetector.ts';
+import { buildRollAcademicTimeline } from './btebRollTimeline.ts';
+import { reconstructPageLines } from '../utils/btebPdfParser.ts';
 import {
   deleteBtebDatasetFromDisk,
   loadBtebResultStoreFromDisk,
@@ -389,6 +397,211 @@ describe('Batched /admin Auth, Schema Validation, O(1) Lookup & Compact NDJSON D
       assert.equal(afterDelete.listDatasetSummaries().length, 0);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('8th Semester Final CGPA Multiline Format & Page-1 Published Date Auto-Detection', () => {
+  it('parses the exact official multiline 8th-semester CGPA sample, institute, and published date without phone/memo false positives', () => {
+    const page1Text = `
+      BANGLADESH TECHNICAL EDUCATION BOARD
+      Agargaon, Sher-E-Bangla Nagar, Dhaka-1207
+      Phone: 02-55006525
+      Memo No: 57.17.0000.301.31.012.24-123456
+      Date : 15-12-2026
+      Result of Diploma-in-Engineering 8th Semester Examination, 2026 (2022 Regulation)
+      22052 - Chapai Nawabganj Govt. Polytechnic Institute, Chapai Nawabganj
+      519271 cgpa: 2.80 (gpa8: 4.00, gpa7: 3.02, gpa6:
+      2.23, gpa5: 2.50, gpa4: 2.21)
+      519272 (cgpa: 3.15)
+      519273 cgpa: 2.95
+      519274 ref_sub: 25911(T),
+      26611(P)
+      519275 { 25912(T, P),
+      26612(P) }
+      519276 [ 66671(T),
+      66672(P) ]
+      519277 { ref_sub: 66681(T), 66682(P) }
+    `;
+
+    // 1. Metadata & Published Date auto-detection
+    const meta = detectBtebSheetMetadata(
+      'RESULT_8th_2022_Regulation.pdf',
+      page1Text,
+    );
+    assert.equal(meta.exam, 'Diploma in Engineering');
+    assert.equal(meta.semester, 8);
+    assert.equal(meta.regulation, '2022');
+    assert.equal(meta.publishedDate, '2026-12-15');
+    assert.equal(meta.publishedDateDetected, true);
+    assert.equal(meta.needsReview, false);
+
+    // Additional BTEB date header formats
+    assert.equal(detectPublishedDateInText('Date: 15/12/2026'), '2026-12-15');
+    assert.equal(detectPublishedDateInText('Date: 2026-12-15'), '2026-12-15');
+    assert.equal(detectPublishedDateInText('Date: 5-3-2026'), '2026-03-05');
+    assert.equal(detectPublishedDateInText('Date: 15 December 2026'), '2026-12-15');
+    assert.equal(detectPublishedDateInText('তারিখ : ১৫-১২-২০২৬'), '2026-12-15');
+    assert.equal(detectPublishedDateInText('Date: 31-02-2026'), undefined);
+
+    // 2. Roll & Institute extraction
+    const parsed = parseBtebResultSheet(page1Text);
+    assert.equal(parsed.totalRolls, 7);
+    assert.equal(parsed.passedCount, 3);
+    assert.equal(parsed.referredCount, 4);
+    assert.deepEqual(parsed.institutes, [
+      '22052 - Chapai Nawabganj Govt. Polytechnic Institute, Chapai Nawabganj',
+    ]);
+
+    // Never parse phone numbers, memo numbers, or institute codes as rolls
+    assert.equal(parsed.entries['550065'], undefined);
+    assert.equal(parsed.entries['006525'], undefined);
+    assert.equal(parsed.entries['123456'], undefined);
+    assert.equal(parsed.entries['22052'], undefined);
+
+    // Exact 8th-semester multiline CGPA + semester GPAs verification
+    const target = parsed.entries['519271'];
+    assert.deepEqual(target, {
+      roll: '519271',
+      status: 'PASSED',
+      gpa: 2.8,
+      semesterGpas: {
+        cgpa: 2.8,
+        gpa8: 4.0,
+        gpa7: 3.02,
+        gpa6: 2.23,
+        gpa5: 2.5,
+        gpa4: 2.21,
+      },
+      referredSubjects: [],
+      instituteCode: '22052',
+      instituteName:
+        'Chapai Nawabganj Govt. Polytechnic Institute, Chapai Nawabganj',
+    });
+
+    // Official CGPA display helpers
+    assert.equal(isOfficialCgpaEntry(target, 8), true);
+    assert.deepEqual(extractOrderedSemesterGpaChips(target.semesterGpas), [
+      { key: 'gpa8', semester: 8, label: 'Sem 8', gpa: 4.0 },
+      { key: 'gpa7', semester: 7, label: 'Sem 7', gpa: 3.02 },
+      { key: 'gpa6', semester: 6, label: 'Sem 6', gpa: 2.23 },
+      { key: 'gpa5', semester: 5, label: 'Sem 5', gpa: 2.5 },
+      { key: 'gpa4', semester: 4, label: 'Sem 4', gpa: 2.21 },
+    ]);
+
+    // Single-line parenthesized and bare CGPA variants
+    assert.equal(parsed.entries['519272']?.status, 'PASSED');
+    assert.equal(parsed.entries['519272']?.gpa, 3.15);
+    assert.equal(parsed.entries['519272']?.semesterGpas?.cgpa, 3.15);
+    assert.equal(isOfficialCgpaEntry(parsed.entries['519272'], 8), true);
+    assert.deepEqual(
+      extractOrderedSemesterGpaChips(parsed.entries['519272'].semesterGpas),
+      [],
+    );
+
+    assert.equal(parsed.entries['519273']?.status, 'PASSED');
+    assert.equal(parsed.entries['519273']?.gpa, 2.95);
+    assert.equal(parsed.entries['519273']?.semesterGpas?.cgpa, 2.95);
+
+    // Referred variants (ref_sub:, {...}, [...], { ref_sub: ... })
+    assert.equal(parsed.entries['519274']?.status, 'REFERRED');
+    assert.deepEqual(parsed.entries['519274']?.referredSubjects, [
+      '25911(T)',
+      '26611(P)',
+    ]);
+    assert.deepEqual(parsed.entries['519275']?.referredSubjects, [
+      '25912(T,P)',
+      '26612(P)',
+    ]);
+    assert.deepEqual(parsed.entries['519276']?.referredSubjects, [
+      '66671(T)',
+      '66672(P)',
+    ]);
+    assert.deepEqual(parsed.entries['519277']?.referredSubjects, [
+      '66681(T)',
+      '66682(P)',
+    ]);
+  });
+
+  it('reconstructs wrapped PDF.js text items, handles cross-page 8th-sem wraps, and preserves Sem 8 GPA on Academic Timeline', () => {
+    const reconstructed = reconstructPageLines([
+      {
+        str: '22052 - Chapai Nawabganj Govt. Polytechnic Institute, Chapai Nawabganj',
+        transform: [1, 0, 0, 1, 40, 740],
+        hasEOL: true,
+      },
+      {
+        str: '519271 cgpa: 2.80 (gpa8: 4.00, gpa7: 3.02, gpa6:',
+        transform: [1, 0, 0, 1, 40, 710],
+        hasEOL: true,
+      },
+      {
+        str: '2.23, gpa5: 2.50, gpa4: 2.21)',
+        transform: [1, 0, 0, 1, 40, 696],
+        hasEOL: true,
+      },
+    ]);
+
+    const parser = new BtebStreamParser();
+    // Feed reconstructed page 1 with a cross-page split roll at the bottom
+    parser.feedPage(
+      `${reconstructed}\n519280 cgpa: 3.45 (gpa8: 3.90, gpa7:`,
+    );
+    // Mid-stream progress read must NOT prematurely flush pending cross-page fragment
+    assert.equal(parser.getTotalRolls(), 1);
+    // Feed page 2 continuation + trailing bare CGPA roll at EOF
+    parser.feedPage(`3.40, gpa6: 3.10)\n519281 cgpa: 3.12`);
+
+    const batches = parser.buildUploadBatches(100);
+    const store = new BtebResultStore();
+    const manager = new BtebBatchUploadManager();
+    const validated = validateBtebBatchPayload({
+      uploadId: 'bteb_8th_sem_cgpa_test',
+      batchIndex: 0,
+      totalBatches: 1,
+      exam: 'Diploma in Engineering',
+      semester: 8,
+      regulation: '2022',
+      examYear: '2026',
+      publishedDate: '2026-12-15',
+      title: '8th Sem Final 2026',
+      institutes: batches[0].institutes,
+      records: batches[0].records,
+      commit: true,
+    });
+    assert.equal(validated.ok, true);
+    if (!validated.ok) return;
+
+    const commitRes = manager.ingestBatch(validated.data, store, 1_760_000_000_000);
+    assert.equal(commitRes.ok, true);
+
+    const autoHit = store.lookupAllSheets('519271');
+    assert.equal(autoHit.status, 'found');
+    if (autoHit.status === 'found') {
+      assert.equal(autoHit.matches[0].entry.gpa, 2.8);
+      assert.equal(autoHit.matches[0].dataset.publishedDate, '2026-12-15');
+      const timeline = buildRollAcademicTimeline('519271', autoHit.matches);
+      const sem8 = timeline.semesters.find((s) => s.semester === 8);
+      assert.equal(sem8?.gpa, 4.0);
+      assert.equal(timeline.semesters.find((s) => s.semester === 6)?.gpa, 2.23);
+    }
+
+    const crossPageHit = store.lookupAllSheets('519280');
+    assert.equal(crossPageHit.status, 'found');
+    if (crossPageHit.status === 'found') {
+      assert.equal(crossPageHit.matches[0].entry.gpa, 3.45);
+      assert.deepEqual(crossPageHit.matches[0].entry.semesterGpas, {
+        cgpa: 3.45,
+        gpa8: 3.9,
+        gpa7: 3.4,
+        gpa6: 3.1,
+      });
+    }
+
+    const eofHit = store.lookupAllSheets('519281');
+    assert.equal(eofHit.status, 'found');
+    if (eofHit.status === 'found') {
+      assert.equal(eofHit.matches[0].entry.gpa, 3.12);
     }
   });
 });

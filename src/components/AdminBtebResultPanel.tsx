@@ -60,6 +60,7 @@ interface PdfQueueItem {
   regulation: BtebRegulation;
   sheetVariant: BtebSheetVariant;
   examYear: string;
+  publishedDate: string;
   title: string;
   needsReview: boolean;
   reviewReason?: string;
@@ -247,13 +248,16 @@ export function AdminBtebResultPanel({
                 regulation: detected.regulation,
                 sheetVariant: detected.sheetVariant,
                 examYear: detected.examYear ?? prev.examYear,
+                publishedDate: detected.publishedDate ?? prev.publishedDate,
                 title: detected.suggestedTitle,
                 needsReview: detected.needsReview,
                 reviewReason: detected.reviewReasons[0],
                 status: 'queued',
                 statusDetail: detected.needsReview
                   ? `${totalPages.toLocaleString()} pages · Select semester`
-                  : `${totalPages.toLocaleString()} pages · Auto-detected`,
+                  : detected.publishedDate
+                    ? `${totalPages.toLocaleString()} pages · Auto-detected · ${detected.publishedDate}`
+                    : `${totalPages.toLocaleString()} pages · Auto-detected`,
               };
             });
           } catch (err) {
@@ -317,6 +321,7 @@ export function AdminBtebResultPanel({
           regulation: initial.regulation,
           sheetVariant: initial.sheetVariant,
           examYear: initial.examYear ?? '2025-2026',
+          publishedDate: initial.publishedDate ?? '',
           title: initial.suggestedTitle,
           needsReview: initial.needsReview,
           reviewReason: initial.reviewReasons[0],
@@ -452,7 +457,10 @@ export function AdminBtebResultPanel({
                 regulation: latestMeta.regulation,
                 sheetVariant: latestMeta.sheetVariant,
                 examYear: latestMeta.examYear.trim() || undefined,
-                publishedDate: publishedDate.trim() || undefined,
+                publishedDate:
+                  latestMeta.publishedDate.trim() ||
+                  publishedDate.trim() ||
+                  undefined,
                 title: latestMeta.title.trim() || undefined,
                 institutes: batch.institutes,
                 records: batch.records,
@@ -1070,7 +1078,7 @@ export function AdminBtebResultPanel({
                           </div>
 
                           {/* Compact Inline Editable Metadata Grid */}
-                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                             <select
                               aria-label="Exam"
                               disabled={isRowLocked}
@@ -1182,7 +1190,23 @@ export function AdminBtebResultPanel({
                                   userEdited: true,
                                 }))
                               }
-                              className="col-span-2 sm:col-span-1 min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-2 text-[11px] font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 disabled:opacity-60"
+                              className="min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-2 text-[11px] font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 disabled:opacity-60"
+                            />
+
+                            <input
+                              type="text"
+                              aria-label="Published Date"
+                              disabled={isRowLocked}
+                              value={item.publishedDate}
+                              placeholder="YYYY-MM-DD"
+                              onChange={(e) =>
+                                updateQueueItem(item.id, (prev) => ({
+                                  ...prev,
+                                  publishedDate: e.target.value.slice(0, 24),
+                                  userEdited: true,
+                                }))
+                              }
+                              className="min-h-[38px] rounded-lg border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-2 text-[11px] font-mono text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-500 disabled:opacity-60"
                             />
                           </div>
 

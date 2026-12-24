@@ -478,7 +478,9 @@ function splitReferredTokens(cleaned: string): string[] {
  * Strips unsafe characters and caps to 12 codes to prevent payload bloat or UI overflow.
  */
 export function normalizeReferredSubjects(raw: string): string[] {
-  const cleaned = stripControlAndBidi(raw, false).trim();
+  const cleaned = stripControlAndBidi(raw, false)
+    .trim()
+    .replace(/^(?:ref(?:erred)?[\s_-]*sub(?:ject)?s?|ref)\s*[:=-]\s*/i, '');
   if (!cleaned) return [];
 
   const parts = splitReferredTokens(cleaned);
@@ -486,8 +488,10 @@ export function normalizeReferredSubjects(raw: string): string[] {
   const seen = new Set<string>();
 
   for (const part of parts) {
-    const token = part
+    const withoutPrefix = part
       .trim()
+      .replace(/^(?:ref(?:erred)?[\s_-]*sub(?:ject)?s?|ref)\s*[:=-]\s*/i, '');
+    const token = withoutPrefix
       .replace(/[^0-9A-Za-z(),\-/\s]/g, '')
       .replace(/\s+/g, '')
       .toUpperCase()
@@ -541,8 +545,8 @@ export function parseMultiSemesterGpas(raw: string): {
   primaryGpa: number;
   semesterGpas: Record<string, number>;
 } | null {
-  const cleaned = stripControlAndBidi(raw, false).trim();
-  if (!cleaned || cleaned.length > 240) return null;
+  const cleaned = stripControlAndBidi(raw, false).replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length > 280) return null;
 
   const segments = cleaned
     .split(/[,;]+/)
@@ -607,6 +611,45 @@ export function sanitizeSemesterGpas(
   return count > 0 ? out : undefined;
 }
 
+/**
+ * Returns true when a passed BTEB result represents an official final CGPA
+ * (either explicitly tagged via `semesterGpas.cgpa` from an 8th-semester PDF
+ * or a passed 8th-semester result sheet).
+ */
+export function isOfficialCgpaEntry(
+  entry: {
+    status: BtebResultStatus;
+    gpa: number | null;
+    semesterGpas?: Record<string, number>;
+  },
+  semester?: number,
+): boolean {
+  if (entry.status !== 'PASSED' || entry.gpa === null) return false;
+  if (entry.semesterGpas && typeof entry.semesterGpas.cgpa === 'number') {
+    return true;
+  }
+  return semester === 8;
+}
+
+/**
+ * Extracts individual semester GPAs (`gpa8`..`gpa1`) in descending semester order
+ * (`Sem 8` -> `Sem 1`) for clean chip display without duplicating the headline `cgpa`.
+ */
+export function extractOrderedSemesterGpaChips(
+  semesterGpas?: Record<string, number>,
+): Array<{ key: string; semester: number; label: string; gpa: number }> {
+  if (!semesterGpas) return [];
+  const chips: Array<{ key: string; semester: number; label: string; gpa: number }> = [];
+  for (let sem = 8; sem >= 1; sem -= 1) {
+    const key = `gpa${sem}`;
+    const val = semesterGpas[key];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      chips.push({ key, semester: sem, label: `Sem ${sem}`, gpa: val });
+    }
+  }
+  return chips;
+}
+
 export function parseInstituteLabel(label: string): {
   code?: string;
   name?: string;
@@ -659,8 +702,8 @@ export function extractInstituteHeaderFromLine(rawLine: string): {
   const line = stripControlAndBidi(rawLine, false).replace(/\s+/g, ' ').trim();
   if (!line || line.length < 5 || line.length > 180) return null;
 
-  // Reject lines that clearly contain inline roll GPA or referred brace entries
-  if (/\d{6}\s*[({]/.test(line)) return null;
+  // Reject lines that clearly contain inline roll GPA, CGPA, or referred entries
+  if (/\d{6}\s*(?:[({\[]|cgpa\b|ref(?:erred)?[_\s-]?sub)/i.test(line)) return null;
 
   // Pattern A: `Institute Code: 50116 - Dhaka Polytechnic Institute` or `Institute Code: 50116`
   const explicitCodeMatch =
@@ -688,9 +731,9 @@ export function extractInstituteHeaderFromLine(rawLine: string): {
     }
   }
 
-  // Pattern C: `50116 - Dhaka Polytechnic Institute` or `50116 - Dhaka Polytechnic Institute, Dhaka`
+  // Pattern C: `50116 - Dhaka Polytechnic Institute` or `22052 - Chapai Nawabganj Govt. Polytechnic Institute, Chapai Nawabganj`
   // Strictly 4 or 5 digits (never 6-digit student rolls) followed by dash/colon and an alphabetic name
-  const codeDashName = /^(\d{4,5})\s*[-:–—]\s*([A-Za-z\u0980-\u09FF][^\r\n]{2,110})$/.exec(
+  const codeDashName = /^(\d{4,5})\s*[-:–—]\s*([A-Za-z\u0980-\u09FF][^\r\n]{2,160})$/.exec(
     line,
   );
   if (codeDashName) {
@@ -838,6 +881,7 @@ export class BtebStreamParser {
 
   private currentInstituteIdx = -1;
   private pendingInstituteCode: string | null = null;
+  private pendingPageTail = '';
   private passedCount = 0;
   private referredCount = 0;
   private skippedTokens = 0;
@@ -896,40 +940,139 @@ export class BtebStreamParser {
     this.entriesMap.set(roll, encoded);
   }
 
+  /**
+   * Splits off an incomplete trailing roll fragment at the end of a PDF page
+   * (e.g., an unclosed `(gpa8: 4.00, gpa6:` or `{ 25911(T),` or `519271 cgpa: 2.80`
+   * whose parenthesized breakdown starts on the next page) so cross-page wraps
+   * parse cleanly without dropping a single student roll.
+   */
+  private splitTrailingIncompleteFragment(segment: string): {
+    ready: string;
+    tail: string;
+  } {
+    const tailWindowStart = Math.max(0, segment.length - 320);
+    const windowSlice = segment.slice(tailWindowStart);
+
+    // 1) Check for trailing `ROLL cgpa: X.XX` (breakdown parens may start on next page)
+    //    or `ROLL cgpa:` or `ROLL ref_sub:` at end of page
+    const trailingPrefix =
+      /(?:^|[\s,;|)}\]])(\d{6}[ \t]+(?:cgpa[ \t]*(?:[:=][ \t]*(?:[0-4](?:\.\d{1,2})?)?)?|ref(?:erred)?[_\s-]?sub(?:ject)?s?[ \t]*(?:[:=][ \t]*)?))$/i.exec(
+        windowSlice,
+      );
+    if (trailingPrefix) {
+      const cutAt =
+        tailWindowStart +
+        trailingPrefix.index +
+        (trailingPrefix[0].length - trailingPrefix[1].length);
+      return {
+        ready: segment.slice(0, cutAt).trimEnd(),
+        tail: segment.slice(cutAt).trim(),
+      };
+    }
+
+    // 2) Check for an unclosed `(`, `{`, or `[` after a 6-digit roll near end of page
+    const unclosedBlock =
+      /(?:^|[\s,;|)}\]])(\d{6}[ \t]*(?:(?:cgpa[ \t]*[:=][ \t]*[0-4](?:\.\d{1,2})?[ \t]*)?\([^()]*$|(?:ref(?:erred)?[_\s-]?sub(?:ject)?s?[ \t]*[:=][ \t]*)?(?:\{[^{}]*$|\[[^\[\]]*$|\([^()]*$)))/i.exec(
+        windowSlice,
+      );
+    if (unclosedBlock) {
+      const cutAt =
+        tailWindowStart +
+        unclosedBlock.index +
+        (unclosedBlock[0].length - unclosedBlock[1].length);
+      return {
+        ready: segment.slice(0, cutAt).trimEnd(),
+        tail: segment.slice(cutAt).trim(),
+      };
+    }
+
+    return { ready: segment, tail: '' };
+  }
+
+  private flushPendingTail(): void {
+    if (!this.pendingPageTail) return;
+    const tail = this.pendingPageTail;
+    this.pendingPageTail = '';
+    this.scanSegmentForInlineRolls(tail);
+  }
+
   private scanSegmentForInlineRolls(segment: string): void {
     if (!segment || this.truncated) return;
-    // Linear-time regex with strict bounded character classes (ReDoS-safe):
-    // Matches 6-digit roll followed by (...) [single GPA or multi-semester GPA] OR {...} [referred codes]
+    // Linear-time regex with strict bounded character classes (ReDoS-safe) and
+    // lookbehind delimiter guard so phone numbers (`02-55006525`), memo numbers
+    // (`57.17.0000...`), and institute codes (`22052 - ...`) are NEVER matched as rolls.
+    // Supports:
+    //  1) 8th-Sem Final CGPA:  `519271 cgpa: 2.80 (gpa8: 4.00, gpa7: 3.02, ...)` or `519271 cgpa: 2.80`
+    //  2) Ref-sub blocks:      `519272 ref_sub: { ... }` / `[ ... ]` / `( ... )` / `25911(T), 26611(P)`
+    //  3) Parenthesized GPA:   `612345 (3.75)`, `612345 (cgpa: 2.80)`, `612345 (gpa1: 3.45, gpa2: 3.60)`
+    //  4) Referred blocks:     `612346 { 25911(T), 26611(P) }` or `612346 [ 25911(T), 26611(P) ]`
     const inlinePattern =
-      /(?:^|[^\d])(\d{6})[ \t]{0,6}(?:\(([^()]{1,240})\)|\{([^{}]{1,260})\})/g;
+      /(?<=^|[\s,;|)}\]])(\d{6})(?:[ \t]{1,6}cgpa[ \t]{0,4}[:=][ \t]{0,4}([0-9](?:\.\d{1,2})?)(?:[ \t]{0,6}\(([^()]{1,280})\))?|[ \t]{1,6}ref(?:erred)?[_\s-]?sub(?:ject)?s?[ \t]{0,4}[:=][ \t]{0,4}(?:\{([^{}]{1,300})\}|\[([^\[\]]{1,300})\]|\(([^()]{1,300})\)|(\d{4,6}(?:[ \t]*\([TPtp,\s]{1,8}\))?(?:(?:[ \t]*[,;/][ \t]*|[ \t]+(?!\d{6}(?:[ \t]*(?:[({\[]|cgpa\b|ref))))\d{4,6}(?:[ \t]*\([TPtp,\s]{1,8}\))?){0,11}))|[ \t]{0,6}\(([^()]{1,280})\)|[ \t]{0,6}\{([^{}]{1,300})\}|[ \t]{0,6}\[([^\[\]]{1,300})\])/gi;
 
     let match: RegExpExecArray | null;
     while ((match = inlinePattern.exec(segment)) !== null) {
       const roll = match[1];
-      const parenToken = match[2];
-      const braceToken = match[3];
+      const cgpaRaw = match[2];
+      const cgpaBreakdownRaw = match[3];
+      const refSubToken = match[4] ?? match[5] ?? match[6] ?? match[7];
+      const parenToken = match[8];
+      const braceOrBracketToken = match[9] ?? match[10];
 
-      if (parenToken !== undefined) {
-        const trimmedParen = parenToken.trim();
-        const singleGpa = parseValidGpa(trimmedParen);
-        if (singleGpa !== null) {
-          this.upsertCompact(roll, 'PASSED', singleGpa, []);
+      if (cgpaRaw !== undefined) {
+        const cgpaVal = parseValidGpa(cgpaRaw);
+        if (cgpaVal !== null) {
+          const semesterGpas: Record<string, number> = { cgpa: cgpaVal };
+          if (cgpaBreakdownRaw !== undefined) {
+            const multi = parseMultiSemesterGpas(cgpaBreakdownRaw);
+            if (multi) {
+              for (const [k, v] of Object.entries(multi.semesterGpas)) {
+                if (k !== 'cgpa') {
+                  semesterGpas[k] = v;
+                }
+              }
+            }
+          }
+          this.upsertCompact(roll, 'PASSED', cgpaVal, [], semesterGpas);
         } else {
-          const multi = parseMultiSemesterGpas(trimmedParen);
-          if (multi) {
-            this.upsertCompact(
-              roll,
-              'PASSED',
-              multi.primaryGpa,
-              [],
-              multi.semesterGpas,
-            );
+          this.skippedTokens += 1;
+        }
+      } else if (refSubToken !== undefined) {
+        const subjects = normalizeReferredSubjects(refSubToken);
+        if (subjects.length > 0) {
+          this.upsertCompact(roll, 'REFERRED', null, subjects);
+        } else {
+          this.skippedTokens += 1;
+        }
+      } else if (parenToken !== undefined) {
+        const trimmedParen = parenToken.trim();
+        if (/^(?:ref(?:erred)?[\s_-]*sub(?:ject)?s?|ref)\s*[:=-]/i.test(trimmedParen)) {
+          const subjects = normalizeReferredSubjects(trimmedParen);
+          if (subjects.length > 0) {
+            this.upsertCompact(roll, 'REFERRED', null, subjects);
           } else {
             this.skippedTokens += 1;
           }
+        } else {
+          const singleGpa = parseValidGpa(trimmedParen);
+          if (singleGpa !== null) {
+            this.upsertCompact(roll, 'PASSED', singleGpa, []);
+          } else {
+            const multi = parseMultiSemesterGpas(trimmedParen);
+            if (multi) {
+              this.upsertCompact(
+                roll,
+                'PASSED',
+                multi.primaryGpa,
+                [],
+                multi.semesterGpas,
+              );
+            } else {
+              this.skippedTokens += 1;
+            }
+          }
         }
-      } else if (braceToken !== undefined) {
-        const subjects = normalizeReferredSubjects(braceToken);
+      } else if (braceOrBracketToken !== undefined) {
+        const subjects = normalizeReferredSubjects(braceOrBracketToken);
         if (subjects.length > 0) {
           this.upsertCompact(roll, 'REFERRED', null, subjects);
         } else {
@@ -947,8 +1090,8 @@ export class BtebStreamParser {
       if (this.truncated) break;
       const line = rawLine.trim();
       if (!line || (!line.includes(',') && !line.includes('\t'))) continue;
-      // Skip lines that look like inline PDF brace/paren entries
-      if (/\d{6}\s*[({]/.test(line)) continue;
+      // Skip lines that look like inline PDF CGPA/GPA/referred entries
+      if (/\d{6}\s*(?:[({\[]|cgpa\b|ref(?:erred)?[_\s-]?sub)/i.test(line)) continue;
 
       const cols = line
         .split(/[,\t]+/)
@@ -989,7 +1132,8 @@ export class BtebStreamParser {
 
   /**
    * Feeds a single page (or full raw text) into the parser while maintaining
-   * institute header association cleanly in document order.
+   * institute header association cleanly in document order and carrying
+   * incomplete trailing roll fragments across PDF page breaks.
    */
   public feedPage(pageText: string): void {
     if (!pageText || this.truncated) return;
@@ -997,11 +1141,25 @@ export class BtebStreamParser {
     const segmentLines: string[] = [];
     const csvCandidateLines: string[] = [];
 
-    const flushSegment = () => {
-      if (segmentLines.length === 0) return;
-      const joined = segmentLines.join(' ');
+    const flushSegment = (allowCrossPageCarry: boolean) => {
+      let joined = segmentLines.join(' ');
       segmentLines.length = 0;
-      this.scanSegmentForInlineRolls(joined);
+
+      if (this.pendingPageTail) {
+        joined = joined ? `${this.pendingPageTail} ${joined}` : this.pendingPageTail;
+        this.pendingPageTail = '';
+      }
+
+      if (joined) {
+        if (allowCrossPageCarry) {
+          const { ready, tail } = this.splitTrailingIncompleteFragment(joined);
+          if (ready) this.scanSegmentForInlineRolls(ready);
+          this.pendingPageTail = tail;
+        } else {
+          this.scanSegmentForInlineRolls(joined);
+        }
+      }
+
       if (csvCandidateLines.length > 0) {
         this.scanCsvLines(csvCandidateLines);
         csvCandidateLines.length = 0;
@@ -1012,7 +1170,7 @@ export class BtebStreamParser {
       if (this.truncated) break;
       const header = extractInstituteHeaderFromLine(rawLine);
       if (header) {
-        flushSegment();
+        flushSegment(false);
         if (header.code && header.name) {
           this.pendingInstituteCode = null;
           this.currentInstituteIdx = this.internInstitute(header.code, header.name);
@@ -1038,7 +1196,14 @@ export class BtebStreamParser {
       }
     }
 
-    flushSegment();
+    flushSegment(true);
+  }
+
+  /**
+   * Flushes any trailing cross-page roll fragment once all PDF pages have been fed.
+   */
+  public finalize(): void {
+    this.flushPendingTail();
   }
 
   public getTotalRolls(): number {
@@ -1074,6 +1239,7 @@ export class BtebStreamParser {
     records: CompactBtebBatchRecord[];
     institutes?: string[];
   }> {
+    this.finalize();
     const safeBatchSize = Math.max(1, Math.min(batchSize, BTEB_BATCH_MAX_RECORDS));
     const batches: Array<{
       records: CompactBtebBatchRecord[];
@@ -1144,6 +1310,7 @@ export class BtebStreamParser {
     skippedTokens: number;
     truncated: boolean;
   } {
+    this.finalize();
     return {
       entriesMap: this.entriesMap,
       institutes: [...this.institutes],
@@ -1156,6 +1323,7 @@ export class BtebStreamParser {
   }
 
   public toParseResult(): BtebParseResult {
+    this.finalize();
     const entries: Record<string, BtebRollEntry> = Object.create(null);
     for (const [roll, encoded] of this.entriesMap.entries()) {
       const decoded = decodeCompactRollValue(roll, encoded, this.institutes);

@@ -28,7 +28,9 @@ import {
   BTEB_OFFICIAL_RESULT_URL,
   BTEB_REGULATIONS,
   BTEB_SEMESTERS,
+  extractOrderedSemesterGpaChips,
   formatBtebSheetVariantLabel,
+  isOfficialCgpaEntry,
   isValidBtebRoll,
   normalizeBtebRollInput,
   normalizeReferredSubjects,
@@ -1687,19 +1689,36 @@ export function BtebResultFinderTab({
                 </div>
 
                 {activeCardData.status === 'PASSED' ? (
-                  <div className="text-right">
-                    <p className="font-mono text-[10px] text-zinc-400 tracking-wider">
-                      GPA
-                    </p>
-                    <p
-                      data-testid="bteb-result-gpa-value"
-                      className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-emerald-400 mt-0.5"
-                    >
-                      {activeCardData.gpa !== null
-                        ? activeCardData.gpa.toFixed(2)
-                        : '—'}
-                    </p>
-                  </div>
+                  (() => {
+                    const showOfficialCgpa = isOfficialCgpaEntry(
+                      activeCardData,
+                      activeCardData.semester,
+                    );
+                    return (
+                      <div className="text-right">
+                        <p className="font-mono text-[10px] text-zinc-400 tracking-wider">
+                          {showOfficialCgpa
+                            ? lang === 'bn'
+                              ? 'অফিশিয়াল সিজিপিএ'
+                              : 'Official CGPA'
+                            : 'GPA'}
+                        </p>
+                        <p
+                          data-testid="bteb-result-gpa-value"
+                          className="font-mono text-3xl sm:text-4xl font-extrabold tabular-nums text-emerald-400 mt-0.5"
+                        >
+                          {showOfficialCgpa && activeCardData.gpa !== null && (
+                            <span className="text-sm sm:text-base font-bold text-emerald-300/90 mr-1.5">
+                              CGPA
+                            </span>
+                          )}
+                          {activeCardData.gpa !== null
+                            ? activeCardData.gpa.toFixed(2)
+                            : '—'}
+                        </p>
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div className="text-right">
                     <p className="font-mono text-[10px] text-amber-400 tracking-wider">
@@ -1735,38 +1754,39 @@ export function BtebResultFinderTab({
                 </div>
               )}
 
-              {/* Multi-Semester GPA Breakdown (when present in official BTEB PDF) */}
+              {/* Multi-Semester GPA Breakdown Chips (Sem 8: 4.00 · Sem 7: 3.02 · ...) */}
               {activeCardData.status === 'PASSED' &&
-                activeCardData.semesterGpas &&
-                Object.keys(activeCardData.semesterGpas).length > 0 && (
-                  <div
-                    data-testid="bteb-result-multi-gpa"
-                    className="rounded-xl border border-white/[0.08] bg-[#12161f] p-3.5 space-y-2"
-                  >
-                    <p className="text-[11px] font-medium text-zinc-400">
-                      {lang === 'bn'
-                        ? 'সেমিস্টার-ভিত্তিক জিপিএ'
-                        : 'Semester-wise GPA'}
-                    </p>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {Object.entries(activeCardData.semesterGpas).map(
-                        ([key, val]) => (
-                          <div
-                            key={key}
-                            className="rounded-lg border border-white/[0.06] bg-[#0b0e14] px-2.5 py-2 flex items-center justify-between gap-2"
+                (() => {
+                  const semChips = extractOrderedSemesterGpaChips(
+                    activeCardData.semesterGpas,
+                  );
+                  if (semChips.length === 0) return null;
+                  return (
+                    <div
+                      data-testid="bteb-result-multi-gpa"
+                      className="rounded-xl border border-white/[0.08] bg-[#12161f] p-3.5 space-y-2.5"
+                    >
+                      <p className="text-[11px] font-medium text-zinc-400">
+                        {lang === 'bn'
+                          ? 'সেমিস্টার-ভিত্তিক জিপিএ'
+                          : 'Semester-wise GPA Breakdown'}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {semChips.map((chip) => (
+                          <span
+                            key={chip.key}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0b0e14] px-2.5 py-1.5 font-mono text-xs tabular-nums"
                           >
-                            <span className="font-mono text-[11px] text-zinc-400 uppercase">
-                              {key}
+                            <span className="text-zinc-400">{chip.label}:</span>
+                            <span className="font-bold text-emerald-400">
+                              {chip.gpa.toFixed(2)}
                             </span>
-                            <span className="font-mono text-xs font-bold tabular-nums text-emerald-400">
-                              {val.toFixed(2)}
-                            </span>
-                          </div>
-                        ),
-                      )}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
               {/* Referred Subject Codes with Auto-Decoded Names + Theory (T) / Practical (P) badges */}
               {activeCardData.status === 'REFERRED' && (

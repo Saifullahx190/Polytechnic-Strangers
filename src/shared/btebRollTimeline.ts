@@ -204,13 +204,17 @@ export function buildRollAcademicTimeline(
 
     if (entry.status === 'PASSED') {
       if (isNewerOrEqual || prevWasReferred) {
+        const directSemGpa = entry.semesterGpas?.[`gpa${sem}`];
+        const resolvedSemGpa =
+          typeof directSemGpa === 'number' && Number.isFinite(directSemGpa) && directSemGpa > 0
+            ? Math.round(directSemGpa * 100) / 100
+            : typeof entry.gpa === 'number' && Number.isFinite(entry.gpa)
+              ? Math.round(entry.gpa * 100) / 100
+              : prev?.gpa ?? null;
         semesterMap.set(sem, {
           semester: sem,
           status: 'PASSED',
-          gpa:
-            typeof entry.gpa === 'number' && Number.isFinite(entry.gpa)
-              ? Math.round(entry.gpa * 100) / 100
-              : prev?.gpa ?? null,
+          gpa: resolvedSemGpa,
           referredSubjects: [],
           exam: dataset.exam,
           regulation: dataset.regulation,

@@ -12,7 +12,12 @@ import {
 } from '../shared/departmentTheme.ts';
 import type { UiLanguage } from '../shared/i18n.ts';
 import { ANY_INSTITUTE } from '../shared/institutes.ts';
-import type { BtebInstituteSummaryItem, BtebDatasetSummary } from '../shared/btebResults.ts';
+import {
+  extractOrderedSemesterGpaChips,
+  isOfficialCgpaEntry,
+  type BtebDatasetSummary,
+  type BtebInstituteSummaryItem,
+} from '../shared/btebResults.ts';
 import {
   EXAM_SHIFT_META,
   sortRoutineEntriesChronologically,
@@ -781,9 +786,11 @@ export async function exportBtebResultCardPng(
   const cardX = 84;
   const cardY = 368;
   const cardW = W - 168;
-  const multiEntries = semesterGpas
-    ? Object.entries(semesterGpas).slice(0, 8)
-    : [];
+  const multiEntries = extractOrderedSemesterGpaChips(semesterGpas).slice(0, 8);
+  const showOfficialCgpa = isOfficialCgpaEntry(
+    { status, gpa, semesterGpas },
+    semester,
+  );
   const cardH = isPassed
     ? multiEntries.length > 0
       ? 610
@@ -844,15 +851,26 @@ export async function exportBtebResultCardPng(
     ctx.fillStyle = '#94a3b8';
     ctx.font = `600 23px ${uiFont}`;
     ctx.fillText(
-      lang === 'bn' ? 'অর্জিত জিপিএ (৪.০০ স্কেল)' : 'SEMESTER GPA (4.00 SCALE)',
+      showOfficialCgpa
+        ? lang === 'bn'
+          ? 'অফিশিয়াল সিজিপিএ (৪.০০ স্কেল)'
+          : 'OFFICIAL CGPA (4.00 SCALE)'
+        : lang === 'bn'
+          ? 'অর্জিত জিপিএ (৪.০০ স্কেল)'
+          : 'SEMESTER GPA (4.00 SCALE)',
       cardX + 44,
       cardY + 258,
     );
 
-    const gpaStr = gpa !== null ? gpa.toFixed(2) : '—';
+    const gpaStr =
+      gpa !== null
+        ? showOfficialCgpa
+          ? `CGPA ${gpa.toFixed(2)}`
+          : gpa.toFixed(2)
+        : '—';
     ctx.fillStyle = '#10b981';
-    ctx.font = `800 132px ${MONO_FONT}`;
-    ctx.fillText(gpaStr, cardX + 42, cardY + 394);
+    ctx.font = showOfficialCgpa ? `800 94px ${MONO_FONT}` : `800 132px ${MONO_FONT}`;
+    ctx.fillText(gpaStr, cardX + 42, cardY + 388);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#e2e8f0';
@@ -868,12 +886,12 @@ export async function exportBtebResultCardPng(
       ctx.textAlign = 'left';
       ctx.fillStyle = '#64748b';
       ctx.font = `700 18px ${MONO_FONT}`;
-      ctx.fillText('MULTI-SEMESTER BREAKDOWN', cardX + 44, gridY);
+      ctx.fillText('SEMESTER-WISE GPA BREAKDOWN', cardX + 44, gridY);
 
       const cols = Math.min(4, multiEntries.length);
       const cellGap = 14;
       const cellW = Math.floor((cardW - 88 - cellGap * (cols - 1)) / cols);
-      multiEntries.forEach(([key, val], idx) => {
+      multiEntries.forEach((chip, idx) => {
         const col = idx % cols;
         const row = Math.floor(idx / cols);
         const cx = cardX + 44 + col * (cellW + cellGap);
@@ -888,12 +906,12 @@ export async function exportBtebResultCardPng(
         ctx.textAlign = 'left';
         ctx.fillStyle = '#94a3b8';
         ctx.font = `700 17px ${MONO_FONT}`;
-        ctx.fillText(key.toUpperCase(), cx + 14, cy + 35);
+        ctx.fillText(chip.label.toUpperCase(), cx + 14, cy + 35);
 
         ctx.textAlign = 'right';
         ctx.fillStyle = '#10b981';
         ctx.font = `800 24px ${MONO_FONT}`;
-        ctx.fillText(val.toFixed(2), cx + cellW - 14, cy + 36);
+        ctx.fillText(chip.gpa.toFixed(2), cx + cellW - 14, cy + 36);
       });
     }
   } else {
