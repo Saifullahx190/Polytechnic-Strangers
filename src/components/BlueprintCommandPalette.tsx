@@ -20,6 +20,7 @@ import {
   CornerDownLeft,
   Trophy,
   HeartHandshake,
+  Headphones,
 } from 'lucide-react';
 import type { UiLanguage } from '../shared/i18n';
 import {
@@ -69,6 +70,8 @@ function renderCommandIcon(id: CommandActionId, darkMode: boolean) {
       return <Cpu className={cls} />;
     case 'schematic-canvas':
       return <PenTool className={cls} />;
+    case 'night-owl-fm':
+      return <Headphones className={cls} />;
     case 'bteb-result':
       return <FileSearch className={cls} />;
     case 'pass-rescue':

@@ -8,7 +8,6 @@ import {
   Bookmark,
   Building2,
   Check,
-  CloudRain,
   Code2,
   Coffee,
   Command,
@@ -16,6 +15,7 @@ import {
   Flag,
   Flame,
   GraduationCap,
+  Headphones,
   ImageDown,
   Languages,
   LifeBuoy,
@@ -259,6 +259,7 @@ interface ChatRoomScreenProps {
   isNightOwl: boolean;
   rainPlaying: boolean;
   onToggleRain: () => void;
+  onOpenNightOwlFm?: () => void;
   // V4 Prompt 7: Synced 25/5 Pomodoro Study Sprint & 60fps GPU Reaction Bursts
   pomodoroState: PomodoroClientState | null;
   wakeLockActive: boolean;
@@ -394,6 +395,7 @@ export function ChatRoomScreen({
   isNightOwl,
   rainPlaying,
   onToggleRain,
+  onOpenNightOwlFm,
   pomodoroState,
   wakeLockActive,
   onStartPomodoro,
@@ -1406,10 +1408,10 @@ export function ChatRoomScreen({
                 </>
               )}
 
-              {/* Night Owl (calm amber, strictly isolated in Line 2 — never overlaps Chemistry!) */}
-              {isNightOwl && (
-                <>
-                  <span className="text-zinc-300 dark:text-zinc-700 shrink-0" aria-hidden="true">·</span>
+              {/* Night Owl FM discreet ambient trigger (Line 2 studio strip — zero header clutter) */}
+              <>
+                <span className="text-zinc-300 dark:text-zinc-700 shrink-0" aria-hidden="true">·</span>
+                {isNightOwl && (
                   <span
                     data-testid="chat-night-owl-badge"
                     className="shrink-0 inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap"
@@ -1417,23 +1419,35 @@ export function ChatRoomScreen({
                     <Moon className="w-3 h-3 shrink-0" aria-hidden="true" />
                     <span>{s.nightOwlStatus}</span>
                   </span>
-                  <button
-                    type="button"
-                    data-testid="chat-lofi-rain-btn"
-                    onClick={onToggleRain}
-                    aria-label={rainPlaying ? s.lofiRainOn : s.lofiRainLabel}
-                    aria-pressed={rainPlaying}
-                    className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                      rainPlaying
-                        ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
-                        : 'border-zinc-200 dark:border-white/[0.08] text-zinc-600 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-300'
-                    }`}
-                  >
-                    <CloudRain className="w-3 h-3 shrink-0" aria-hidden="true" />
-                    <span>{rainPlaying ? s.lofiRainOn : s.lofiRainLabel}</span>
-                  </button>
-                </>
-              )}
+                )}
+                <button
+                  type="button"
+                  data-testid="chat-lofi-rain-btn"
+                  onClick={onOpenNightOwlFm ?? onToggleRain}
+                  aria-label={
+                    lang === 'bn'
+                      ? 'নাইট আউল এফএম অ্যাম্বিয়েন্ট সাউন্ড মিক্সার খুলুন'
+                      : 'Open Night Owl FM Ambient Sound Mixer'
+                  }
+                  aria-pressed={rainPlaying}
+                  className={`shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10.5px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                    rainPlaying
+                      ? 'border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                      : isNightOwl
+                        ? 'border-amber-400/35 text-amber-700 dark:text-amber-300 hover:border-amber-400/60'
+                        : 'border-zinc-200 dark:border-white/[0.08] text-zinc-600 dark:text-zinc-400 hover:text-emerald-600 dark:hover:text-emerald-300'
+                  }`}
+                >
+                  <Headphones className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    {rainPlaying
+                      ? lang === 'bn'
+                        ? 'FM চালু'
+                        : 'FM On'
+                      : 'Night Owl FM'}
+                  </span>
+                </button>
+              </>
 
               {/* Live WebSocket Latency (tabular-nums) + High-Shield indicator + Compact ⌘ Jump */}
               <div className="ml-auto flex items-center gap-2 shrink-0 pl-2">
@@ -1836,6 +1850,7 @@ export function ChatRoomScreen({
                 hapticsEnabled={hapticsEnabled}
                 disabled={strangerDisconnected || !isSocketConnected}
                 onToggleLoFiRain={onToggleRain}
+                onOpenNightOwlFm={onOpenNightOwlFm}
                 onRepeatSprint={onRepeatPomodoro}
                 onEndSprint={onEndPomodoro}
               />

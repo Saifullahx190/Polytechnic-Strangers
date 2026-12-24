@@ -39,6 +39,12 @@ import {
   type WebVitalRating,
   type WebVitalsSnapshot,
 } from '../utils/webVitals';
+import {
+  formatAutoShieldLabel,
+  formatSponsorPitchText,
+  formatSponsorUptime,
+  type SponsorProofSnapshot,
+} from '../shared/sponsorProof';
 
 interface AdminStats {
   onlineUsers: number;
@@ -157,6 +163,7 @@ interface AdminConfessionItem {
 interface AdminOverview {
   stats: AdminStats;
   health?: AdminServerHealth;
+  sponsorProof?: SponsorProofSnapshot;
   bans: AdminBanRecord[];
   reports: AdminReportRecord[];
   confessions?: AdminConfessionItem[];
@@ -243,6 +250,7 @@ export function AdminDashboard({
     getWebVitalsSnapshot(),
   );
   const [copiedSitemap, setCopiedSitemap] = useState(false);
+  const [copiedSponsorPitch, setCopiedSponsorPitch] = useState(false);
 
   useEffect(() => subscribeWebVitals(setWebVitals), []);
 
@@ -251,6 +259,12 @@ export function AdminDashboard({
     const timer = window.setTimeout(() => setCopiedSitemap(false), 2200);
     return () => window.clearTimeout(timer);
   }, [copiedSitemap]);
+
+  useEffect(() => {
+    if (!copiedSponsorPitch) return;
+    const timer = window.setTimeout(() => setCopiedSponsorPitch(false), 2400);
+    return () => window.clearTimeout(timer);
+  }, [copiedSponsorPitch]);
 
   useEffect(() => {
     let active = true;
@@ -1453,6 +1467,199 @@ export function AdminDashboard({
                           {seoHealth.schemasEnabled.join(' · ')}
                         </span>
                       </div>
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
+
+            {/* Read-Only Zero-PII Sponsor Proof Snapshot (VPS Sponsor Pitch Panel) */}
+            {overview?.sponsorProof && (() => {
+              const proof = overview.sponsorProof;
+              const shieldStatusText = formatAutoShieldLabel(proof.autoShield);
+              const handleCopySponsorPitch = async () => {
+                const pitchText = formatSponsorPitchText(proof, {
+                  lcpMs: webVitals.lcpMs,
+                  cls: webVitals.cls,
+                  inpMs: webVitals.inpMs,
+                  lcpRating: webVitals.lcpRating,
+                  clsRating: webVitals.clsRating,
+                  inpRating: webVitals.inpRating,
+                });
+                try {
+                  await navigator.clipboard.writeText(pitchText);
+                  setCopiedSponsorPitch(true);
+                } catch {
+                  setActionError('Could not copy Sponsor Pitch Stats to clipboard.');
+                }
+              };
+
+              return (
+                <section
+                  aria-label="Sponsor Proof Snapshot"
+                  data-testid="admin-sponsor-proof-card"
+                  className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] overflow-hidden"
+                >
+                  <div className="px-4 py-3 border-b border-zinc-200 dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <Activity className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <h2 className="font-display text-sm font-semibold">
+                          Sponsor Proof Snapshot
+                        </h2>
+                        <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
+                          · Zero-PII · {proof.dayKey} BST
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        Read-only aggregated growth &amp; reliability metrics ready for VPS hosting sponsors (zero IPs, secrets, or tokens).
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="admin-copy-sponsor-pitch-btn"
+                      onClick={() => void handleCopySponsorPitch()}
+                      className="min-h-[44px] sm:min-h-[36px] px-3.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15 text-xs font-semibold text-emerald-800 dark:text-emerald-300 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                    >
+                      {copiedSponsorPitch ? (
+                        <>
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>Pitch Stats Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5 shrink-0" />
+                          <span>Copy Sponsor Pitch Stats</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Row 1: Growth & Academic Footprint */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 divide-x divide-zinc-200 dark:divide-white/[0.08]">
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Active Online Pulse
+                      </p>
+                      <p
+                        data-testid="sponsor-proof-online"
+                        className="font-mono text-lg font-bold tabular-nums text-emerald-600 dark:text-emerald-400"
+                      >
+                        {proof.activeOnlinePulse.toLocaleString('en-US')}
+                      </p>
+                      <p className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+                        {proof.activeRooms.toLocaleString('en-US')} active rooms
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Peaceful Chats Today
+                      </p>
+                      <p
+                        data-testid="sponsor-proof-peaceful-chats"
+                        className="font-mono text-lg font-bold tabular-nums"
+                      >
+                        {proof.completedPeacefulChatsToday.toLocaleString('en-US')}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                        Verified ≥60s non-abusive
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Arcade Duels Today
+                      </p>
+                      <p
+                        data-testid="sponsor-proof-arcade-duels"
+                        className="font-mono text-lg font-bold tabular-nums"
+                      >
+                        {proof.arcadeDuelsPlayedToday.toLocaleString('en-US')}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                        Completed live matches
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Indexed BTEB Records
+                      </p>
+                      <p
+                        data-testid="sponsor-proof-bteb-rolls"
+                        className="font-mono text-lg font-bold tabular-nums"
+                      >
+                        {proof.totalIndexedBtebRolls.toLocaleString('en-US')}
+                      </p>
+                      <p className="text-[11px] font-mono tabular-nums text-zinc-400 dark:text-zinc-500">
+                        {proof.totalIndexedBtebSheets.toLocaleString('en-US')} official sheets
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Reliability, Latency, CWV & Auto-Shield */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-zinc-200 dark:border-white/[0.08] divide-y sm:divide-y-0 sm:divide-x divide-zinc-200 dark:divide-white/[0.08] bg-stone-50/60 dark:bg-[#0f131b]">
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        HTTP / WS Latency
+                      </p>
+                      <p className="font-mono text-xs font-semibold tabular-nums text-zinc-800 dark:text-zinc-100">
+                        HTTP p50 {proof.httpLatencyMs.p50.toFixed(1)}ms · p95{' '}
+                        {proof.httpLatencyMs.p95.toFixed(1)}ms
+                      </p>
+                      <p className="font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                        WS p50 {proof.wsLatencyMs.p50.toFixed(1)}ms · p95{' '}
+                        {proof.wsLatencyMs.p95.toFixed(1)}ms
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Process Uptime
+                      </p>
+                      <p
+                        data-testid="sponsor-proof-uptime"
+                        className="font-mono text-sm font-bold tabular-nums text-zinc-900 dark:text-zinc-100"
+                      >
+                        {formatSponsorUptime(proof.uptimeSec)}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                        Single-VPS zero-downtime target
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Core Web Vitals Summary
+                      </p>
+                      <p className="font-mono text-xs font-semibold tabular-nums text-zinc-800 dark:text-zinc-100">
+                        LCP {webVitals.lcpMs !== null ? `${webVitals.lcpMs}ms` : '—'} · CLS{' '}
+                        {webVitals.cls !== null ? webVitals.cls.toFixed(3) : '0.000'}
+                      </p>
+                      <p className="font-mono text-[11px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                        INP {webVitals.inpMs !== null ? `${webVitals.inpMs}ms` : '—'} · 60fps Studio UI
+                      </p>
+                    </div>
+
+                    <div className="p-3.5 space-y-1">
+                      <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Auto-Shield Protection
+                      </p>
+                      <p
+                        data-testid="sponsor-proof-shield"
+                        className={`font-mono text-xs font-semibold ${
+                          proof.autoShield.enabled
+                            ? 'text-amber-600 dark:text-amber-400'
+                            : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      >
+                        {proof.autoShield.enabled ? 'SHIELD ENGAGED' : 'NOMINAL · READY'}
+                      </p>
+                      <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                        {shieldStatusText}
+                      </p>
                     </div>
                   </div>
                 </section>

@@ -27,6 +27,7 @@ export type CommandActionId =
   | 'codepad-lab'
   | 'logic-lab'
   | 'schematic-canvas'
+  | 'night-owl-fm'
   | 'bteb-result'
   | 'pass-rescue'
   | 'cgpa-calc'
@@ -144,6 +145,15 @@ export const BLUEPRINT_COMMANDS: readonly BlueprintCommandItem[] = [
     descBn: 'সার্কিট ডায়াগ্রাম, ফ্লোচার্ট ও ব্লুপ্রিন্ট স্কেচ একসাথে আঁকুন',
     keywords: ['schematic', 'chalkboard', 'canvas', 'draw', 'cad', 'blueprint', 'flowchart', 'diagram', 'স্কেমেটিক', 'চকবোর্ড', 'আঁকা', 'ডায়াগ্রাম'],
     prefersActiveChat: true,
+  },
+  {
+    id: 'night-owl-fm',
+    category: 'labs',
+    labelEn: 'Night Owl FM · Ambient Sound Mixer',
+    labelBn: 'নাইট আউল এফএম · অ্যাম্বিয়েন্ট সাউন্ড মিক্সার',
+    descEn: '0 KB Web Audio: Monsoon Rain, Dhaka Tong, Lo-Fi Keys & Hostel Fan',
+    descBn: '০ কেবি ওয়েব অডিও: বর্ষার বৃষ্টি, টং দোকান, লো-ফাই কিস ও হোস্টেল ফ্যান',
+    keywords: ['night', 'owl', 'fm', 'sound', 'mixer', 'rain', 'tong', 'lofi', 'fan', 'ambient', 'music', 'sleep', 'timer', 'focus', 'নাইট', 'আউল', 'বৃষ্টি', 'সাউন্ড', 'ফ্যান'],
   },
   {
     id: 'bteb-result',

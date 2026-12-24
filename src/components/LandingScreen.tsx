@@ -11,6 +11,7 @@ import {
   ExternalLink,
   FileText,
   GraduationCap,
+  Headphones,
   Link2,
   Moon,
   ShieldCheck,
@@ -167,6 +168,7 @@ interface LandingScreenProps {
   vibeTags?: readonly VibeTagId[];
   onChangeVibeTags?: (next: VibeTagId[]) => void;
   onOpenShowdown?: () => void;
+  onOpenNightOwlFm?: () => void;
 }
 
 export function LandingScreen({
@@ -234,6 +236,7 @@ export function LandingScreen({
   vibeTags = [],
   onChangeVibeTags,
   onOpenShowdown,
+  onOpenNightOwlFm,
 }: LandingScreenProps) {
   const s = getUiStrings(lang);
   const activeAccent = getDepartmentAccent(preferences.department);
@@ -270,7 +273,7 @@ export function LandingScreen({
 
       {/* Single Ultra-Clean Top Bar (Desktop integrated nav + Live Online Dot + EN/বাং + ⌘K + Discreet Engine Status Popover + Theme) */}
       <header className="sticky top-0 z-30 pt-[env(safe-area-inset-top)] border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/92 dark:bg-[#12161f]/92 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-3">
+        <div className="max-w-5xl mx-auto h-14 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-3">
           {/* Left: Brand */}
           <div className="flex items-center gap-2 min-w-0">
             <span
@@ -342,11 +345,11 @@ export function LandingScreen({
             )}
           </nav>
 
-          {/* Right: Live Online Dot + EN/বাং + ⌘K + Discreet Engine Status Popover + Theme */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Right: Live Online Dot + EN/বাং + Night Owl FM + ⌘K + Discreet Engine Status Popover + Theme */}
+          <div className="flex items-center gap-0.5 min-[380px]:gap-1 sm:gap-1.5 shrink-0">
             <div
               data-testid="online-now-pill"
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] px-2.5 py-1 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] px-2 min-[380px]:px-2.5 py-1 text-xs font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap shrink-0 tabular-nums"
               aria-live="polite"
             >
               <span
@@ -377,10 +380,38 @@ export function LandingScreen({
               aria-label={
                 lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
               }
-              className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[38px] px-2 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
+              className="micro-spring min-h-[44px] min-w-[36px] min-[380px]:min-w-[40px] sm:min-h-[36px] sm:min-w-[38px] px-1.5 sm:px-2 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-emerald-300 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {lang === 'en' ? 'বাং' : 'EN'}
             </button>
+
+            {onOpenNightOwlFm && (
+              <button
+                type="button"
+                onClick={onOpenNightOwlFm}
+                data-testid="landing-night-owl-fm-btn"
+                aria-pressed={rainPlaying}
+                aria-label={
+                  lang === 'bn'
+                    ? 'নাইট আউল এফএম অ্যাম্বিয়েন্ট সাউন্ড মিক্সার খুলুন'
+                    : 'Open Night Owl FM Ambient Sound Mixer'
+                }
+                title={
+                  lang === 'bn'
+                    ? 'নাইট আউল এফএম (০ কেবি ওয়েব অডিও)'
+                    : 'Night Owl FM (0 KB Web Audio Mixer)'
+                }
+                className={`micro-spring min-h-[44px] min-w-[38px] min-[380px]:min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl border transition-colors cursor-pointer shrink-0 ${
+                  rainPlaying
+                    ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400'
+                    : isNightOwl
+                      ? 'border-amber-400/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:border-amber-400/70'
+                      : 'border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-zinc-600 dark:text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-emerald-300'
+                }`}
+              >
+                <Headphones className="w-4 h-4 shrink-0" aria-hidden="true" />
+              </button>
+            )}
 
             {onOpenCommandPalette && (
               <button
@@ -395,7 +426,7 @@ export function LandingScreen({
                 title={
                   lang === 'bn' ? 'দ্রুত জাম্প (Ctrl+K)' : 'Quick Jump (Ctrl+K)'
                 }
-                className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-0 sm:px-2.5 flex items-center justify-center gap-1 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] hover:border-emerald-500/50 text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer shrink-0"
+                className="micro-spring min-h-[44px] min-w-[38px] min-[380px]:min-w-[40px] sm:min-h-[36px] sm:min-w-0 sm:px-2.5 flex items-center justify-center gap-1 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] hover:border-emerald-500/50 text-zinc-700 dark:text-zinc-200 text-xs font-medium cursor-pointer shrink-0"
               >
                 <Command
                   className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400"
@@ -407,15 +438,17 @@ export function LandingScreen({
               </button>
             )}
 
-            <EngineStatusPopover
-              lang={lang}
-              connected={isSocketConnected}
-              wsLatencyMs={wsLatencyMs}
-              highShieldMode={highShieldMode}
-              hapticsEnabled={hapticsEnabled}
-              onToggleHaptics={onToggleHaptics}
-              onOpenCommandPalette={onOpenCommandPalette}
-            />
+            <div className="hidden min-[380px]:block shrink-0">
+              <EngineStatusPopover
+                lang={lang}
+                connected={isSocketConnected}
+                wsLatencyMs={wsLatencyMs}
+                highShieldMode={highShieldMode}
+                hapticsEnabled={hapticsEnabled}
+                onToggleHaptics={onToggleHaptics}
+                onOpenCommandPalette={onOpenCommandPalette}
+              />
+            </div>
 
             <button
               type="button"
@@ -426,7 +459,7 @@ export function LandingScreen({
                   ? 'Switch to light mode'
                   : 'Switch to dark mode'
               }
-              className="micro-spring min-h-[44px] min-w-[44px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer shrink-0"
+              className="micro-spring min-h-[44px] min-w-[38px] min-[380px]:min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-white/[0.06] focus-visible:outline-2 focus-visible:outline-emerald-500 cursor-pointer shrink-0"
             >
               {theme === 'dark' ? (
                 <Sun className="w-4 h-4" />
@@ -501,7 +534,7 @@ export function LandingScreen({
               type="button"
               data-testid="lofi-rain-toggle-btn"
               aria-pressed={rainPlaying}
-              onClick={onToggleRain}
+              onClick={onOpenNightOwlFm ?? onToggleRain}
               className={`min-h-[44px] sm:min-h-[36px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-all active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
                 rainPlaying
                   ? 'border-amber-500/70 bg-amber-500/20 dark:bg-amber-400/20 text-amber-950 dark:text-amber-100 shadow-[0_0_16px_rgba(245,158,11,0.22)]'
@@ -516,7 +549,15 @@ export function LandingScreen({
                 }`}
                 aria-hidden="true"
               />
-              <span>{rainPlaying ? s.lofiRainOn : s.lofiRainLabel}</span>
+              <span>
+                {rainPlaying
+                  ? lang === 'bn'
+                    ? 'নাইট আউল FM চালু'
+                    : 'Night Owl FM On'
+                  : lang === 'bn'
+                    ? 'নাইট আউল FM'
+                    : 'Night Owl FM'}
+              </span>
             </button>
           </div>
         )}

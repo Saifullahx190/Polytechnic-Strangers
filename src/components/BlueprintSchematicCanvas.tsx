@@ -323,31 +323,30 @@ export const BlueprintSchematicCanvas = memo(function BlueprintSchematicCanvas({
 
   const scheduleRender = useCallback(() => {
     needsRenderRef.current = true;
-  }, []);
+    if (rafIdRef.current !== null) return;
+    rafIdRef.current = window.requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      if (needsRenderRef.current) {
+        needsRenderRef.current = false;
+        paintCanvas();
+      }
+    });
+  }, [paintCanvas]);
 
   // Re-render whenever remote/local elements or grid toggle change
   useEffect(() => {
     scheduleRender();
   }, [elements, dotGridOn, scheduleRender]);
 
-  // Dedicated 60fps requestAnimationFrame loop (dirty-flag gated so idle CPU is 0%)
+  // ResizeObserver & strict rAF cleanup on unmount (0% idle CPU when not drawing)
   useEffect(() => {
-    let active = true;
-    const tick = () => {
-      if (!active) return;
-      if (needsRenderRef.current) {
-        needsRenderRef.current = false;
-        paintCanvas();
-      }
-      rafIdRef.current = window.requestAnimationFrame(tick);
-    };
-    rafIdRef.current = window.requestAnimationFrame(tick);
+    scheduleRender();
 
     const container = containerRef.current;
     const observer =
       typeof ResizeObserver !== 'undefined' && container
         ? new ResizeObserver(() => {
-            needsRenderRef.current = true;
+            scheduleRender();
           })
         : null;
     if (observer && container) {
@@ -355,14 +354,13 @@ export const BlueprintSchematicCanvas = memo(function BlueprintSchematicCanvas({
     }
 
     return () => {
-      active = false;
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
       }
       observer?.disconnect();
     };
-  }, [paintCanvas]);
+  }, [scheduleRender]);
 
   useEffect(() => {
     if (!exportToast) return;

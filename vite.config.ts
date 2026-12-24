@@ -48,6 +48,21 @@ export default defineConfig(() => {
                 test: /node_modules[\\/]lucide-react[\\/]/,
                 priority: 20,
               },
+              {
+                name: 'seo-catalog',
+                test: /src[\\/]shared[\\/](?:seoRoutes|btebGuides|programmaticSeo|legalRoutes)\.ts$/,
+                priority: 15,
+              },
+              {
+                name: 'chat-protocols',
+                test: /src[\\/]shared[\\/](?:e2ee|blueprintSchematic|engineeringLab|walkieTalkie|sketchpad)\.ts$/,
+                priority: 14,
+              },
+              {
+                name: 'i18n-copy',
+                test: /src[\\/]shared[\\/]i18n\.ts$/,
+                priority: 12,
+              },
             ],
           },
         },

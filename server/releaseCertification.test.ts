@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { AdminAuthManager } from './moderation.ts';
 import {
   HighShieldController,
@@ -13,6 +15,11 @@ import {
   tokenizeCodeLine,
   validateCodepadPayload,
 } from '../src/shared/engineeringLab.ts';
+import {
+  DailySponsorMetricsTracker,
+  buildSponsorProofSnapshot,
+  formatSponsorPitchText,
+} from '../src/shared/sponsorProof.ts';
 
 describe('V5.0 Release Certification — Security, Zero-PII & Fail-Closed Hardening', () => {
   it('AdminAuthManager fails closed with 404 when ADMIN_SECRET is unset and 401 on invalid credentials', () => {
@@ -171,5 +178,102 @@ describe('V5.0 Release Certification — Security, Zero-PII & Fail-Closed Harden
       }).ok,
       true,
     );
+  });
+});
+
+describe('V6.0 Final Release Certification — Node ESM Audit & Zero-PII Sponsor Proof Snapshot', () => {
+  it('enforces explicit .ts/.js/.json extensions on all relative imports across server.ts, server/, and src/shared/', () => {
+    const rootDir = process.cwd();
+    const targetFiles = [path.join(rootDir, 'server.ts')];
+    for (const dir of ['server', path.join('src', 'shared')]) {
+      const fullDir = path.join(rootDir, dir);
+      for (const name of fs.readdirSync(fullDir)) {
+        if (name.endsWith('.ts') && !name.endsWith('.test.ts')) {
+          targetFiles.push(path.join(fullDir, name));
+        }
+      }
+    }
+
+    const importRe = /from\s+['"](\.\.?\/[^'"]+)['"]/g;
+    const violations: string[] = [];
+    for (const filePath of targetFiles) {
+      const source = fs.readFileSync(filePath, 'utf8');
+      let match: RegExpExecArray | null;
+      while ((match = importRe.exec(source)) !== null) {
+        const spec = match[1];
+        if (
+          !spec.endsWith('.ts') &&
+          !spec.endsWith('.js') &&
+          !spec.endsWith('.json')
+        ) {
+          violations.push(`${path.relative(rootDir, filePath)} -> ${spec}`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      violations,
+      [],
+      `Extensionless Node ESM relative imports detected:\n${violations.join('\n')}`,
+    );
+    assert.ok(targetFiles.length >= 65);
+  });
+
+  it('DailySponsorMetricsTracker deduplicates rooms/duels and resets cleanly at UTC+6 midnight', () => {
+    const dayOneMs = Date.UTC(2026, 11, 24, 17, 30, 0); // 2026-12-24 23:30 BST
+    const dayTwoMs = Date.UTC(2026, 11, 24, 18, 10, 0); // 2026-12-25 00:10 BST
+    const tracker = new DailySponsorMetricsTracker(dayOneMs);
+
+    assert.equal(tracker.recordPeacefulChat('room-1', dayOneMs), true);
+    assert.equal(tracker.recordPeacefulChat('room-1', dayOneMs), false);
+    assert.equal(tracker.recordPeacefulChat('room-2', dayOneMs), true);
+
+    assert.equal(tracker.recordArcadeDuel('duel-1', dayOneMs), true);
+    assert.equal(tracker.recordArcadeDuel('duel-1', dayOneMs), false);
+
+    const beforeMidnight = tracker.getCounts(dayOneMs);
+    assert.equal(beforeMidnight.dayKey, '2026-12-24');
+    assert.equal(beforeMidnight.completedPeacefulChatsToday, 2);
+    assert.equal(beforeMidnight.arcadeDuelsPlayedToday, 1);
+
+    const afterMidnight = tracker.getCounts(dayTwoMs);
+    assert.equal(afterMidnight.dayKey, '2026-12-25');
+    assert.equal(afterMidnight.completedPeacefulChatsToday, 0);
+    assert.equal(afterMidnight.arcadeDuelsPlayedToday, 0);
+  });
+
+  it('Sponsor Proof Snapshot & plain-text pitch copy strictly exclude IPs, secrets, tokens, and PII', () => {
+    const snapshot = buildSponsorProofSnapshot({
+      dayKey: '2026-12-24',
+      generatedAt: Date.UTC(2026, 11, 24, 12, 0, 0),
+      activeOnlinePulse: 420,
+      completedPeacefulChatsToday: 185,
+      arcadeDuelsPlayedToday: 74,
+      totalIndexedBtebRolls: 148_500,
+      totalIndexedBtebSheets: 6,
+      activeRooms: 132,
+      httpLatencyMs: { p50: 4.2, p95: 18.7, samples: 512 },
+      wsLatencyMs: { p50: 1.9, p95: 9.4, samples: 512 },
+      uptimeSec: 94_200,
+      autoShield: { mode: 'normal', enabled: false, pressure60s: 2 },
+    });
+
+    const pitch = formatSponsorPitchText(snapshot, {
+      lcpMs: 1120,
+      cls: 0.012,
+      inpMs: 42,
+    });
+
+    const combined = `${JSON.stringify(snapshot)}\n${pitch}`;
+    assert.match(pitch, /420 students/);
+    assert.match(pitch, /185/);
+    assert.match(pitch, /74/);
+    assert.match(pitch, /148,500 rolls across 6 official sheets/);
+    assert.match(pitch, /LCP 1120ms · CLS 0\.012 · INP 42ms/);
+    assert.match(pitch, /Auto-Shield Ready/);
+
+    // Zero-PII & zero-secret guarantee
+    assert.doesNotMatch(combined, /\b\d{1,3}(?:\.\d{1,3}){3}\b/);
+    assert.doesNotMatch(combined, /bearer|secret|password|cookie|token/i);
   });
 });

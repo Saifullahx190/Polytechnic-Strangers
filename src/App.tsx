@@ -256,6 +256,11 @@ const LazyCampusShowdownDrawer = lazy(() =>
     default: m.CampusShowdownDrawer,
   })),
 );
+const LazyNightOwlFmDrawer = lazy(() =>
+  import('./components/NightOwlFmDrawer').then((m) => ({
+    default: m.NightOwlFmDrawer,
+  })),
+);
 const LazyPolytechnicLandingScreen = lazy(
   () => import('./components/PolytechnicLandingScreen'),
 );
@@ -761,6 +766,7 @@ export default function App() {
     useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [showdownOpen, setShowdownOpen] = useState<boolean>(false);
+  const [nightOwlFmOpen, setNightOwlFmOpen] = useState<boolean>(false);
   const [wsLatencyMs, setWsLatencyMs] = useState<number | null>(null);
   const [highShieldMode, setHighShieldMode] = useState<boolean>(false);
   const matchInfoRef = useRef<MatchInfo | null>(null);
@@ -1051,6 +1057,7 @@ export default function App() {
   const closeAllOverlays = useCallback(() => {
     setCommandPaletteOpen(false);
     setShowdownOpen(false);
+    setNightOwlFmOpen(false);
     setRulesModalOpen(false);
     setSafetyHelpOpen(false);
     setTransparencyModalOpen(false);
@@ -1071,6 +1078,7 @@ export default function App() {
           const next = !prev;
           if (next) {
             setShowdownOpen(false);
+            setNightOwlFmOpen(false);
             setRulesModalOpen(false);
             setSafetyHelpOpen(false);
             setTransparencyModalOpen(false);
@@ -4209,6 +4217,10 @@ export default function App() {
           }
           return;
         }
+        case 'night-owl-fm': {
+          setNightOwlFmOpen(true);
+          return;
+        }
         case 'bteb-result': {
           leaveActiveSessionIfNeeded();
           handleOpenToolkit('results');
@@ -4367,6 +4379,7 @@ export default function App() {
           vibeTags={vibeTags}
           onChangeVibeTags={handleChangeVibeTags}
           onOpenShowdown={() => setShowdownOpen(true)}
+          onOpenNightOwlFm={() => setNightOwlFmOpen(true)}
         />
       )}
 
@@ -4500,6 +4513,7 @@ export default function App() {
             isNightOwl={nightOwl.isNightOwl}
             rainPlaying={nightOwl.rainPlaying}
             onToggleRain={nightOwl.toggleRain}
+            onOpenNightOwlFm={() => setNightOwlFmOpen(true)}
             pomodoroState={pomodoroState}
             wakeLockActive={shouldKeepAwake}
             onStartPomodoro={handleStartPomodoro}
@@ -4890,6 +4904,31 @@ export default function App() {
             onStartChat={
               screen === 'landing' ? handleStartChatting : undefined
             }
+          />
+        </Suspense>
+      )}
+
+      {nightOwlFmOpen && (
+        <Suspense fallback={null}>
+          <LazyNightOwlFmDrawer
+            open={nightOwlFmOpen}
+            lang={lang}
+            isNightOwl={nightOwl.isNightOwl}
+            bstClock={nightOwl.bstClock}
+            isPlaying={nightOwl.fm.isPlaying}
+            isMuted={nightOwl.fm.isMuted}
+            isSupported={nightOwl.fm.isSupported}
+            volumes={nightOwl.fm.volumes}
+            activePreset={nightOwl.fm.activePreset}
+            sleepTimerMinutes={nightOwl.fm.sleepTimerMinutes}
+            sleepRemainingMs={nightOwl.fm.sleepRemainingMs}
+            sleepFading={nightOwl.fm.sleepFading}
+            onClose={() => setNightOwlFmOpen(false)}
+            onTogglePlay={nightOwl.fm.togglePlay}
+            onToggleMute={nightOwl.fm.toggleMute}
+            onChangeChannelVolume={nightOwl.fm.setChannelVolume}
+            onSelectPreset={nightOwl.fm.applyPreset}
+            onSelectSleepTimer={nightOwl.fm.setSleepTimer}
           />
         </Suspense>
       )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CloudRain, RotateCcw, Sun, Timer, X } from 'lucide-react';
+import { Headphones, RotateCcw, Sun, Timer, X } from 'lucide-react';
 import {
   computePomodoroProgress,
   formatPomodoroClock,
@@ -16,6 +16,7 @@ interface PomodoroSprintPanelProps {
   hapticsEnabled: boolean;
   disabled?: boolean;
   onToggleLoFiRain: () => void;
+  onOpenNightOwlFm?: () => void;
   onRepeatSprint: () => void;
   onEndSprint: () => void;
 }
@@ -31,6 +32,7 @@ export default function PomodoroSprintPanel({
   hapticsEnabled,
   disabled = false,
   onToggleLoFiRain,
+  onOpenNightOwlFm,
   onRepeatSprint,
   onEndSprint,
 }: PomodoroSprintPanelProps) {
@@ -164,22 +166,23 @@ export default function PomodoroSprintPanel({
           <button
             type="button"
             data-testid="pomodoro-rain-btn"
-            onClick={onToggleLoFiRain}
-            className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer sm:min-h-[36px] ${
+            onClick={onOpenNightOwlFm ?? onToggleLoFiRain}
+            aria-label={isBn ? 'নাইট আউল এফএম সাউন্ড মিক্সার খুলুন' : 'Open Night Owl FM Sound Mixer'}
+            className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-xl border px-2 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer sm:min-h-[36px] whitespace-nowrap ${
               loFiRainOn
-                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-700 dark:border-indigo-400/50 dark:text-indigo-200'
-                : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-400/50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
+                ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/50 dark:text-emerald-300'
+                : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-emerald-400/50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200'
             }`}
           >
-            <CloudRain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">
               {loFiRainOn
                 ? isBn
-                  ? 'বৃষ্টি চালু'
-                  : 'Rain On'
+                  ? 'FM চালু'
+                  : 'FM On'
                 : isBn
-                  ? 'বৃষ্টি'
-                  : 'Lo-Fi Rain'}
+                  ? 'নাইট আউল FM'
+                  : 'Night Owl FM'}
             </span>
           </button>
 

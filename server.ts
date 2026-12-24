@@ -125,6 +125,10 @@ import {
 import { DailyPollStore } from './src/shared/dailyPoll.ts';
 import { SafetyTransparencyTracker } from './src/shared/transparency.ts';
 import {
+  DailySponsorMetricsTracker,
+  buildSponsorProofSnapshot,
+} from './src/shared/sponsorProof.ts';
+import {
   BTEB_MAX_POINT_PAGE_SIZE,
   computePointDistributionAndPage,
   parseGpaPointTierFilter,
@@ -508,6 +512,7 @@ loadBtebResultStoreFromDisk(btebResultStore);
 const btebBatchManager = new BtebBatchUploadManager();
 const btebNoticesStore = new BtebNoticesStore();
 loadBtebNoticesFromDisk(btebNoticesStore);
+const sponsorMetricsTracker = new DailySponsorMetricsTracker();
 const btebResultApiLimiter = new SlidingWindowLimiter(60_000, 30);
 const adminBtebBatchLimiter = new SlidingWindowLimiter(60_000, 120);
 
@@ -1763,6 +1768,9 @@ async function startServer() {
       broadcastCampusPulse(false);
     }
     if (reason === 'arcade_win') {
+      sponsorMetricsTracker.recordArcadeDuel(
+        dedupeKey ?? `arcade:${socketId}:${Date.now()}`,
+      );
       awardShowdownForSocket(
         socketId,
         'arcade_win',
@@ -1788,6 +1796,7 @@ async function startServer() {
       countB >= SHOWDOWN_PEACEFUL_CHAT_MIN_MESSAGES_EACH
     ) {
       room.showdownChatAwarded = true;
+      sponsorMetricsTracker.recordPeacefulChat(room.id, now);
       awardShowdownForSocket(
         sockA,
         'peaceful_chat_60s',
@@ -5414,6 +5423,35 @@ async function startServer() {
         lastMessages: r.lastMessages.slice(-MAX_REPORT_MESSAGES),
       }));
 
+    const health = getHealthTelemetry();
+    const btebDatasets = btebResultStore.listDatasetSummaries();
+    const totalIndexedBtebRolls = btebDatasets.reduce(
+      (sum, d) => sum + d.totalRolls,
+      0,
+    );
+    const dailySponsorCounts = sponsorMetricsTracker.getCounts(now);
+    const sponsorProof = buildSponsorProofSnapshot({
+      dayKey: dailySponsorCounts.dayKey,
+      generatedAt: now,
+      activeOnlinePulse: io.engine.clientsCount,
+      completedPeacefulChatsToday:
+        dailySponsorCounts.completedPeacefulChatsToday,
+      arcadeDuelsPlayedToday: dailySponsorCounts.arcadeDuelsPlayedToday,
+      totalIndexedBtebRolls,
+      totalIndexedBtebSheets: btebDatasets.length,
+      activeRooms: roomsById.size,
+      httpLatencyMs: health.latencyMs?.http,
+      wsLatencyMs: health.latencyMs?.ws,
+      uptimeSec: Math.floor(process.uptime()),
+      autoShield: health.autoShield
+        ? {
+            mode: health.autoShield.mode,
+            enabled: health.autoShield.enabled,
+            pressure60s: health.autoShield.pressure.total,
+          }
+        : undefined,
+    });
+
     res.json({
       stats: {
         onlineUsers: io.engine.clientsCount,
@@ -5422,7 +5460,8 @@ async function startServer() {
         totalReports: reportsStore.length,
         uptimeSec: Math.floor(process.uptime()),
       },
-      health: getHealthTelemetry(),
+      health,
+      sponsorProof,
       bans: activeBans,
       reports: recentReports,
       confessions: confessionStore.getAdminList(now),

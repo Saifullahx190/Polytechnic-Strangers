@@ -38,6 +38,10 @@ import {
   sanitizePassRescueState,
   type PassRescueVaultState,
 } from '../shared/passRescue';
+import {
+  sanitizeNightOwlFmPrefs,
+  type NightOwlFmPreferences,
+} from '../shared/nightOwlFm';
 
 export const LOCAL_VAULT_DB_NAME = 'ps_local_vault_v1';
 export const LOCAL_VAULT_STORE_NAME = 'kv';
@@ -53,6 +57,7 @@ export const CAREER_COMPASS_FALLBACK_KEY = 'ps_career_compass_v1';
 export const CUSTOM_ROUTINE_FALLBACK_KEY = 'ps_custom_exam_routine_v1';
 export const PASS_RESCUE_FALLBACK_KEY = 'ps_pass_rescue_v1';
 export const BTEB_FAVORITES_FALLBACK_KEY = 'ps_bteb_favorites_v1';
+export const NIGHT_OWL_FM_FALLBACK_KEY = 'ps_night_owl_fm_v1';
 
 const VAULT_KEY_FRIENDS = 'friends';
 const VAULT_KEY_SAVED_CHATS = 'saved_chats';
@@ -64,6 +69,7 @@ const VAULT_KEY_CAREER_COMPASS = 'career_compass';
 const VAULT_KEY_CUSTOM_ROUTINE = 'custom_exam_routine';
 const VAULT_KEY_PASS_RESCUE = 'pass_rescue';
 const VAULT_KEY_BTEB_FAVORITES = 'bteb_favorites';
+const VAULT_KEY_NIGHT_OWL_FM = 'night_owl_fm';
 const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
 
 export const MAX_TOOLKIT_RESULT_HISTORY = 10;
@@ -952,6 +958,30 @@ export class LocalVaultClient {
   async removeBtebFavorite(id: string): Promise<BtebFavoriteItem[]> {
     const existing = await this.loadBtebFavorites();
     return this.saveBtebFavorites(existing.filter((f) => f.id !== id));
+  }
+
+  async loadNightOwlFmPrefs(): Promise<NightOwlFmPreferences> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_NIGHT_OWL_FM,
+      NIGHT_OWL_FM_FALLBACK_KEY,
+    );
+    return sanitizeNightOwlFmPrefs(raw);
+  }
+
+  async saveNightOwlFmPrefs(
+    prefs: Omit<NightOwlFmPreferences, 'updatedAt'> & { updatedAt?: number },
+  ): Promise<NightOwlFmPreferences> {
+    const clean = sanitizeNightOwlFmPrefs({
+      ...prefs,
+      updatedAt: prefs.updatedAt ?? Date.now(),
+    });
+    await this.writeValue(
+      VAULT_KEY_NIGHT_OWL_FM,
+      NIGHT_OWL_FM_FALLBACK_KEY,
+      clean,
+      false,
+    );
+    return clean;
   }
 }
 
