@@ -28,6 +28,7 @@ export interface PolytechnicSeoPage {
   slug: string;
   path: string;
   name: string;
+  btebCode?: string;
   division: string;
   divisionBn: string;
   type: InstituteType;
@@ -86,19 +87,21 @@ function buildPolytechnicFaqs(
 ): readonly ProgrammaticFaqItem[] {
   const sectorEn = item.type === 'govt' ? 'Government' : 'Private (BTEB-Affiliated)';
   const sectorBn = item.type === 'govt' ? 'সরকারি' : 'বেসরকারি (বিটিইবি অনুমোদিত)';
+  const codePhraseEn = item.btebCode ? ` (BTEB Institute Code: ${item.btebCode})` : '';
+  const codePhraseBn = item.btebCode ? ` (বিটিইবি কোড: ${item.btebCode})` : '';
 
   return [
     {
-      questionEn: `How can I check ${item.name} BTEB Diploma results?`,
-      questionBn: `${item.name}-এর বিটিইবি ডিপ্লোমা রেজাল্ট কীভাবে দেখবো?`,
-      answerEn: `Tap "Check Institute Results" above to browse ${item.name}'s pass rate and roll list, or enter your 6-digit BTEB roll in our <10ms Auto-Detect Result Finder with automatic referred subject code decoding.`,
-      answerBn: `উপরের "Check Institute Results" বাটনে ট্যাপ করে ${item.name}-এর পাশের হার ও রোল তালিকা দেখো, অথবা আমাদের Auto-Detect Result Finder-এ ৬-ডিজিট রোল দিয়ে ১০ মিলিসেকেন্ডে রেজাল্ট চেক করো।`,
+      questionEn: `How can I check ${item.name}${codePhraseEn} BTEB Diploma results?`,
+      questionBn: `${item.name}${codePhraseBn}-এর বিটিইবি ডিপ্লোমা রেজাল্ট কীভাবে দেখবো?`,
+      answerEn: `Tap "Check Institute Results" above to browse ${item.name}${codePhraseEn}'s pass rate and roll list, or enter your 6-digit BTEB roll in our <10ms Auto-Detect Result Finder with automatic referred subject code decoding.`,
+      answerBn: `উপরের "Check Institute Results" বাটনে ট্যাপ করে ${item.name}${codePhraseBn}-এর পাশের হার ও রোল তালিকা দেখো, অথবা আমাদের Auto-Detect Result Finder-এ ৬-ডিজিট রোল দিয়ে ১০ মিলিসেকেন্ডে রেজাল্ট চেক করো।`,
     },
     {
       questionEn: `Is ${item.name} a Government or Private Polytechnic under BTEB?`,
       questionBn: `${item.name} কি সরকারি নাকি বেসরকারি পলিটেকনিক?`,
-      answerEn: `${item.name} is listed as a ${sectorEn} Polytechnic Institute located in ${item.division}, Bangladesh, following the Bangladesh Technical Education Board (BTEB) Diploma-in-Engineering Probidhan 2022 curriculum.`,
-      answerBn: `${item.name} বাংলাদেশের ${divisionBn}-এর একটি ${sectorBn} পলিটেকনিক ইনস্টিটিউট, যা বাংলাদেশ কারিগরি শিক্ষা বোর্ডের (BTEB) প্রবিধান ২০২২ অনুযায়ী ডিপ্লোমা-ইন-ইঞ্জিনিয়ারিং পরিচালনা করে।`,
+      answerEn: `${item.name}${codePhraseEn} is listed as a ${sectorEn} Polytechnic Institute located in ${item.division}, Bangladesh, following the Bangladesh Technical Education Board (BTEB) Diploma-in-Engineering Probidhan 2022 curriculum.`,
+      answerBn: `${item.name}${codePhraseBn} বাংলাদেশের ${divisionBn}-এর একটি ${sectorBn} পলিটেকনিক ইনস্টিটিউট, যা বাংলাদেশ কারিগরি শিক্ষা বোর্ডের (BTEB) প্রবিধান ২০২২ অনুযায়ী ডিপ্লোমা-ইন-ইঞ্জিনিয়ারিং পরিচালনা করে।`,
     },
     {
       questionEn: `Can I chat anonymously with ${item.name} students without signing up?`,
@@ -139,6 +142,7 @@ function buildPolytechnicSeoPages(): readonly PolytechnicSeoPage[] {
       slug,
       path: `/polytechnic/${slug}`,
       name: item.name,
+      btebCode: item.btebCode,
       division: item.division,
       divisionBn,
       type: item.type,
@@ -161,6 +165,13 @@ const POLYTECHNIC_BY_NAME_LOWER = new Map<string, PolytechnicSeoPage>(
   POLYTECHNIC_SEO_PAGES.map((p) => [p.name.toLowerCase(), p]),
 );
 
+const POLYTECHNIC_BY_BTEB_CODE = new Map<string, PolytechnicSeoPage>(
+  POLYTECHNIC_SEO_PAGES.filter((p) => Boolean(p.btebCode)).map((p) => [
+    p.btebCode as string,
+    p,
+  ]),
+);
+
 export function getPolytechnicSeoPageBySlug(
   rawSlug: string,
 ): PolytechnicSeoPage | null {
@@ -173,6 +184,48 @@ export function getPolytechnicSeoPageByName(
 ): PolytechnicSeoPage | null {
   const clean = rawName.trim().toLowerCase();
   return POLYTECHNIC_BY_NAME_LOWER.get(clean) ?? null;
+}
+
+export function getPolytechnicSeoPageByCode(
+  rawCode: string,
+): PolytechnicSeoPage | null {
+  const digits = rawCode.trim().replace(/\D/g, '');
+  if (!/^\d{5}$/.test(digits)) return null;
+  return POLYTECHNIC_BY_BTEB_CODE.get(digits) ?? null;
+}
+
+export function searchPolytechnicSeoPages(
+  rawQuery: string,
+  limit = 6,
+): readonly PolytechnicSeoPage[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (q.length < 2) return [];
+
+  const exactCode = POLYTECHNIC_BY_BTEB_CODE.get(q);
+  if (exactCode) return [exactCode];
+
+  const scored: Array<{ page: PolytechnicSeoPage; score: number }> = [];
+  for (const page of POLYTECHNIC_SEO_PAGES) {
+    let score = 0;
+    if (page.btebCode) {
+      if (page.btebCode === q) score = 100;
+      else if (page.btebCode.startsWith(q)) score = 90;
+      else if (page.btebCode.includes(q)) score = 65;
+    }
+    const lowerName = page.name.toLowerCase();
+    if (lowerName === q) score = Math.max(score, 95);
+    else if (lowerName.startsWith(q)) score = Math.max(score, 75);
+    else if (lowerName.includes(q)) score = Math.max(score, 50);
+    else if (page.division.toLowerCase().includes(q)) score = Math.max(score, 20);
+
+    if (score > 0) {
+      scored.push({ page, score });
+    }
+  }
+  scored.sort(
+    (a, b) => b.score - a.score || a.page.name.localeCompare(b.page.name),
+  );
+  return scored.slice(0, Math.max(1, limit)).map((s) => s.page);
 }
 
 interface DeptExtraContent {

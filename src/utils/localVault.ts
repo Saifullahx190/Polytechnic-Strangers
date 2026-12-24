@@ -19,7 +19,14 @@ import {
 } from '../shared/constants';
 import { sanitizeNickname, stripControlAndBidi } from '../shared/validation';
 import type { ProbidhanYear } from '../shared/btebToolkit';
-import type { BtebExam, BtebRegulation, BtebSemester } from '../shared/btebResults';
+import type {
+  BtebAutoLookupOutcome,
+  BtebDatasetSummary,
+  BtebExam,
+  BtebRegulation,
+  BtebSemester,
+  BtebSheetAnalyticsSummary,
+} from '../shared/btebResults';
 import {
   recordArcadeWin,
   recordDailyVisit,
@@ -58,6 +65,7 @@ export const CUSTOM_ROUTINE_FALLBACK_KEY = 'ps_custom_exam_routine_v1';
 export const PASS_RESCUE_FALLBACK_KEY = 'ps_pass_rescue_v1';
 export const BTEB_FAVORITES_FALLBACK_KEY = 'ps_bteb_favorites_v1';
 export const NIGHT_OWL_FM_FALLBACK_KEY = 'ps_night_owl_fm_v1';
+export const OFFLINE_RESULT_CACHE_FALLBACK_KEY = 'ps_offline_result_cache_v1';
 
 const VAULT_KEY_FRIENDS = 'friends';
 const VAULT_KEY_SAVED_CHATS = 'saved_chats';
@@ -70,10 +78,31 @@ const VAULT_KEY_CUSTOM_ROUTINE = 'custom_exam_routine';
 const VAULT_KEY_PASS_RESCUE = 'pass_rescue';
 const VAULT_KEY_BTEB_FAVORITES = 'bteb_favorites';
 const VAULT_KEY_NIGHT_OWL_FM = 'night_owl_fm';
+const VAULT_KEY_OFFLINE_RESULT_CACHE = 'offline_result_cache';
 const VAULT_KEY_MIGRATED_V1 = 'migrated_v1';
 
 export const MAX_TOOLKIT_RESULT_HISTORY = 10;
 export const MAX_BTEB_FAVORITES = 20;
+export const MAX_OFFLINE_ROLL_SNAPSHOTS = 25;
+export const MAX_OFFLINE_INSTITUTE_SNAPSHOTS = 10;
+
+export interface OfflineRollSnapshot {
+  roll: string;
+  outcome: BtebAutoLookupOutcome;
+  cachedAt: number;
+}
+
+export interface OfflineInstituteSnapshot {
+  cacheKey: string;
+  datasets: BtebDatasetSummary[];
+  analytics: BtebSheetAnalyticsSummary | null;
+  cachedAt: number;
+}
+
+export interface OfflineResultVaultCache {
+  rolls: Record<string, OfflineRollSnapshot>;
+  institutes: Record<string, OfflineInstituteSnapshot>;
+}
 
 export type BtebFavoriteKind = 'roll' | 'squad' | 'institute';
 
@@ -982,6 +1011,130 @@ export class LocalVaultClient {
       false,
     );
     return clean;
+  }
+
+  private async loadOfflineResultCache(): Promise<OfflineResultVaultCache> {
+    const raw = await this.readValue<unknown>(
+      VAULT_KEY_OFFLINE_RESULT_CACHE,
+      OFFLINE_RESULT_CACHE_FALLBACK_KEY,
+    );
+    if (!raw || typeof raw !== 'object') {
+      return { rolls: {}, institutes: {} };
+    }
+    const obj = raw as Record<string, unknown>;
+    const rolls: Record<string, OfflineRollSnapshot> = {};
+    if (obj.rolls && typeof obj.rolls === 'object') {
+      for (const [k, v] of Object.entries(obj.rolls as Record<string, unknown>)) {
+        if (
+          /^\d{6}$/.test(k) &&
+          v &&
+          typeof v === 'object' &&
+          'outcome' in v &&
+          typeof (v as { cachedAt?: unknown }).cachedAt === 'number'
+        ) {
+          rolls[k] = v as OfflineRollSnapshot;
+        }
+      }
+    }
+    const institutes: Record<string, OfflineInstituteSnapshot> = {};
+    if (obj.institutes && typeof obj.institutes === 'object') {
+      for (const [k, v] of Object.entries(
+        obj.institutes as Record<string, unknown>,
+      )) {
+        if (
+          k.length > 0 &&
+          k.length <= 120 &&
+          v &&
+          typeof v === 'object' &&
+          Array.isArray((v as { datasets?: unknown }).datasets) &&
+          typeof (v as { cachedAt?: unknown }).cachedAt === 'number'
+        ) {
+          institutes[k] = v as OfflineInstituteSnapshot;
+        }
+      }
+    }
+    return { rolls, institutes };
+  }
+
+  private async saveOfflineResultCache(
+    cache: OfflineResultVaultCache,
+  ): Promise<void> {
+    await this.writeValue(
+      VAULT_KEY_OFFLINE_RESULT_CACHE,
+      OFFLINE_RESULT_CACHE_FALLBACK_KEY,
+      cache,
+      false,
+    );
+  }
+
+  async saveOfflineRollSnapshot(
+    roll: string,
+    outcome: BtebAutoLookupOutcome,
+    cachedAt = Date.now(),
+  ): Promise<OfflineRollSnapshot | null> {
+    const cleanRoll = roll.trim();
+    if (!/^\d{6}$/.test(cleanRoll)) return null;
+    const cache = await this.loadOfflineResultCache();
+    const entry: OfflineRollSnapshot = {
+      roll: cleanRoll,
+      outcome,
+      cachedAt,
+    };
+    cache.rolls[cleanRoll] = entry;
+    const sortedEntries = Object.entries(cache.rolls).sort(
+      (a, b) => b[1].cachedAt - a[1].cachedAt,
+    );
+    cache.rolls = Object.fromEntries(
+      sortedEntries.slice(0, MAX_OFFLINE_ROLL_SNAPSHOTS),
+    );
+    await this.saveOfflineResultCache(cache);
+    return entry;
+  }
+
+  async loadOfflineRollSnapshot(
+    roll: string,
+  ): Promise<OfflineRollSnapshot | null> {
+    const cleanRoll = roll.trim();
+    if (!/^\d{6}$/.test(cleanRoll)) return null;
+    const cache = await this.loadOfflineResultCache();
+    return cache.rolls[cleanRoll] ?? null;
+  }
+
+  async saveOfflineInstituteSnapshot(
+    cacheKey: string,
+    payload: {
+      datasets: BtebDatasetSummary[];
+      analytics: BtebSheetAnalyticsSummary | null;
+    },
+    cachedAt = Date.now(),
+  ): Promise<OfflineInstituteSnapshot | null> {
+    const cleanKey = (cacheKey || 'latest').trim().slice(0, 120);
+    if (!cleanKey) return null;
+    const cache = await this.loadOfflineResultCache();
+    const entry: OfflineInstituteSnapshot = {
+      cacheKey: cleanKey,
+      datasets: payload.datasets,
+      analytics: payload.analytics,
+      cachedAt,
+    };
+    cache.institutes[cleanKey] = entry;
+    const sortedEntries = Object.entries(cache.institutes).sort(
+      (a, b) => b[1].cachedAt - a[1].cachedAt,
+    );
+    cache.institutes = Object.fromEntries(
+      sortedEntries.slice(0, MAX_OFFLINE_INSTITUTE_SNAPSHOTS),
+    );
+    await this.saveOfflineResultCache(cache);
+    return entry;
+  }
+
+  async loadOfflineInstituteSnapshot(
+    cacheKey = 'latest',
+  ): Promise<OfflineInstituteSnapshot | null> {
+    const cleanKey = (cacheKey || 'latest').trim().slice(0, 120);
+    if (!cleanKey) return null;
+    const cache = await this.loadOfflineResultCache();
+    return cache.institutes[cleanKey] ?? null;
   }
 }
 

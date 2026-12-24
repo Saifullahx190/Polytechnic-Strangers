@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -20,10 +21,16 @@ import {
   type BtebInstituteSummaryItem,
   type BtebSheetAnalyticsSummary,
 } from '../../shared/btebResults';
+import {
+  buildInstituteDeepLinkUrl,
+  parseDeepLinkInstituteCode,
+} from '../../shared/btebDeepLinks';
 import { BTEB_SUBJECT_CODE_MAP } from '../../shared/btebSubjectCodes';
 import type { UiLanguage } from '../../shared/i18n';
+import { findInstituteByBtebCode } from '../../shared/institutes';
 import { localVault, type BtebFavoriteItem } from '../../utils/localVault';
 import { TabSyncClient } from '../../utils/tabSync';
+import { shareLinkOrCopy } from '../../utils/webShare';
 
 interface BtebInstituteResultsTabProps {
   lang: UiLanguage;
@@ -36,12 +43,39 @@ function resolveInitialInstituteQuery(propQuery?: string): string {
   }
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
+    const strictCode = parseDeepLinkInstituteCode(params.get('code'));
+    if (strictCode) {
+      return strictCode;
+    }
     const fromUrl = params.get('q') || params.get('institute') || '';
     if (fromUrl.trim().length > 0) {
       return fromUrl.trim();
     }
   }
   return '';
+}
+
+function matchesInstituteQuery(
+  item: BtebInstituteSummaryItem,
+  rawQuery: string,
+): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  if (
+    item.label.toLowerCase().includes(q) ||
+    (item.instituteCode && item.instituteCode.includes(q)) ||
+    item.instituteName.toLowerCase().includes(q)
+  ) {
+    return true;
+  }
+  // If the user typed an official 5-digit BTEB code (e.g. 64024), also match its canonical name
+  const knownByCode = findInstituteByBtebCode(q);
+  if (knownByCode) {
+    const knownLower = knownByCode.name.toLowerCase();
+    const itemLower = item.instituteName.toLowerCase();
+    return itemLower.includes(knownLower) || knownLower.includes(itemLower);
+  }
+  return false;
 }
 
 export function BtebInstituteResultsTab({
@@ -71,6 +105,7 @@ export function BtebInstituteResultsTab({
 
   const [exporting, setExporting] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [offlineCachedAt, setOfflineCachedAt] = useState<number | null>(null);
   const [pinnedInstitutes, setPinnedInstitutes] = useState<BtebFavoriteItem[]>([]);
   const tabSyncRef = useRef<TabSyncClient | null>(null);
 
@@ -105,10 +140,39 @@ export function BtebInstituteResultsTab({
     }
   }, [initialInstituteQuery]);
 
+  const applyAnalyticsPayload = (
+    list: BtebDatasetSummary[],
+    nextAnalytics: BtebSheetAnalyticsSummary | null,
+  ) => {
+    setDatasets(list);
+    setAnalytics(nextAnalytics);
+    const activeId = nextAnalytics?.dataset.id ?? list[0]?.id ?? '';
+    setSelectedDatasetId(activeId);
+    const allInstitutes = nextAnalytics?.institutes ?? [];
+    const activeQuery = (
+      instituteSearch || resolveInitialInstituteQuery(initialInstituteQuery)
+    ).trim();
+    const matched = activeQuery
+      ? allInstitutes.find((item) => matchesInstituteQuery(item, activeQuery))
+      : undefined;
+    setSelectedInstitute(matched ?? allInstitutes[0] ?? null);
+    setPage(1);
+  };
+
   const fetchSheetAnalytics = async (datasetId?: string) => {
     setLoadingSheet(true);
     setErrorMsg(null);
+    const cacheKey = datasetId || 'latest';
+    let cachedHit: Awaited<
+      ReturnType<typeof localVault.loadOfflineInstituteSnapshot>
+    > = null;
     try {
+      cachedHit = await localVault.loadOfflineInstituteSnapshot(cacheKey);
+      if (cachedHit) {
+        applyAnalyticsPayload(cachedHit.datasets, cachedHit.analytics);
+        setOfflineCachedAt(cachedHit.cachedAt);
+      }
+
       const params = new URLSearchParams();
       if (datasetId) params.set('datasetId', datasetId);
       const res = await fetch(
@@ -116,6 +180,7 @@ export function BtebInstituteResultsTab({
         { cache: 'no-cache' },
       );
       if (!res.ok) {
+        if (cachedHit) return;
         const body = (await res.json().catch(() => ({}))) as { error?: string };
         setErrorMsg(
           body.error ??
@@ -130,27 +195,26 @@ export function BtebInstituteResultsTab({
         analytics?: BtebSheetAnalyticsSummary | null;
       };
       const list = Array.isArray(data.datasets) ? data.datasets : [];
-      setDatasets(list);
-      setAnalytics(data.analytics ?? null);
-      const activeId = data.analytics?.dataset.id ?? list[0]?.id ?? '';
-      setSelectedDatasetId(activeId);
-      const allInstitutes = data.analytics?.institutes ?? [];
-      const activeQuery = (
-        instituteSearch || resolveInitialInstituteQuery(initialInstituteQuery)
-      )
-        .trim()
-        .toLowerCase();
-      const matched = activeQuery
-        ? allInstitutes.find(
-            (item) =>
-              item.instituteName.toLowerCase().includes(activeQuery) ||
-              item.label.toLowerCase().includes(activeQuery) ||
-              (item.instituteCode && item.instituteCode.includes(activeQuery)),
-          )
-        : undefined;
-      setSelectedInstitute(matched ?? allInstitutes[0] ?? null);
-      setPage(1);
+      const nextAnalytics = data.analytics ?? null;
+      applyAnalyticsPayload(list, nextAnalytics);
+      setOfflineCachedAt(null);
+      if (nextAnalytics) {
+        void localVault.saveOfflineInstituteSnapshot(cacheKey, {
+          datasets: list,
+          analytics: nextAnalytics,
+        });
+        if (cacheKey !== nextAnalytics.dataset.id) {
+          void localVault.saveOfflineInstituteSnapshot(nextAnalytics.dataset.id, {
+            datasets: list,
+            analytics: nextAnalytics,
+          });
+        }
+      }
     } catch {
+      if (cachedHit) {
+        setOfflineCachedAt(cachedHit.cachedAt);
+        return;
+      }
       setErrorMsg(
         lang === 'bn'
           ? 'নেটওয়ার্ক ত্রুটি — আবার চেষ্টা করো।'
@@ -223,14 +287,9 @@ export function BtebInstituteResultsTab({
 
   const filteredInstitutes = useMemo(() => {
     if (!analytics) return [];
-    const q = instituteSearch.trim().toLowerCase();
+    const q = instituteSearch.trim();
     if (!q) return analytics.institutes;
-    return analytics.institutes.filter(
-      (item) =>
-        item.label.toLowerCase().includes(q) ||
-        (item.instituteCode && item.instituteCode.includes(q)) ||
-        item.instituteName.toLowerCase().includes(q),
-    );
+    return analytics.institutes.filter((item) => matchesInstituteQuery(item, q));
   }, [analytics, instituteSearch]);
 
   const handleExportInstituteCard = async (preferShare: boolean) => {
@@ -317,9 +376,6 @@ export function BtebInstituteResultsTab({
       }
     }
   };
-
-  const canShareFiles =
-    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   return (
     <section
@@ -644,7 +700,7 @@ export function BtebInstituteResultsTab({
                           </h3>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                           <button
                             type="button"
                             data-testid="pin-institute-favorite-btn"
@@ -681,21 +737,81 @@ export function BtebInstituteResultsTab({
                               {lang === 'bn' ? 'সামারি PNG' : 'Export PNG'}
                             </span>
                           </button>
-                          {canShareFiles && (
-                            <button
-                              type="button"
-                              disabled={exporting}
-                              onClick={() => void handleExportInstituteCard(true)}
-                              aria-label={
-                                lang === 'bn' ? 'শেয়ার করো' : 'Share Summary Card'
+                          <button
+                            type="button"
+                            data-testid="share-institute-link-btn"
+                            onClick={async () => {
+                              const origin =
+                                typeof window !== 'undefined'
+                                  ? window.location.origin
+                                  : '';
+                              const target =
+                                selectedInstitute.instituteCode ||
+                                selectedInstitute.instituteName;
+                              const url = buildInstituteDeepLinkUrl(
+                                origin,
+                                target,
+                              );
+                              const res = await shareLinkOrCopy({
+                                title: `${selectedInstitute.instituteName} BTEB Pass Rate (${selectedInstitute.passRatePct.toFixed(1)}%)`,
+                                text:
+                                  lang === 'bn'
+                                    ? `${selectedInstitute.instituteName}-এর বিটিইবি পাশের হার (${selectedInstitute.passRatePct.toFixed(1)}%) ও রোল তালিকা দেখো:`
+                                    : `Check ${selectedInstitute.instituteName} BTEB pass rate (${selectedInstitute.passRatePct.toFixed(1)}%) & full roll list:`,
+                                url,
+                              });
+                              if (res === 'shared' || res === 'copied') {
+                                setExportNote(
+                                  res === 'shared'
+                                    ? lang === 'bn'
+                                      ? 'ইনস্টিটিউট লিংক শেয়ার হয়েছে!'
+                                      : 'Institute Analytics link shared!'
+                                    : lang === 'bn'
+                                      ? 'ইনস্টিটিউট লিংক কপি হয়েছে!'
+                                      : 'Institute Analytics link copied!',
+                                );
                               }
-                              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/40 cursor-pointer disabled:opacity-50"
-                            >
-                              <Share2 className="w-4 h-4" />
-                            </button>
-                          )}
+                            }}
+                            className="min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/40 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'bn' ? 'শেয়ার লিংক' : 'Share Link'}
+                            </span>
+                          </button>
                         </div>
                       </div>
+
+                      {offlineCachedAt !== null && (
+                        <div
+                          data-testid="institute-offline-cache-badge"
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] px-3 py-1.5 text-xs"
+                        >
+                          <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-medium">
+                            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              {lang === 'bn'
+                                ? 'অফলাইন ক্যাশ থেকে দেখানো হচ্ছে'
+                                : 'Cached offline · Instant 0ms snapshot'}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            disabled={loadingSheet}
+                            onClick={() =>
+                              void fetchSheetAnalytics(selectedDatasetId || undefined)
+                            }
+                            className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw
+                              className={`w-3 h-3 ${loadingSheet ? 'animate-spin' : ''}`}
+                            />
+                            <span>
+                              {lang === 'bn' ? 'রিফ্রেশ করো' : 'Tap to refresh'}
+                            </span>
+                          </button>
+                        </div>
+                      )}
 
                       {exportNote && (
                         <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">

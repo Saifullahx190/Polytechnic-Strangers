@@ -4942,6 +4942,7 @@ export default function App() {
             inActiveChat={screen === 'chat'}
             onClose={() => setCommandPaletteOpen(false)}
             onExecute={handleExecuteCommand}
+            onNavigatePath={handleNavigateProgrammaticPath}
           />
         </Suspense>
       )}

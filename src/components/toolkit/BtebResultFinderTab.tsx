@@ -11,12 +11,14 @@ import {
   FileSearch,
   HeartHandshake,
   PenLine,
+  RefreshCw,
   Search,
   Share2,
   Sparkles,
   TrendingDown,
   TrendingUp,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -50,11 +52,18 @@ import {
 } from '../../shared/btebToolkit';
 import type { UiLanguage } from '../../shared/i18n';
 import {
+  buildRollDeepLinkUrl,
+  buildSquadDeepLinkUrl,
+  parseDeepLinkRoll,
+  parseDeepLinkSquadRolls,
+} from '../../shared/btebDeepLinks';
+import {
   localVault,
   type BtebFavoriteItem,
   type ToolkitResultLookupEntry,
 } from '../../utils/localVault';
 import { TabSyncClient } from '../../utils/tabSync';
+import { shareLinkOrCopy } from '../../utils/webShare';
 
 interface BtebResultFinderTabProps {
   lang: UiLanguage;
@@ -108,6 +117,8 @@ export function BtebResultFinderTab({
     ToolkitResultLookupEntry[]
   >([]);
   const [favorites, setFavorites] = useState<BtebFavoriteItem[]>([]);
+  const [offlineCachedAt, setOfflineCachedAt] = useState<number | null>(null);
+  const deepLinkTriggeredRef = useRef(false);
   const tabSyncRef = useRef<TabSyncClient | null>(null);
 
   useEffect(() => {
@@ -180,8 +191,22 @@ export function BtebResultFinderTab({
     setSearching(true);
     setErrorMsg(null);
     setManualMode(false);
+    setOfflineCachedAt(null);
+    let cachedHit: Awaited<
+      ReturnType<typeof localVault.loadOfflineRollSnapshot>
+    > = null;
     try {
       if (forceAutoDetect) {
+        // 0ms Offline Result Vault hydration before live refresh
+        cachedHit = await localVault.loadOfflineRollSnapshot(clean);
+        if (cachedHit) {
+          setQueriedRoll(clean);
+          setOutcome(null);
+          setAutoOutcome(cachedHit.outcome);
+          setSelectedAutoIdx(0);
+          setOfflineCachedAt(cachedHit.cachedAt);
+        }
+
         const qs = new URLSearchParams({ roll: clean });
         const res = await fetch(`/api/bteb-results/auto?${qs.toString()}`, {
           cache: 'no-store',
@@ -190,6 +215,9 @@ export function BtebResultFinderTab({
           | (BtebAutoLookupOutcome & { error?: string })
           | { error?: string };
         if (!res.ok) {
+          if (cachedHit) {
+            return;
+          }
           setErrorMsg(
             ('error' in body && body.error) ||
               (lang === 'bn'
@@ -203,8 +231,10 @@ export function BtebResultFinderTab({
         setOutcome(null);
         setAutoOutcome(autoData);
         setSelectedAutoIdx(0);
+        setOfflineCachedAt(null);
 
         if (autoData.status === 'found' && autoData.matches.length > 0) {
+          void localVault.saveOfflineRollSnapshot(clean, autoData);
           const top = autoData.matches[0];
           void localVault
             .appendToolkitResultHistory({
@@ -246,6 +276,7 @@ export function BtebResultFinderTab({
         setQueriedRoll(clean);
         setAutoOutcome(null);
         setOutcome(body);
+        setOfflineCachedAt(null);
 
         const historyStatus =
           body.status === 'found'
@@ -270,6 +301,10 @@ export function BtebResultFinderTab({
           .then((updated) => setRecentLookups(updated.recentResults));
       }
     } catch {
+      if (cachedHit) {
+        setOfflineCachedAt(cachedHit.cachedAt);
+        return;
+      }
       setErrorMsg(
         lang === 'bn'
           ? 'নেটওয়ার্ক সমস্যা হয়েছে। আবার চেষ্টা করো।'
@@ -279,6 +314,30 @@ export function BtebResultFinderTab({
       setSearching(false);
     }
   };
+
+  // Auto-run strict validated ?roll=874009 or ?rolls=874009,654321 deep-link on mount
+  useEffect(() => {
+    if (deepLinkTriggeredRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const deepRoll = parseDeepLinkRoll(params.get('roll'));
+    if (deepRoll) {
+      deepLinkTriggeredRef.current = true;
+      setSubMode('single');
+      setAutoDetect(true);
+      setRollInput(deepRoll);
+      void executeRollLookup(deepRoll, true);
+      return;
+    }
+    const deepRolls = parseDeepLinkSquadRolls(params.get('rolls'));
+    if (deepRolls.length > 0) {
+      deepLinkTriggeredRef.current = true;
+      setSubMode('batch');
+      setAutoDetect(true);
+      setBatchInput(deepRolls.join(', '));
+      void executeBatchLookup([...deepRolls]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleLookup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1251,17 +1310,41 @@ export function BtebResultFinderTab({
                       {lang === 'bn' ? 'স্কোয়াড কার্ড PNG' : 'Export Squad PNG'}
                     </span>
                   </button>
-                  {canShareFiles && (
-                    <button
-                      type="button"
-                      disabled={exporting}
-                      onClick={() => void handleExportSquadCard(true)}
-                      aria-label="Share Squad Card"
-                      className="min-h-[40px] px-2.5 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-stone-50 dark:bg-[#191e2a] text-zinc-700 dark:text-zinc-200 inline-flex items-center justify-center cursor-pointer"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    data-testid="share-squad-link-btn"
+                    onClick={async () => {
+                      const origin =
+                        typeof window !== 'undefined'
+                          ? window.location.origin
+                          : '';
+                      const rolls = batchOutcome.results.map((r) => r.roll);
+                      const url = buildSquadDeepLinkUrl(origin, rolls);
+                      const res = await shareLinkOrCopy({
+                        title: `BTEB Squad Results (${rolls.length} rolls)`,
+                        text:
+                          lang === 'bn'
+                            ? `আমাদের ${rolls.length} বন্ধুর বিটিইবি রেজাল্ট একসাথে দেখো:`
+                            : `Compare our ${rolls.length}-friend BTEB Squad results live:`,
+                        url,
+                      });
+                      if (res === 'shared' || res === 'copied') {
+                        onCardExported(
+                          res === 'shared'
+                            ? lang === 'bn'
+                              ? 'স্কোয়াড রেজাল্ট লিংক শেয়ার হয়েছে!'
+                              : 'Squad Result link shared!'
+                            : lang === 'bn'
+                              ? 'স্কোয়াড রেজাল্ট লিংক কপি হয়েছে!'
+                              : 'Squad Result link copied!',
+                        );
+                      }
+                    }}
+                    className="min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-white/[0.1] bg-stone-50 dark:bg-[#191e2a] hover:border-emerald-500/40 text-zinc-700 dark:text-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'শেয়ার লিংক' : 'Share Link'}</span>
+                  </button>
                 </div>
               </div>
 
@@ -1395,6 +1478,35 @@ export function BtebResultFinderTab({
                   ))}
                 </div>
               )}
+
+            {offlineCachedAt !== null && !manualMode && (
+              <div
+                data-testid="bteb-offline-cache-badge"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] dark:bg-emerald-500/[0.08] px-3 py-2 text-xs"
+              >
+                <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-medium">
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {lang === 'bn'
+                      ? 'অফলাইন ভল্ট থেকে তাৎক্ষণিক দেখানো হচ্ছে'
+                      : 'Cached offline · Instant 0ms snapshot'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  disabled={searching}
+                  onClick={() => void executeRollLookup(queriedRoll, true)}
+                  className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3 h-3 ${searching ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {lang === 'bn' ? 'রিফ্রেশ করতে ট্যাপ করো' : 'Tap to refresh'}
+                  </span>
+                </button>
+              </div>
+            )}
 
             <div
               data-testid="bteb-result-card-preview"
@@ -1652,15 +1764,61 @@ export function BtebResultFinderTab({
                   </span>
                 </button>
 
+                {!activeCardData.isManual && (
+                  <button
+                    type="button"
+                    data-testid="share-roll-link-btn"
+                    onClick={async () => {
+                      const origin =
+                        typeof window !== 'undefined'
+                          ? window.location.origin
+                          : '';
+                      const url = buildRollDeepLinkUrl(
+                        origin,
+                        activeCardData.roll,
+                      );
+                      const statusSummary =
+                        activeCardData.status === 'PASSED' &&
+                        activeCardData.gpa !== null
+                          ? `GPA ${activeCardData.gpa.toFixed(2)}`
+                          : activeCardData.status;
+                      const res = await shareLinkOrCopy({
+                        title: `BTEB Result — Roll ${activeCardData.roll} (${statusSummary})`,
+                        text:
+                          lang === 'bn'
+                            ? `রোল ${activeCardData.roll}-এর বিটিইবি রেজাল্ট দেখো (${statusSummary}):`
+                            : `Check BTEB Result for Roll ${activeCardData.roll} (${statusSummary}):`,
+                        url,
+                      });
+                      if (res === 'shared' || res === 'copied') {
+                        onCardExported(
+                          res === 'shared'
+                            ? lang === 'bn'
+                              ? 'রেজাল্ট লিংক শেয়ার হয়েছে!'
+                              : 'Result deep-link shared!'
+                            : lang === 'bn'
+                              ? 'রেজাল্ট লিংক কপি হয়েছে!'
+                              : 'Result deep-link copied!',
+                        );
+                      }
+                    }}
+                    className="min-h-[44px] px-4 rounded-xl border border-white/[0.12] bg-[#191e2a] hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Share2 className="w-4 h-4" />
+                    <span>{lang === 'bn' ? 'শেয়ার লিংক' : 'Share Link'}</span>
+                  </button>
+                )}
+
                 {canShareFiles && (
                   <button
                     type="button"
                     disabled={exporting}
                     onClick={() => handleExportResultCard(true)}
-                    className="min-h-[44px] px-4 rounded-xl border border-white/[0.12] bg-[#191e2a] hover:bg-zinc-800 text-zinc-100 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    aria-label={lang === 'bn' ? 'কার্ড ছবি শেয়ার' : 'Share PNG Image'}
+                    className="min-h-[44px] px-3.5 rounded-xl border border-white/[0.12] bg-[#191e2a] hover:bg-zinc-800 text-zinc-100 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
                   >
-                    <Share2 className="w-4 h-4" />
-                    <span>{lang === 'bn' ? 'শেয়ার' : 'Share'}</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'PNG শেয়ার' : 'Share PNG'}</span>
                   </button>
                 )}
               </div>

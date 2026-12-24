@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { BookOpen, Check, Copy, Search } from 'lucide-react';
+import { Suspense, lazy, useMemo, useState } from 'react';
+import { BookOpen, Check, Copy, Layers, Search } from 'lucide-react';
 import {
   BOOKLIST_DEPARTMENTS,
   filterBtebBooklist,
@@ -11,6 +11,10 @@ import {
 } from '../../shared/btebToolkit';
 import type { UiLanguage } from '../../shared/i18n';
 
+const LazyBtebTechnologiesDirectory = lazy(
+  () => import('./BtebTechnologiesDirectory'),
+);
+
 interface BtebBooklistTabProps {
   lang: UiLanguage;
 }
@@ -18,6 +22,7 @@ interface BtebBooklistTabProps {
 const SEMESTERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 
 export function BtebBooklistTab({ lang }: BtebBooklistTabProps) {
+  const [subView, setSubView] = useState<'booklist' | 'technologies'>('booklist');
   const [department, setDepartment] = useState<BooklistDeptId | 'all'>('cst');
   const [semester, setSemester] = useState<
     1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 'all'
@@ -48,21 +53,79 @@ export function BtebBooklistTab({ lang }: BtebBooklistTabProps) {
       data-testid="toolkit-booklist-panel"
       className="rounded-2xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/95 dark:bg-[#12161f] p-4 sm:p-5 space-y-4"
     >
-      <div className="space-y-1">
-        <h2 className="font-display text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
-          <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div className="space-y-1">
+          <h2 className="font-display text-base sm:text-lg font-bold text-zinc-900 dark:text-zinc-50 flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span>
+              {lang === 'bn'
+                ? 'বিটিইবি প্রবিধান ২০২২ বুকলিস্ট ও টেকনোলজি কোড'
+                : 'BTEB Probidhan 2022 Booklist & Technology Codes'}
+            </span>
+          </h2>
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
             {lang === 'bn'
-              ? 'বিটিইবি প্রবিধান ২০২২ বুকলিস্ট ও সাবজেক্ট কোড ডিরেক্টরি'
-              : 'BTEB Probidhan 2022 Booklist & Subject Code Directory'}
-          </span>
-        </h2>
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          {lang === 'bn'
-            ? '৮টি ডিপার্টমেন্ট ও ১ম–৮ম সেমিস্টারের সাবজেক্ট কোড, ক্রেডিট ও ধরন (Theory/Practical) তাৎক্ষণিক খুঁজো ও কপি করো।'
-            : 'Filter by Department & Semester or search any 5-digit BTEB subject code or title with 1-tap copy.'}
-        </p>
+              ? '৮টি মূল ডিপার্টমেন্টের বুকলিস্ট অথবা ৪১টি (২০২২) + ৩৩টি (২০১৬) অফিসিয়াল টেকনোলজি কোড খুঁজো।'
+              : 'Browse 8 core department booklists or search all 41 Probidhan-2022 & 33 Probidhan-2016 technology codes.'}
+          </p>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Booklist Subview"
+          className="inline-flex rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] p-1 shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subView === 'booklist'}
+            data-testid="booklist-subtab-subjects"
+            onClick={() => setSubView('booklist')}
+            className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              subView === 'booklist'
+                ? 'bg-emerald-600 text-white'
+                : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>{lang === 'bn' ? 'সাবজেক্ট বুকলিস্ট' : 'Subject Booklist'}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={subView === 'technologies'}
+            data-testid="booklist-subtab-technologies"
+            onClick={() => setSubView('technologies')}
+            className={`min-h-[38px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              subView === 'technologies'
+                ? 'bg-emerald-600 text-white'
+                : 'text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>
+              {lang === 'bn'
+                ? 'সব টেকনোলজি (৪১/৩৩)'
+                : 'All Technologies (41 / 33)'}
+            </span>
+          </button>
+        </div>
       </div>
+
+      {subView === 'technologies' ? (
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
+              {lang === 'bn'
+                ? 'টেকনোলজি ডিরেক্টরি লোড হচ্ছে...'
+                : 'Loading BTEB Technologies Directory…'}
+            </div>
+          }
+        >
+          <LazyBtebTechnologiesDirectory lang={lang} />
+        </Suspense>
+      ) : (
+        <>
 
       {/* Instant Search + Semester Selector */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
@@ -229,6 +292,8 @@ export function BtebBooklistTab({ lang }: BtebBooklistTabProps) {
             );
           })}
         </div>
+      )}
+        </>
       )}
     </section>
   );

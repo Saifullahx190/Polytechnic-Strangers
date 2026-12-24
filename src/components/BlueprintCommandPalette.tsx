@@ -21,6 +21,7 @@ import {
   Trophy,
   HeartHandshake,
   Headphones,
+  Building2,
 } from 'lucide-react';
 import type { UiLanguage } from '../shared/i18n';
 import {
@@ -30,6 +31,10 @@ import {
   type CommandActionId,
   type CommandCategory,
 } from '../shared/blueprintOs';
+import {
+  searchPolytechnicSeoPages,
+  type PolytechnicSeoPage,
+} from '../shared/programmaticSeo';
 
 interface BlueprintCommandPaletteProps {
   open: boolean;
@@ -38,7 +43,12 @@ interface BlueprintCommandPaletteProps {
   inActiveChat: boolean;
   onClose: () => void;
   onExecute: (actionId: CommandActionId) => void;
+  onNavigatePath?: (path: string) => void;
 }
+
+type PaletteEntry =
+  | { kind: 'command'; item: BlueprintCommandItem }
+  | { kind: 'institute'; page: PolytechnicSeoPage };
 
 const CATEGORY_LABELS: Record<CommandCategory, { en: string; bn: string }> = {
   connect: { en: 'Connect & Campus', bn: 'কানেক্ট ও ক্যাম্পাস' },
@@ -94,6 +104,7 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
   inActiveChat,
   onClose,
   onExecute,
+  onNavigatePath,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -101,10 +112,32 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  const filtered = useMemo(
+  const filteredCommands = useMemo(
     () => filterBlueprintCommands(BLUEPRINT_COMMANDS, query),
     [query],
   );
+
+  const matchedInstitutes = useMemo(
+    () => (onNavigatePath ? searchPolytechnicSeoPages(query, 6) : []),
+    [query, onNavigatePath],
+  );
+
+  const entries = useMemo<PaletteEntry[]>(() => {
+    const trimmed = query.trim();
+    const isCodeLike = /^\d{2,5}$/.test(trimmed);
+    const instEntries: PaletteEntry[] = matchedInstitutes.map((page) => ({
+      kind: 'institute',
+      page,
+    }));
+    const cmdEntries: PaletteEntry[] = filteredCommands.map((item) => ({
+      kind: 'command',
+      item,
+    }));
+    // Prioritize 5-digit BTEB institute code matches when the user types digits
+    return isCodeLike
+      ? [...instEntries, ...cmdEntries]
+      : [...cmdEntries, ...instEntries];
+  }, [filteredCommands, matchedInstitutes, query]);
 
   // Reset query/selection, lock body scroll cleanly, and restore previous focus on close
   useEffect(() => {
@@ -131,13 +164,13 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
     };
   }, [open]);
 
-  // Keep activeIndex in bounds whenever filtered list changes
+  // Keep activeIndex in bounds whenever entries change
   useEffect(() => {
     setActiveIndex((prev) => {
-      if (filtered.length === 0) return 0;
-      return Math.min(prev, filtered.length - 1);
+      if (entries.length === 0) return 0;
+      return Math.min(prev, entries.length - 1);
     });
-  }, [filtered.length]);
+  }, [entries.length]);
 
   // Keep selected option scrolled into view on keyboard nav
   useEffect(() => {
@@ -150,9 +183,13 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
 
   if (!open) return null;
 
-  const handleSelect = (item: BlueprintCommandItem) => {
+  const handleSelectEntry = (entry: PaletteEntry) => {
     onClose();
-    onExecute(item.id);
+    if (entry.kind === 'command') {
+      onExecute(entry.item.id);
+    } else if (onNavigatePath) {
+      onNavigatePath(entry.page.path);
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -164,21 +201,21 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (filtered.length > 0) {
-        setActiveIndex((prev) => (prev + 1) % filtered.length);
+      if (entries.length > 0) {
+        setActiveIndex((prev) => (prev + 1) % entries.length);
       }
       return;
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (filtered.length > 0) {
-        setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+      if (entries.length > 0) {
+        setActiveIndex((prev) => (prev - 1 + entries.length) % entries.length);
       }
       return;
     }
-    if (e.key === 'Enter' && filtered[activeIndex]) {
+    if (e.key === 'Enter' && entries[activeIndex]) {
       e.preventDefault();
-      handleSelect(filtered[activeIndex]);
+      handleSelectEntry(entries[activeIndex]);
     }
   };
 
@@ -208,8 +245,8 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
             onKeyDown={handleKeyDown}
             placeholder={
               lang === 'bn'
-                ? 'সার্চ করুন: ডুয়েট, কোডপ্যাড, লজিক ল্যাব, রেজাল্ট, টং...'
-                : 'Jump to Adda, DUET Study, Codepad, Logic Lab, BTEB Result...'
+                ? 'সার্চ: ডুয়েট, কোডপ্যাড, রেজাল্ট, বা ৫-ডিজিট কোড (50117, 64024)...'
+                : 'Search commands, Polytechnics, or 5-digit BTEB code (50117, 64024)...'
             }
             className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none py-1.5"
             aria-autocomplete="list"
@@ -232,23 +269,92 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
           role="listbox"
           className="max-h-[58vh] overflow-y-auto p-2 space-y-1"
         >
-          {filtered.length === 0 ? (
+          {entries.length === 0 ? (
             <div className="py-10 px-4 text-center">
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
                 {lang === 'bn'
-                  ? `"${query}" এর জন্য কোনো কমান্ড পাওয়া যায়নি`
-                  : `No matching commands for "${query}"`}
+                  ? `"${query}" এর জন্য কোনো কমান্ড বা পলিটেকনিক পাওয়া যায়নি`
+                  : `No matching commands or institutes for "${query}"`}
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {lang === 'bn'
-                  ? 'লিখুন: Adda, DUET, Map, Tong, Codepad, Logic, CGPA, Bangla'
-                  : 'Try: Adda, DUET, Map, Tong, Codepad, Logic, Result, CGPA, Bangla'}
+                  ? 'লিখুন: 50117, 64024, Dhaka, Adda, DUET, Codepad, Result, CGPA'
+                  : 'Try: 50117, 64024, Dhaka, Adda, DUET, Codepad, Logic, Result, CGPA'}
               </p>
             </div>
           ) : (
-            filtered.map((item, idx) => {
+            entries.map((entry, idx) => {
               const isSelected = idx === activeIndex;
-              const prevCategory = idx > 0 ? filtered[idx - 1].category : null;
+              const prevEntry = idx > 0 ? entries[idx - 1] : null;
+
+              if (entry.kind === 'institute') {
+                const showInstituteHeader = prevEntry?.kind !== 'institute';
+                const { page } = entry;
+                return (
+                  <React.Fragment key={`inst-${page.slug}`}>
+                    {showInstituteHeader && (
+                      <div className="px-2.5 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        {lang === 'bn'
+                          ? 'পলিটেকনিক ইনস্টিটিউট ও কোড'
+                          : 'Polytechnic Institutes & BTEB Codes'}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      data-cmd-index={idx}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={() => handleSelectEntry(entry)}
+                      className={`w-full min-h-[48px] flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'bg-emerald-500/12 dark:bg-emerald-500/15 text-slate-950 dark:text-white border border-emerald-500/35'
+                          : 'border border-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                            isSelected
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : 'bg-slate-100 dark:bg-[#191e2a] text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-white/[0.08]'
+                          }`}
+                        >
+                          <Building2 className="w-4 h-4 shrink-0" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            {page.btebCode && (
+                              <span className="shrink-0 font-mono text-[11px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 tabular-nums">
+                                {page.btebCode}
+                              </span>
+                            )}
+                            <span className="text-sm font-semibold truncate">
+                              {page.name}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {lang === 'bn'
+                              ? `${page.typeLabelBn} · ${page.divisionBn}`
+                              : `${page.typeLabelEn} · ${page.division}`}
+                          </p>
+                        </div>
+                      </div>
+
+                      {isSelected && (
+                        <CornerDownLeft
+                          className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  </React.Fragment>
+                );
+              }
+
+              const { item } = entry;
+              const prevCategory =
+                prevEntry?.kind === 'command' ? prevEntry.item.category : null;
               const showGroupHeader = !query.trim() && item.category !== prevCategory;
 
               return (
@@ -266,7 +372,7 @@ export const BlueprintCommandPalette: React.FC<BlueprintCommandPaletteProps> = (
                     aria-selected={isSelected}
                     data-cmd-index={idx}
                     onMouseEnter={() => setActiveIndex(idx)}
-                    onClick={() => handleSelect(item)}
+                    onClick={() => handleSelectEntry(entry)}
                     className={`w-full min-h-[48px] flex items-center justify-between gap-3 px-3 py-2 rounded-xl text-left transition-colors cursor-pointer ${
                       isSelected
                         ? 'bg-emerald-500/12 dark:bg-emerald-500/15 text-slate-950 dark:text-white border border-emerald-500/35'

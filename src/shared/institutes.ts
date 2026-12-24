@@ -11,7 +11,65 @@ export interface InstituteDirectoryItem {
   name: string;
   division: string;
   type: InstituteType;
+  btebCode?: string;
 }
+
+/**
+ * Official 5-digit BTEB Institute Codes for all 50 Government Polytechnic Institutes
+ * across Bangladesh's 8 divisions.
+ */
+export const GOVT_POLYTECHNIC_BTEB_CODES: Readonly<Record<string, string>> = {
+  'Dhaka Polytechnic Institute': '50117',
+  'Dhaka Mohila Polytechnic Institute': '50116',
+  'Bangladesh Institute of Glass and Ceramics': '50118',
+  'Graphic Arts Institute': '50119',
+  'Faridpur Polytechnic Institute': '53057',
+  'Tangail Polytechnic Institute': '54049',
+  'Narsingdi Polytechnic Institute': '52041',
+  'Shariatpur Polytechnic Institute': '48024',
+  'Munshiganj Polytechnic Institute': '51053',
+  'Kishoreganj Polytechnic Institute': '56051',
+  'Gopalganj Polytechnic Institute': '46042',
+  'Mymensingh Polytechnic Institute': '57067',
+  'Sherpur Polytechnic Institute': '58040',
+  'Chattogram Polytechnic Institute': '70048',
+  'Chattogram Mohila Polytechnic Institute': '70055',
+  'Bangladesh Sweden Polytechnic Institute': '72007',
+  "Cox's Bazar Polytechnic Institute": '74009',
+  'Cumilla Polytechnic Institute': '65054',
+  'Bangladesh Survey Institute (Cumilla)': '65055',
+  'Feni Polytechnic Institute': '69015',
+  'Feni Computer Institute': '69016',
+  'Lakshmipur Polytechnic Institute': '68029',
+  'Chandpur Polytechnic Institute': '66035',
+  'Brahmanbaria Polytechnic Institute': '64024',
+  'Khulna Polytechnic Institute': '35048',
+  'Khulna Mohila Polytechnic Institute': '35059',
+  'Jashore Polytechnic Institute': '33053',
+  'Kushtia Polytechnic Institute': '27041',
+  'Satkhira Polytechnic Institute': '34053',
+  'Jhenaidah Polytechnic Institute': '30023',
+  'Magura Polytechnic Institute': '31036',
+  'Rajshahi Polytechnic Institute': '23105',
+  'Rajshahi Mohila Polytechnic Institute': '23106',
+  'Rajshahi Govt. Survey Institute': '23107',
+  'Bogura Polytechnic Institute': '20099',
+  'Pabna Polytechnic Institute': '26062',
+  'Naogaon Polytechnic Institute': '21061',
+  'Sirajganj Polytechnic Institute': '25060',
+  'Chapainawabganj Polytechnic Institute': '22040',
+  'Rangpur Polytechnic Institute': '16058',
+  'Dinajpur Polytechnic Institute': '13079',
+  'Kurigram Polytechnic Institute': '17057',
+  'Thakurgaon Polytechnic Institute': '12055',
+  'Barishal Polytechnic Institute': '42045',
+  'Patuakhali Polytechnic Institute': '38050',
+  'Bhola Polytechnic Institute': '41038',
+  'Barguna Polytechnic Institute': '39040',
+  'Sylhet Polytechnic Institute': '61016',
+  'Habiganj Polytechnic Institute': '63022',
+  'Moulvibazar Polytechnic Institute': '62030',
+} as const;
 
 export interface InstituteDivisionGroup {
   division: string;
@@ -223,6 +281,7 @@ export const TYPED_INSTITUTE_DIVISIONS: readonly TypedInstituteDivisionGroup[] =
         name,
         division: spec.division,
         type: 'govt',
+        btebCode: GOVT_POLYTECHNIC_BTEB_CODES[name],
       })),
       ...spec.private.map((name): InstituteDirectoryItem => ({
         name,
@@ -461,8 +520,60 @@ export function findInstituteDivision(institute: string): string | null {
   return DIRECTORY_BY_NAME.get(institute)?.division ?? null;
 }
 
+const DIRECTORY_BY_BTEB_CODE = new Map<string, InstituteDirectoryItem>(
+  ALL_DIRECTORY_ITEMS.filter((item) => Boolean(item.btebCode)).map((item) => [
+    item.btebCode as string,
+    item,
+  ]),
+);
+
+export function findInstituteByBtebCode(
+  rawCode: string,
+): InstituteDirectoryItem | null {
+  const digits = rawCode.trim().replace(/\D/g, '');
+  if (!/^\d{5}$/.test(digits)) return null;
+  return DIRECTORY_BY_BTEB_CODE.get(digits) ?? null;
+}
+
+export function getInstituteBtebCode(instituteName: string): string | undefined {
+  return DIRECTORY_BY_NAME.get(instituteName)?.btebCode;
+}
+
+export function searchInstitutesByCodeOrName(
+  rawQuery: string,
+  limit = 10,
+): readonly InstituteDirectoryItem[] {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return [];
+  const exactCode = DIRECTORY_BY_BTEB_CODE.get(q);
+  if (exactCode) return [exactCode];
+  const scored: Array<{ item: InstituteDirectoryItem; score: number }> = [];
+  for (const item of ALL_DIRECTORY_ITEMS) {
+    let score = 0;
+    if (item.btebCode) {
+      if (item.btebCode === q) score = 100;
+      else if (item.btebCode.startsWith(q)) score = 85;
+      else if (item.btebCode.includes(q)) score = 60;
+    }
+    const lowerName = item.name.toLowerCase();
+    if (lowerName === q) score = Math.max(score, 95);
+    else if (lowerName.startsWith(q)) score = Math.max(score, 75);
+    else if (lowerName.includes(q)) score = Math.max(score, 50);
+    else if (item.division.toLowerCase().includes(q)) score = Math.max(score, 25);
+
+    if (score > 0) {
+      scored.push({ item, score });
+    }
+  }
+  scored.sort(
+    (a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name),
+  );
+  return scored.slice(0, Math.max(1, limit)).map((s) => s.item);
+}
+
 /**
  * Pure filter helper for the searchable `All | Govt | Private` InstituteSelector.
+ * Supports searching by institute name, division, sector, or 5-digit BTEB code.
  */
 export function filterInstitutesByQueryAndType(params: {
   query: string;
@@ -499,8 +610,10 @@ export function filterInstitutesByQueryAndType(params: {
       ? matchesTypeKeyword
       : divisionMatches
         ? byType
-        : byType.filter((entry) =>
-            entry.name.toLowerCase().includes(normalizedQuery),
+        : byType.filter(
+            (entry) =>
+              entry.name.toLowerCase().includes(normalizedQuery) ||
+              Boolean(entry.btebCode && entry.btebCode.includes(normalizedQuery)),
           );
 
     return {

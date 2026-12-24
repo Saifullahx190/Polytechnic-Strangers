@@ -33,8 +33,11 @@ import {
   type ExamShiftId,
 } from '../../shared/btebAcademicTools';
 import { SEMESTER_NUMBERS } from '../../shared/btebToolkit';
+import { buildExamRoutineDeepLinkUrl } from '../../shared/btebDeepLinks';
+import { generateExamRoutineIcs } from '../../shared/icsCalendar';
 import type { UiLanguage } from '../../shared/i18n';
 import { localVault } from '../../utils/localVault';
+import { shareLinkOrCopy } from '../../utils/webShare';
 
 interface BtebNoticesTabProps {
   lang: UiLanguage;
@@ -220,9 +223,6 @@ export function BtebNoticesTab({ lang }: BtebNoticesTabProps) {
     }
   };
 
-  const canShareFiles =
-    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-
   const examRoutines = notices.filter((n) => n.category === 'exam_routine');
   const generalNotices = notices.filter((n) => n.category !== 'exam_routine');
 
@@ -253,30 +253,96 @@ export function BtebNoticesTab({ lang }: BtebNoticesTabProps) {
             </p>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={routine.entries.length === 0}
+              onClick={() => {
+                const deptMeta = BOOKLIST_DEPARTMENTS.find(
+                  (d) => d.id === routine.department,
+                );
+                const result = generateExamRoutineIcs(routine, {
+                  departmentLabel: deptMeta?.shortLabel ?? routine.department.toUpperCase(),
+                });
+                if (result.eventCount === 0) {
+                  setExportFeedback(
+                    lang === 'bn'
+                      ? 'ক্যালেন্ডারে যোগ করতে অন্তত একটি বিষয়ে পরীক্ষার তারিখ সেট করো।'
+                      : 'Set an exam date on at least one subject before exporting to calendar.',
+                  );
+                  return;
+                }
+                const blob = new Blob([result.icsContent], {
+                  type: 'text/calendar;charset=utf-8',
+                });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = result.filename;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                setExportFeedback(
+                  lang === 'bn'
+                    ? `${result.eventCount}টি পরীক্ষার রিমাইন্ডারসহ (.ics) ফাইল ডাউনলোড হয়েছে!`
+                    : `Downloaded ${result.eventCount} exam${result.eventCount === 1 ? '' : 's'} (.ics) with 1-day reminders!`,
+                );
+              }}
+              data-testid="export-routine-ics-btn"
+              className="min-h-[40px] px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 whitespace-nowrap"
+            >
+              <CalendarPlus className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'bn'
+                  ? 'ফোন ক্যালেন্ডারে যোগ (.ics)'
+                  : 'Add to Phone Calendar (.ics)'}
+              </span>
+            </button>
             <button
               type="button"
               disabled={routine.entries.length === 0 || exportingCard}
               onClick={() => void handleExportRoutineCard(false)}
               data-testid="export-custom-routine-btn"
-              className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+              className="min-h-[40px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span>
-                {lang === 'bn' ? 'রুটিন PNG সেভ' : 'Export Routine PNG'}
+                {lang === 'bn' ? 'রুটিন PNG সেভ' : 'Export PNG'}
               </span>
             </button>
-            {canShareFiles && (
-              <button
-                type="button"
-                disabled={routine.entries.length === 0 || exportingCard}
-                onClick={() => void handleExportRoutineCard(true)}
-                aria-label={lang === 'bn' ? 'রুটিন শেয়ার করো' : 'Share Routine Card'}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/40 cursor-pointer disabled:opacity-40"
-              >
-                <Share2 className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="share-routine-link-btn"
+              onClick={async () => {
+                const origin =
+                  typeof window !== 'undefined' ? window.location.origin : '';
+                const url = buildExamRoutineDeepLinkUrl(origin);
+                const res = await shareLinkOrCopy({
+                  title: routine.title || 'BTEB Custom Exam Routine',
+                  text:
+                    lang === 'bn'
+                      ? 'পলিটেকনিক স্ট্রেঞ্জার্স-এ নিজের বিটিইবি পরীক্ষার রুটিন বানাও ও ফোন ক্যালেন্ডারে সেভ করো:'
+                      : 'Build your BTEB Custom Exam Routine & export to phone calendar (.ics):',
+                  url,
+                });
+                if (res === 'shared' || res === 'copied') {
+                  setExportFeedback(
+                    res === 'shared'
+                      ? lang === 'bn'
+                        ? 'রুটিন লিংক শেয়ার হয়েছে!'
+                        : 'Exam Routine link shared!'
+                      : lang === 'bn'
+                        ? 'রুটিন লিংক কপি হয়েছে!'
+                        : 'Exam Routine link copied!',
+                  );
+                }
+              }}
+              className="min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/40 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>{lang === 'bn' ? 'শেয়ার লিংক' : 'Share Link'}</span>
+            </button>
           </div>
         </div>
 

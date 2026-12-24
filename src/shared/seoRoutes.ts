@@ -612,19 +612,24 @@ function buildBreadcrumbListNode(
 
 function buildPolytechnicRouteDef(page: PolytechnicSeoPage): SeoRouteDefinition {
   const sectorWord = page.type === 'govt' ? 'Government' : 'Private';
+  const codeTag = page.btebCode ? ` (${page.btebCode})` : '';
+  const codeDesc = page.btebCode ? ` · BTEB Code ${page.btebCode}` : '';
+  const codeKeywords = page.btebCode
+    ? `, ${page.btebCode}, ${page.btebCode} result, ${page.btebCode} polytechnic result, BTEB code ${page.btebCode}`
+    : '';
   return {
     path: page.path,
-    title: `${page.name} — BTEB Results, Campus Chat & CGPA | Polytechnic Strangers`,
-    description: `${page.name} (${page.division}, ${sectorWord} Polytechnic): check BTEB Diploma results & pass rate, connect with campus peers anonymously, calculate Probidhan 2022 CGPA & browse booklists.`,
-    keywords: `${page.name}, ${page.name} BTEB Result, ${page.division} Polytechnic, Bangladesh Polytechnic Chat, BTEB Probidhan 2022, ${page.typeLabelBn}`,
-    ogTitle: `${page.name} — BTEB Results & Anonymous Campus Hub`,
-    ogDescription: `Browse ${page.name} BTEB institute pass rates, chat anonymously with campus peers, and use Probidhan 2022 CGPA & Booklist tools.`,
+    title: `${page.name}${codeTag} — BTEB Results, Campus Chat & CGPA | Polytechnic Strangers`,
+    description: `${page.name} (${page.division}, ${sectorWord} Polytechnic${codeDesc}): check BTEB Diploma results & pass rate, connect with campus peers anonymously, calculate Probidhan 2022 CGPA & browse booklists.`,
+    keywords: `${page.name}, ${page.name} BTEB Result${codeKeywords}, ${page.division} Polytechnic, Bangladesh Polytechnic Chat, BTEB Probidhan 2022, ${page.typeLabelBn}`,
+    ogTitle: `${page.name}${codeTag} — BTEB Results & Anonymous Campus Hub`,
+    ogDescription: `Browse ${page.name}${codeTag} BTEB institute pass rates, chat anonymously with campus peers, and use Probidhan 2022 CGPA & Booklist tools.`,
     priority: '0.80',
     changefreq: 'weekly',
     appCategory: 'EducationalApplication',
-    headingEn: `${page.name} (${page.typeLabelEn})`,
-    headingBn: `${page.name} — ${page.divisionBn} (${page.typeLabelBn})`,
-    overviewBn: `${page.divisionBn}-এর ${page.typeLabelBn} ${page.name}-এর শিক্ষার্থীদের জন্য বিটিইবি ইনস্টিটিউট রেজাল্ট, সিজিপিএ ক্যালকুলেটর, বুকলিস্ট এবং সাইনআপ-মুক্ত ক্যাম্পাস চ্যাট।`,
+    headingEn: `${page.name}${codeTag} (${page.typeLabelEn})`,
+    headingBn: `${page.name}${codeTag} — ${page.divisionBn} (${page.typeLabelBn})`,
+    overviewBn: `${page.divisionBn}-এর ${page.typeLabelBn} ${page.name}${codeTag}-এর শিক্ষার্থীদের জন্য বিটিইবি ইনস্টিটিউট রেজাল্ট, সিজিপিএ ক্যালকুলেটর, বুকলিস্ট এবং সাইনআপ-মুক্ত ক্যাম্পাস চ্যাট।`,
     faqs: page.faqs.map((f) => ({
       question: f.questionEn,
       answer: f.answerEn,
@@ -793,6 +798,19 @@ export function resolveSeoRouteMeta(
       const orgNode: Record<string, unknown> = {
         '@type': 'EducationalOrganization',
         name: page.name,
+        ...(page.btebCode
+          ? {
+              alternateName: [
+                `${page.name} (${page.btebCode})`,
+                `BTEB Institute ${page.btebCode}`,
+              ],
+              identifier: {
+                '@type': 'PropertyValue',
+                propertyID: 'BTEB Institute Code',
+                value: page.btebCode,
+              },
+            }
+          : {}),
         url: canonicalUrl,
         description: route.description,
         address: {
@@ -832,7 +850,9 @@ export function resolveSeoRouteMeta(
         fallbackLinks: [
           {
             label: `Check ${page.name} Results`,
-            href: `/institute-results?q=${encodeURIComponent(page.name)}`,
+            href: page.btebCode
+              ? `/institute-results?code=${encodeURIComponent(page.btebCode)}`
+              : `/institute-results?q=${encodeURIComponent(page.name)}`,
           },
           { label: 'BTEB Result Finder', href: '/bteb-result' },
           { label: 'BTEB CGPA Calculator', href: '/cgpa-calculator' },

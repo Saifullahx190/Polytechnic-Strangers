@@ -191,6 +191,16 @@ export function PolytechnicLandingScreen({
               <MapPin className="w-3.5 h-3.5 text-emerald-500" aria-hidden="true" />
               <span>{lang === 'bn' ? page.divisionBn : page.division}</span>
             </span>
+
+            {page.btebCode && (
+              <span
+                data-testid="poly-bteb-code-badge"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-stone-50 dark:bg-[#0b0e14] font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400 tabular-nums"
+              >
+                <span>{lang === 'bn' ? 'বিটিইবি কোড' : 'BTEB Code'}</span>
+                <span>{page.btebCode}</span>
+              </span>
+            )}
           </div>
 
           <div className="space-y-2">
@@ -209,7 +219,7 @@ export function PolytechnicLandingScreen({
             <button
               type="button"
               data-testid="poly-check-results-btn"
-              onClick={() => onCheckInstituteResults(page.name)}
+              onClick={() => onCheckInstituteResults(page.btebCode ?? page.name)}
               className="flex-1 min-h-[48px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <FileSearch className="w-4 h-4 shrink-0" aria-hidden="true" />
