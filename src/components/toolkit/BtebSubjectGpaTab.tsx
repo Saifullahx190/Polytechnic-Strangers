@@ -281,6 +281,50 @@ export function BtebSubjectGpaTab({
             </button>
           </div>
 
+          {/* Friendly Empty State & Quick Guide when marks are cleared */}
+          {summary.status === 'EMPTY' && (
+            <div
+              data-testid="gpa-empty-quick-guide"
+              className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.05] dark:bg-[#0b0e14] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="space-y-0.5 text-xs">
+                <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                  {lang === 'bn'
+                    ? 'নম্বর বা গ্রেড বসিয়ে সেমিস্টার জিপিএ দেখো'
+                    : 'Enter subject marks or grades to see your Semester GPA'}
+                </p>
+                <p className="text-zinc-600 dark:text-zinc-400">
+                  {lang === 'bn'
+                    ? 'কোনো বিষয়ে ৪০% এর কম পেলে সেটি অটো রেফার্ড হিসেবে দেখাবে।'
+                    : 'Any subject below 40% is flagged as Referred automatically. Try a sample first if you want!'}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="gpa-try-sample-btn"
+                onClick={() => {
+                  const preset = buildSubjectRowsFromBooklist(
+                    department,
+                    semester,
+                    'marks',
+                  );
+                  const demoMarks = ['82', '76', '71', '68', '85', '74'];
+                  setGlobalMode('marks');
+                  setRows(
+                    preset.map((row, idx) => ({
+                      ...row,
+                      marksInput: demoMarks[idx % demoMarks.length],
+                    })),
+                  );
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'স্যাম্পল দেখো' : 'Try Sample'}</span>
+              </button>
+            </div>
+          )}
+
           {/* Subject Rows */}
           <div className="space-y-2">
             {rows.map((row, idx) => {
@@ -404,16 +448,41 @@ export function BtebSubjectGpaTab({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
-              disabled={rows.length >= MAX_SUBJECT_GPA_ROWS}
-              onClick={handleAddRow}
-              data-testid="gpa-add-subject-btn"
-              className="min-h-[40px] px-3.5 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] hover:border-emerald-500/40 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>{lang === 'bn' ? 'বিষয় যোগ করো' : 'Add Subject'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={rows.length >= MAX_SUBJECT_GPA_ROWS}
+                onClick={handleAddRow}
+                data-testid="gpa-add-subject-btn"
+                className="min-h-[40px] px-3.5 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] hover:border-emerald-500/40 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{lang === 'bn' ? 'বিষয় যোগ করো' : 'Add Subject'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const preset = buildSubjectRowsFromBooklist(
+                    department,
+                    semester,
+                    'marks',
+                  );
+                  const demoMarks = ['82', '76', '71', '68', '85', '74'];
+                  setGlobalMode('marks');
+                  setRows(
+                    preset.map((row, idx) => ({
+                      ...row,
+                      marksInput: demoMarks[idx % demoMarks.length],
+                    })),
+                  );
+                }}
+                className="min-h-[40px] px-3 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] hover:border-emerald-500/40 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                <span>{lang === 'bn' ? 'স্যাম্পল দেখো' : 'Try Sample'}</span>
+              </button>
+            </div>
 
             <button
               type="button"

@@ -6,6 +6,7 @@ import {
   BookmarkCheck,
   Building2,
   CheckCircle2,
+  ClipboardPaste,
   Download,
   ExternalLink,
   FileSearch,
@@ -64,10 +65,13 @@ import {
 } from '../../utils/localVault';
 import { TabSyncClient } from '../../utils/tabSync';
 import { shareLinkOrCopy } from '../../utils/webShare';
+import { sanitizePastedRoll } from '../../shared/btebNavUx';
+import { ResultCardSkeleton } from './ToolkitSkeletons';
 
 interface BtebResultFinderTabProps {
   lang: UiLanguage;
   defaultInstitute: string;
+  requestedSubMode?: { mode: 'single' | 'batch'; nonce: number } | null;
   onCardExported: (message: string) => void;
   onLaunchPassRescue?: (referredCodes: string[]) => void;
 }
@@ -77,11 +81,76 @@ type LookupSubMode = 'single' | 'batch';
 export function BtebResultFinderTab({
   lang,
   defaultInstitute,
+  requestedSubMode,
   onCardExported,
   onLaunchPassRescue,
 }: BtebResultFinderTabProps) {
-  const [subMode, setSubMode] = useState<LookupSubMode>('single');
+  const [subMode, setSubMode] = useState<LookupSubMode>(
+    requestedSubMode?.mode ?? 'single',
+  );
   const [autoDetect, setAutoDetect] = useState(true);
+  const [pasteHint, setPasteHint] = useState<string | null>(null);
+  const rollInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (requestedSubMode) {
+      setSubMode(requestedSubMode.mode);
+      if (requestedSubMode.mode === 'batch') {
+        setManualMode(false);
+      }
+    }
+  }, [requestedSubMode]);
+
+  // Auto-focus 6-digit Roll input on desktop (never pops up mobile virtual keyboard unexpectedly)
+  useEffect(() => {
+    if (subMode !== 'single' || typeof window === 'undefined') return;
+    const isDesktop =
+      window.innerWidth >= 768 &&
+      (!window.matchMedia || !window.matchMedia('(pointer: coarse)').matches);
+    if (isDesktop) {
+      rollInputRef.current?.focus();
+    }
+  }, [subMode]);
+
+  const handlePasteRollFromClipboard = async () => {
+    setPasteHint(null);
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+      setPasteHint(
+        lang === 'bn'
+          ? 'বক্সে ট্যাপ করে পেস্ট করো (ক্লিপবোর্ড অ্যাক্সেস বন্ধ আছে)।'
+          : 'Tap inside the box and paste directly (clipboard permission unavailable).',
+      );
+      rollInputRef.current?.focus();
+      return;
+    }
+    try {
+      const raw = await navigator.clipboard.readText();
+      const cleaned = sanitizePastedRoll(raw);
+      if (!cleaned) {
+        setPasteHint(
+          lang === 'bn'
+            ? 'ক্লিপবোর্ডে কোনো রোল নম্বর পাওয়া যায়নি।'
+            : 'No roll digits found in your clipboard.',
+        );
+        return;
+      }
+      setRollInput(cleaned);
+      setErrorMsg(null);
+      setPasteHint(
+        lang === 'bn'
+          ? `পেস্ট হয়েছে: ${cleaned}`
+          : `Pasted roll: ${cleaned}`,
+      );
+      rollInputRef.current?.focus();
+    } catch {
+      setPasteHint(
+        lang === 'bn'
+          ? 'ব্রাউজার পেস্ট অনুমতি দেয়নি — সরাসরি বক্সে পেস্ট করো।'
+          : 'Clipboard access blocked — press Ctrl+V or long-press inside the box.',
+      );
+      rollInputRef.current?.focus();
+    }
+  };
 
   const [rollInput, setRollInput] = useState('');
   const [exam, setExam] = useState<BtebExam>('Diploma in Engineering');
@@ -789,8 +858,8 @@ export function BtebResultFinderTab({
             <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
               {autoDetect
                 ? lang === 'bn'
-                  ? 'সেমিস্টার বা প্রবিধান বাছাই ছাড়াই <১০ms-এ সব রেজাল্ট দেখাবে।'
-                  : 'Instantly scans every published semester sheet in <10ms.'
+                  ? 'সেমিস্টার বা প্রবিধান বাছাই ছাড়াই মুহূর্তেই সব রেজাল্ট দেখাবে।'
+                  : 'Instant Search across every published semester sheet—no dropdown guessing.'
                 : lang === 'bn'
                   ? 'নির্দিষ্ট পরীক্ষা, সেমিস্টার ও প্রবিধান অনুযায়ী খুঁজছে।'
                   : 'Filtering by specific Exam, Semester & Regulation below.'}
@@ -821,7 +890,7 @@ export function BtebResultFinderTab({
           </button>
         </div>
 
-        {/* On-device IndexedDB Pinned Favorites Bar (Roll & Squad) */}
+        {/* Saved on This Phone Pinned Favorites Bar (Roll & Squad) */}
         {rollOrSquadFavorites.length > 0 && (
           <div
             data-testid="bteb-pinned-favorites-bar"
@@ -831,8 +900,8 @@ export function BtebResultFinderTab({
               <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
               <span>
                 {lang === 'bn'
-                  ? 'পিন করা ফেভারিট (১-ট্যাপে আবার চেক করো)'
-                  : 'Pinned Favorites (1-tap re-check, stored on-device)'}
+                  ? 'পিন করা রোল (এই ফোনেই সেভ)'
+                  : 'Pinned Favorites (Saved on This Phone)'}
               </span>
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -868,8 +937,8 @@ export function BtebResultFinderTab({
               <div className="space-y-1.5" data-testid="bteb-recent-lookups">
                 <p className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
                   {lang === 'bn'
-                    ? 'সাম্প্রতিক সার্চ (অফলাইন ভল্ট)'
-                    : 'Recent checks (offline vault)'}
+                    ? 'সাম্প্রতিক সার্চ (এই ফোনেই সেভ)'
+                    : 'Recent checks (Saved on This Phone)'}
                 </p>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {recentLookups.slice(0, 5).map((item) => (
@@ -895,7 +964,7 @@ export function BtebResultFinderTab({
             )}
 
             <form onSubmit={handleLookup} className="space-y-3.5">
-              {/* 6-Digit Roll Input */}
+              {/* 6-Digit Roll Input with 1-Tap Paste & Clear */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="bteb-roll-input"
@@ -905,21 +974,66 @@ export function BtebResultFinderTab({
                     ? '৬-ডিজিট বোর্ড রোল নম্বর'
                     : '6-Digit Board Roll Number'}
                 </label>
-                <input
-                  id="bteb-roll-input"
-                  data-testid="bteb-roll-input"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  maxLength={6}
-                  value={normalizedRoll}
-                  onChange={(e) => {
-                    setRollInput(normalizeBtebRollInput(e.target.value));
-                    if (errorMsg) setErrorMsg(null);
-                  }}
-                  placeholder="e.g. 654321"
-                  className="w-full min-h-[46px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] px-3.5 font-mono text-base font-semibold tracking-wider tabular-nums text-zinc-900 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-                />
+                <div className="relative flex items-center">
+                  <input
+                    ref={rollInputRef}
+                    id="bteb-roll-input"
+                    data-testid="bteb-roll-input"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={24}
+                    value={normalizedRoll}
+                    onChange={(e) => {
+                      setRollInput(sanitizePastedRoll(e.target.value));
+                      if (errorMsg) setErrorMsg(null);
+                      if (pasteHint) setPasteHint(null);
+                    }}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData('text') ?? '';
+                      if (pasted) {
+                        e.preventDefault();
+                        const cleaned = sanitizePastedRoll(pasted);
+                        setRollInput(cleaned);
+                        if (errorMsg) setErrorMsg(null);
+                      }
+                    }}
+                    placeholder="e.g. 654321"
+                    className="w-full min-h-[48px] rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] pl-3.5 pr-28 font-mono text-base font-semibold tracking-wider tabular-nums text-zinc-900 dark:text-zinc-50 placeholder:text-zinc-400 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
+                  />
+                  <div className="absolute right-1.5 flex items-center gap-1">
+                    {normalizedRoll.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="bteb-roll-clear-btn"
+                        onClick={() => {
+                          setRollInput('');
+                          setErrorMsg(null);
+                          setPasteHint(null);
+                          rollInputRef.current?.focus();
+                        }}
+                        aria-label={lang === 'bn' ? 'রোল মুছে ফেলো' : 'Clear roll number'}
+                        className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-100 hover:bg-zinc-200/60 dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="bteb-roll-paste-btn"
+                      onClick={() => void handlePasteRollFromClipboard()}
+                      className="min-h-[38px] px-2.5 rounded-lg border border-zinc-200 dark:border-white/[0.1] bg-white dark:bg-[#191e2a] hover:border-emerald-500/50 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 cursor-pointer whitespace-nowrap"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                      <span>{lang === 'bn' ? 'পেস্ট' : 'Paste'}</span>
+                    </button>
+                  </div>
+                </div>
+                {pasteHint && (
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                    {pasteHint}
+                  </p>
+                )}
               </div>
 
               {/* Manual Exam/Semester/Regulation filters (shown when Auto-Find is OFF or Manual Card is ON) */}
@@ -1249,9 +1363,12 @@ export function BtebResultFinderTab({
         )}
       </section>
 
-      {/* Right 6 cols: Squad Table OR Single Result Blueprint Card OR Empty State */}
+      {/* Right 6 cols: Squad Table OR Single Result Blueprint Card OR Skeleton OR Empty State */}
       <aside className="lg:col-span-6 space-y-4">
-        {subMode === 'batch' ? (
+        {(subMode === 'batch' && batchSearching) ||
+        (subMode === 'single' && searching) ? (
+          <ResultCardSkeleton />
+        ) : subMode === 'batch' ? (
           batchOutcome ? (
             <div
               data-testid="bteb-batch-results-table"
@@ -1424,7 +1541,7 @@ export function BtebResultFinderTab({
               </div>
             </div>
           ) : (
-            <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-5 space-y-3">
+            <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-5 space-y-3.5">
               <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
                 <Users className="w-4 h-4" />
                 <span>
@@ -1438,6 +1555,22 @@ export function BtebResultFinderTab({
                   ? 'বাম পাশে তোমার গ্রুপের সর্বোচ্চ ১০ জনের রোল বসাও। কে পাস করেছে, কার জিপিএ কত আর কার কোন সাবজেক্ট রেফার্ড (নামসহ) — এক টেবিলে দেখো এবং ৯:১৬ স্কোয়াড কার্ড PNG শেয়ার করো।'
                   : 'Paste up to 10 friend roll numbers on the left to compare GPAs, decoded referred subjects, and institutes side-by-side—then export a 9:16 Squad Result Card PNG.'}
               </p>
+              <button
+                type="button"
+                data-testid="squad-try-sample-btn"
+                onClick={() => {
+                  setBatchInput('654321, 654322, 654323');
+                  setBatchError(null);
+                }}
+                className="min-h-[40px] px-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'bn'
+                    ? 'স্যাম্পল রোল বসিয়ে দেখো'
+                    : 'Try Sample Rolls'}
+                </span>
+              </button>
             </div>
           )
         ) : activeCardData ? (
@@ -2076,8 +2209,8 @@ export function BtebResultFinderTab({
                       </p>
                       <p className="text-[11px] sm:text-xs text-emerald-800/90 dark:text-emerald-300/85">
                         {lang === 'bn'
-                          ? 'তোমার রেফার্ড কোডগুলো অটো-সিলেক্ট করে SM-2 ফ্ল্যাশকার্ড ও ৪০% পাস-মার্ক স্ট্র্যাটেজি খুলে যাবে।'
-                          : 'Pre-loads your referred subjects into SM-2 flashcards, 40% pass-mark strategist & 14-day checklist.'}
+                          ? 'তোমার রেফার্ড কোডগুলো অটো-সিলেক্ট করে স্মার্ট রিভিশন কার্ড ও ৪০% পাস-মার্ক প্ল্যান খুলে যাবে।'
+                          : 'Pre-loads your referred subjects into Smart Revision Cards, 40% pass-mark guide & 14-day checklist.'}
                       </p>
                     </div>
                   </div>
@@ -2181,29 +2314,41 @@ export function BtebResultFinderTab({
             </button>
           </div>
         ) : (
-          <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-5 space-y-3">
+          <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-5 space-y-3.5">
             <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 text-xs font-semibold">
               <CheckCircle2 className="w-4 h-4" />
               <span>
                 {lang === 'bn'
-                  ? 'অটো-ডিটেক্ট ও ইনস্ট্যান্ট কোড ডিকোডার'
-                  : 'Auto-Detect & Instant Subject Code Decoder'}
+                  ? 'মুহূর্তেই রেজাল্ট ও বিষয় কোডের নাম'
+                  : 'Instant Search & Subject Code Decoder'}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 leading-relaxed">
               {lang === 'bn'
-                ? 'বাম পাশে তোমার ৬-ডিজিট রোল দাও—অটো-সার্চ সব প্রকাশিত সেমিস্টার শিট একসাথে স্ক্যান করবে, প্রতিষ্ঠানের পাশের হার দেখাবে এবং রেফার্ড কোড (যেমন 25911) অটোমেটিক বিষয়ের নামে রূপান্তর করবে।'
-                : 'Enter your 6-digit BTEB roll on the left to scan every indexed sheet in <10ms, see your institute pass-rate snapshot, and auto-decode referred codes like 25911 into full subject names.'}
+                ? 'বাম পাশে তোমার ৬-ডিজিট রোল লিখো বা "পেস্ট" বাটনে ট্যাপ করো। সব প্রকাশিত পর্বের রেজাল্ট, ইনস্টিটিউটের পাশের হার এবং রেফার্ড কোডের (যেমন 25911) পূর্ণ নাম একসাথে দেখাবে।'
+                : 'Type your 6-digit roll on the left or tap Paste from Messenger/WhatsApp. Instantly checks every published semester sheet, shows your institute pass rate, and translates referred codes like 25911 into full subject names.'}
             </p>
-            <a
-              href={BTEB_OFFICIAL_RESULT_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>bteb.gov.bd</span>
-            </a>
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => setManualMode(true)}
+                className="min-h-[38px] px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'bn' ? 'স্যাম্পল কার্ড দেখো' : 'Try Sample Card'}
+                </span>
+              </button>
+              <a
+                href={BTEB_OFFICIAL_RESULT_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>bteb.gov.bd</span>
+              </a>
+            </div>
           </div>
         )}
       </aside>

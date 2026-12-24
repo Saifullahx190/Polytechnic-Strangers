@@ -422,7 +422,7 @@ export const TOOL_SEO_GUIDES: Record<
     stepsEn: [
       'Type your 6-digit roll (English or বাংলা digits supported) with Auto-Find enabled.',
       'Review your 1st–8th semester progress timeline, running Probidhan 2022/2016 CGPA, and pending vs. cleared referred tracker.',
-      'Tap "Pin to Favorites" to save your roll on-device in IndexedDB for 1-tap re-checks without creating an account.',
+      'Tap "Pin to Favorites" to save your roll on this phone for 1-tap re-checks without creating an account.',
     ],
     stepsBn: [
       'অটো-ফাইন্ড চালু রেখে ৬-ডিজিটের রোল নম্বর (ইংরেজি বা বাংলা) লিখো।',
@@ -434,9 +434,9 @@ export const TOOL_SEO_GUIDES: Record<
         questionEn: 'Does pinning my roll send personal data to the server?',
         questionBn: 'রোল ফেভারিটে পিন করলে কি কোনো ব্যক্তিগত তথ্য সার্ভারে যায়?',
         answerEn:
-          'Never. Pinned rolls, squads, and institutes stay 100% on your own device inside browser IndexedDB and sync locally across your open tabs.',
+          'Never. Pinned rolls, squads, and institutes stay 100% private and saved on this phone without any account or server tracking.',
         answerBn:
-          'কখনোই না। ফেভারিট রোল বা ইনস্টিটিউট শতভাগ তোমার নিজের ডিভাইসের IndexedDB-তে সংরক্ষিত থাকে।',
+          'কখনোই না। ফেভারিট রোল বা ইনস্টিটিউট ১০০% প্রাইভেটভাবে শুধু তোমার এই ফোনেই সেভ থাকে।',
       },
       {
         questionEn: 'How does the Pending Referred Tracker know if a subject is cleared?',

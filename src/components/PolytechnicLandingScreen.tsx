@@ -286,8 +286,8 @@ export function PolytechnicLandingScreen({
                 icon: HeartHandshake,
                 titleEn: 'Referred Pass Rescue',
                 titleBn: 'রেফার্ড পাস রেসকিউ',
-                descEn: 'SM-2 flashcards, 40% pass-mark strategist & 14-day plan',
-                descBn: 'SM-2 ফ্ল্যাশকার্ড, ৪০% পাস-মার্ক ও ১৪ দিনের প্ল্যান',
+                descEn: 'Smart Revision Cards, 40% pass-mark guide & 14-day plan',
+                descBn: 'স্মার্ট রিভিশন কার্ড, ৪০% পাস-মার্ক ও ১৪ দিনের প্ল্যান',
               },
             ] as const
           ).map((item) => {

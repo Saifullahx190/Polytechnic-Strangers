@@ -104,8 +104,8 @@ export function AddaPassportPill({
                 <ShieldCheck className="w-3 h-3 text-emerald-500 shrink-0" aria-hidden="true" />
                 <span>
                   {lang === 'bn'
-                    ? 'শুধু তোমার ডিভাইসে · কোনো লগইন নেই'
-                    : 'On-device IndexedDB · Zero login'}
+                    ? 'এই ফোনেই সেভ · কোনো লগইন নেই'
+                    : 'Saved on This Phone · Zero login'}
                 </span>
               </p>
             </div>

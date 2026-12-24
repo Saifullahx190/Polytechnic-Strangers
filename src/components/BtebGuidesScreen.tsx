@@ -4,18 +4,19 @@ import {
   ArrowRight,
   BookOpen,
   Clock,
-  GraduationCap,
-  Moon,
-  Sun,
 } from 'lucide-react';
 import {
   BTEB_GUIDES,
   type BtebGuideArticle,
-  type BtebGuideRelatedToolTab,
 } from '../shared/btebGuides';
 import type { UiLanguage } from '../shared/i18n';
-import { resolveSeoRouteMeta } from '../shared/seoRoutes';
+import {
+  resolveSeoRouteMeta,
+  type ToolkitRouteTabId,
+} from '../shared/seoRoutes';
 import type { ThemeMode } from '../hooks/useTheme';
+import { BtebGroupedNavBar } from './BtebGroupedNavBar';
+import { OfflineResilienceBanner } from './OfflineResilienceBanner';
 import { SponsorFooterStrip } from './SponsorFooterStrip';
 
 interface BtebGuidesScreenProps {
@@ -25,7 +26,7 @@ interface BtebGuidesScreenProps {
   lang: UiLanguage;
   onToggleLang: () => void;
   onNavigateGuidePath: (path: string) => void;
-  onOpenToolkitTab: (tab: BtebGuideRelatedToolTab) => void;
+  onOpenToolkitTab: (tab: ToolkitRouteTabId) => void;
   onBackToHome: () => void;
 }
 
@@ -104,84 +105,33 @@ export function BtebGuidesScreen({
       data-testid="bteb-guides-screen"
       className="min-h-dvh flex flex-col bg-stone-50 dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100 transition-colors"
     >
-      {/* Clean Studio Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/95 backdrop-blur-md">
-        <div className="max-w-4xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={
-                activeGuide
-                  ? () => onNavigateGuidePath('/guides')
-                  : onBackToHome
-              }
-              data-testid="guides-back-btn"
-              className="min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="whitespace-nowrap">
-                {activeGuide
-                  ? lang === 'bn'
-                    ? 'সব গাইড'
-                    : 'All Guides'
-                  : lang === 'bn'
-                    ? 'হোম'
-                    : 'Home'}
-              </span>
-            </button>
+      {/* Shared 3-Group Single-Row Studio Navigation Bar */}
+      <BtebGroupedNavBar
+        activeTarget={{ kind: 'guides' }}
+        lang={lang}
+        onToggleLang={onToggleLang}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        onBackToChat={onBackToHome}
+        onSelectToolkitItem={(tab) => onOpenToolkitTab(tab)}
+        onOpenGuides={() => onNavigateGuidePath('/guides')}
+      />
 
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                <BookOpen className="w-4 h-4" aria-hidden="true" />
-              </div>
-              <span className="font-display font-bold text-sm sm:text-base tracking-tight truncate">
-                {lang === 'bn'
-                  ? 'বিটিইবি স্টুডেন্ট গাইডস'
-                  : 'BTEB Student Guides'}
-              </span>
-            </div>
-          </div>
+      <OfflineResilienceBanner lang={lang} />
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => onOpenToolkitTab('results')}
-              className="hidden sm:inline-flex min-h-[38px] px-3 rounded-xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 items-center gap-1.5 whitespace-nowrap cursor-pointer"
-            >
-              <GraduationCap className="w-3.5 h-3.5 text-emerald-500" />
-              <span>{lang === 'bn' ? 'টুলকিট' : 'BTEB Toolkit'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleLang}
-              aria-label={
-                lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
-              }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[40px] px-2.5 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {lang === 'en' ? 'বাং' : 'EN'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={
-                theme === 'dark'
-                  ? 'Switch to light mode'
-                  : 'Switch to dark mode'
-              }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 shrink-0 cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-5 h-5" />
-              ) : (
-                <Moon className="w-5 h-5" />
-              )}
-            </button>
-          </div>
+      {activeGuide && (
+        <div className="max-w-4xl w-full mx-auto px-3.5 sm:px-6 pt-4">
+          <button
+            type="button"
+            onClick={() => onNavigateGuidePath('/guides')}
+            data-testid="guides-back-btn"
+            className="min-h-[40px] px-3 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white/90 dark:bg-[#191e2a] text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-emerald-500/50 inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{lang === 'bn' ? 'সব গাইড দেখো' : 'All BTEB Guides'}</span>
+          </button>
         </div>
-      </header>
+      )}
 
       <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-8">
         {activeGuide ? (

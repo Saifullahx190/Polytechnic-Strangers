@@ -1,30 +1,15 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowLeft,
   Award,
-  Banknote,
-  Bell,
-  BookOpen,
-  Building2,
   Calculator,
-  CalendarClock,
   CheckCircle2,
   Download,
-  FileSearch,
-  GraduationCap,
-  HeartHandshake,
-  IdCard,
-  ListChecks,
-  Moon,
-  Newspaper,
   RotateCcw,
   Share2,
   ShieldCheck,
   Sparkles,
-  Sun,
   Target,
-  Wand2,
 } from 'lucide-react';
 import {
   DEFAULT_FLEX_CONFIG,
@@ -62,6 +47,8 @@ import { ToolSeoGuideAccordion } from './toolkit/ToolSeoGuideAccordion';
 import { CareerCompassCard } from './toolkit/CareerCompassCard';
 import { AdSlot } from './AdSlot';
 import { SponsorFooterStrip } from './SponsorFooterStrip';
+import { BtebGroupedNavBar } from './BtebGroupedNavBar';
+import { OfflineResilienceBanner } from './OfflineResilienceBanner';
 import { localVault } from '../utils/localVault';
 import {
   getSeoPathForToolkitTab,
@@ -150,6 +137,10 @@ export function BtebToolkitScreen({
   const s = getUiStrings(lang);
 
   const [activeTab, setActiveTab] = useState<ToolkitTab>(initialTab);
+  const [resultSubModeRequest, setResultSubModeRequest] = useState<{
+    mode: 'single' | 'batch';
+    nonce: number;
+  } | null>(null);
   const [rescueInitialReferredCodes, setRescueInitialReferredCodes] = useState<
     string[]
   >([]);
@@ -422,206 +413,52 @@ export function BtebToolkitScreen({
       data-testid="bteb-toolkit-screen"
       className="min-h-dvh flex flex-col bg-stone-50 dark:bg-[#0b0e14] text-zinc-900 dark:text-zinc-100 blueprint-grid-bg transition-colors"
     >
-      {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-200/80 dark:border-white/[0.08] bg-stone-50/90 dark:bg-[#12161f]/95 backdrop-blur-md">
-        <div className="max-w-5xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              type="button"
-              onClick={onBackToHome}
-              data-testid="toolkit-back-btn"
-              aria-label={s.toolkitBackToChat}
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] px-2 sm:px-3 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 inline-flex items-center justify-center gap-1.5 shrink-0 transition-transform active:scale-[0.97] cursor-pointer"
-            >
-              <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline whitespace-nowrap">
-                {s.home}
-              </span>
-            </button>
+      {/* Clean 3-Group Single-Row Studio Navigation Bar */}
+      <BtebGroupedNavBar
+        activeTarget={{
+          kind: 'toolkit',
+          tab: activeTab,
+          resultSubMode: resultSubModeRequest?.mode,
+        }}
+        lang={lang}
+        onToggleLang={onToggleLang}
+        theme={theme}
+        onToggleTheme={onToggleTheme}
+        onBackToChat={onBackToHome}
+        onSelectToolkitItem={(tab, subMode) => {
+          handleSelectTab(tab);
+          if (tab === 'results' && subMode) {
+            setResultSubModeRequest({ mode: subMode, nonce: Date.now() });
+          }
+          if (typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }}
+        onOpenGuides={() => {
+          if (onOpenGuidePath) {
+            onOpenGuidePath('/guides');
+          } else if (typeof window !== 'undefined') {
+            window.location.href = '/guides';
+          }
+        }}
+      />
 
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-teal-700 dark:bg-teal-600 text-white flex items-center justify-center shrink-0">
-                <GraduationCap className="w-4 h-4" aria-hidden="true" />
-              </div>
-              <span className="font-display font-bold text-sm sm:text-base tracking-tight truncate">
-                {s.toolkitTitle}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={onToggleLang}
-              data-testid="toolkit-lang-toggle"
-              aria-label={
-                lang === 'en' ? 'Switch UI to Bangla' : 'Switch UI to English'
-              }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[40px] px-2.5 rounded-xl border border-zinc-200/90 dark:border-zinc-800 bg-white/90 dark:bg-zinc-900/90 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-teal-500/60 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {lang === 'en' ? 'বাং' : 'EN'}
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              data-testid="toolkit-theme-toggle"
-              aria-label={
-                theme === 'dark'
-                  ? 'Switch to light mode'
-                  : 'Switch to dark mode'
-              }
-              className="min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] flex items-center justify-center rounded-xl text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 shrink-0 cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-5 h-5" />
-              ) : (
-                <Moon className="w-5 h-5" />
-              )}
-            </button>
-          </div>
-        </div>
-      </header>
+      {/* Calm Dismissible Offline Banner (only rendered when offline) */}
+      <OfflineResilienceBanner lang={lang} />
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 py-5 sm:py-8 space-y-5">
-        {/* Intro + Mode Tab Bar */}
-        <section className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                {s.toolkitOfflineNote}
-              </p>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
-                {s.toolkitTitle}
-              </h1>
-              <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
-                {s.toolkitSubtitle}
-              </p>
-            </div>
-            {onOpenGuidePath && (
-              <button
-                type="button"
-                data-testid="toolkit-open-guides-btn"
-                onClick={() => onOpenGuidePath('/guides')}
-                className="self-start sm:self-end min-h-[40px] px-3.5 rounded-xl border border-zinc-200/90 dark:border-white/[0.08] bg-white dark:bg-[#12161f] hover:border-emerald-500/45 text-xs font-semibold text-zinc-700 dark:text-zinc-200 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-              >
-                <BookOpen className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>{lang === 'bn' ? 'বিটিইবি গাইডস' : 'BTEB Guides'}</span>
-              </button>
-            )}
-          </div>
-
-          {/* 9-Tab Studio Segmented Strip (scroll-clean no-scrollbar on mobile) */}
-          <div
-            role="tablist"
-            aria-label={s.toolkitTitle}
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar p-1 rounded-2xl bg-stone-200/70 dark:bg-[#12161f] border border-zinc-200/80 dark:border-white/[0.08]"
-          >
-            {(
-              [
-                {
-                  id: 'results' as const,
-                  testId: 'toolkit-tab-results',
-                  icon: FileSearch,
-                  label: lang === 'bn' ? 'বিটিইবি রেজাল্ট' : 'BTEB Result',
-                },
-                {
-                  id: 'latest-results' as const,
-                  testId: 'toolkit-tab-latest-results',
-                  icon: Newspaper,
-                  label: lang === 'bn' ? 'সর্বশেষ রেজাল্ট' : 'Latest Results',
-                },
-                {
-                  id: 'point-results' as const,
-                  testId: 'toolkit-tab-point-results',
-                  icon: Award,
-                  label: lang === 'bn' ? 'পয়েন্ট রেজাল্ট' : 'Point Results',
-                },
-                {
-                  id: 'rescue' as const,
-                  testId: 'toolkit-tab-rescue',
-                  icon: HeartHandshake,
-                  label: lang === 'bn' ? 'পাস রেসকিউ' : 'Pass Rescue',
-                },
-                {
-                  id: 'institutes' as const,
-                  testId: 'toolkit-tab-institutes',
-                  icon: Building2,
-                  label: lang === 'bn' ? 'ইনস্টিটিউট রেজাল্ট' : 'Institute Results',
-                },
-                {
-                  id: 'gpa' as const,
-                  testId: 'toolkit-tab-gpa',
-                  icon: ListChecks,
-                  label: lang === 'bn' ? 'জিপিএ (৪.০০)' : 'GPA Calc',
-                },
-                {
-                  id: 'cgpa' as const,
-                  testId: 'toolkit-tab-cgpa',
-                  icon: Calculator,
-                  label: s.toolkitTabCgpa,
-                },
-                {
-                  id: 'booklist' as const,
-                  testId: 'toolkit-tab-booklist',
-                  icon: BookOpen,
-                  label: lang === 'bn' ? 'বুকলিস্ট ও কোড' : 'Booklist & Codes',
-                },
-                {
-                  id: 'notices' as const,
-                  testId: 'toolkit-tab-notices',
-                  icon: Bell,
-                  label: lang === 'bn' ? 'রুটিন ও নোটিশ' : 'Routine & Notices',
-                },
-                {
-                  id: 'fee' as const,
-                  testId: 'toolkit-tab-fee',
-                  icon: Banknote,
-                  label: lang === 'bn' ? 'ফর্ম ফিলাপ ফি' : 'Form Fill-up Fee',
-                },
-                {
-                  id: 'calculators' as const,
-                  testId: 'toolkit-tab-calculators',
-                  icon: CalendarClock,
-                  label: lang === 'bn' ? '৭৫% ও বয়স' : '75% & Age',
-                },
-                {
-                  id: 'flex' as const,
-                  testId: 'toolkit-tab-flex',
-                  icon: IdCard,
-                  label: s.toolkitTabFlex,
-                },
-                {
-                  id: 'fun' as const,
-                  testId: 'toolkit-tab-fun',
-                  icon: Wand2,
-                  label: lang === 'bn' ? 'ভাইব ও এক্সকিউজ' : 'Vibe & Excuse',
-                },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  data-testid={tab.testId}
-                  onClick={() => handleSelectTab(tab.id)}
-                  className={`min-h-[44px] sm:min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition-colors duration-100 cursor-pointer ${
-                    selected
-                      ? 'bg-white dark:bg-[#191e2a] text-emerald-700 dark:text-emerald-400 border border-zinc-200/90 dark:border-emerald-500/30 shadow-xs'
-                      : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 border border-transparent'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
+      <main className="flex-1 w-full max-w-5xl mx-auto px-3.5 sm:px-6 py-5 sm:py-7 space-y-5">
+        {/* Clean Student-Friendly Intro */}
+        <section className="space-y-1.5">
+          <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            {s.toolkitOfflineNote}
+          </p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-50 text-balance">
+            {s.toolkitTitle}
+          </h1>
+          <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
+            {s.toolkitSubtitle}
+          </p>
         </section>
 
         {/* Export confirmation toast */}
@@ -643,6 +480,7 @@ export function BtebToolkitScreen({
           <BtebResultFinderTab
             lang={lang}
             defaultInstitute={defaultInstitute}
+            requestedSubMode={resultSubModeRequest}
             onCardExported={(msg) => setExportFeedback(msg)}
             onLaunchPassRescue={(referredCodes) => {
               setRescueInitialReferredCodes(referredCodes);
@@ -701,8 +539,8 @@ export function BtebToolkitScreen({
             fallback={
               <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
                 {lang === 'bn'
-                  ? 'রেফার্ড রেসকিউ ও SM-2 ফ্ল্যাশকার্ড লোড হচ্ছে…'
-                  : 'Loading Pass Rescue & SM-2 Flashcards…'}
+                  ? 'পাস রেসকিউ ও স্মার্ট রিভিশন কার্ড লোড হচ্ছে…'
+                  : 'Loading Pass Rescue & Smart Revision Cards…'}
               </div>
             }
           >
@@ -817,6 +655,35 @@ export function BtebToolkitScreen({
                   </button>
                 </div>
               </div>
+
+              {/* Friendly First-Time Empty State & Quick Guide */}
+              {cgpaSummary.completedCount === 0 && (
+                <div
+                  data-testid="cgpa-empty-quick-guide"
+                  className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.05] dark:bg-[#0b0e14] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="space-y-0.5 text-xs">
+                    <p className="font-semibold text-zinc-900 dark:text-zinc-100">
+                      {lang === 'bn'
+                        ? 'প্রথমবার হিসাব করছো? খুব সহজ!'
+                        : 'New here? Calculate your CGPA in 3 seconds'}
+                    </p>
+                    <p className="text-zinc-600 dark:text-zinc-400">
+                      {lang === 'bn'
+                        ? 'নিচের বক্সে তোমার শেষ করা সেমিস্টারগুলোর জিপিএ বসাও অথবা এক ক্লিকে স্যাম্পল দেখে নাও।'
+                        : 'Type your completed semester GPAs below, or tap Try Sample to see how official weights work.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSemesterInputs([...SAMPLE_SEMESTERS])}
+                    className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{lang === 'bn' ? 'স্যাম্পল দেখো' : 'Try Sample'}</span>
+                  </button>
+                </div>
+              )}
 
               {/* Official weightage summary line (clean unboxed metadata) */}
               <p

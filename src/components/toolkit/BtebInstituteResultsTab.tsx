@@ -31,6 +31,7 @@ import { findInstituteByBtebCode } from '../../shared/institutes';
 import { localVault, type BtebFavoriteItem } from '../../utils/localVault';
 import { TabSyncClient } from '../../utils/tabSync';
 import { shareLinkOrCopy } from '../../utils/webShare';
+import { InstituteAnalyticsSkeleton } from './ToolkitSkeletons';
 
 interface BtebInstituteResultsTabProps {
   lang: UiLanguage;
@@ -396,8 +397,8 @@ export function BtebInstituteResultsTab({
             </h2>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {lang === 'bn'
-                ? 'প্রকাশিত বিটিইবি রেজাল্ট শিটের জাতীয় পাসের হার এবং যেকোনো পলিটেকনিক ইনস্টিটিউটের রোল তালিকা ও পরিসংখ্যান দেখো (জিরো পিআইআই)।'
-                : 'Explore national pass vs. referred ratios and browse per-institute KPIs & paginated roll tables across all parsed Polytechnics (Zero-PII).'}
+                ? 'প্রকাশিত বিটিইবি রেজাল্ট শিটের জাতীয় পাসের হার এবং যেকোনো পলিটেকনিক ইনস্টিটিউটের রোল তালিকা ও পরিসংখ্যান দেখো (১০০% প্রাইভেট)।'
+                : 'Explore national pass vs. referred ratios and browse per-institute stats & roll lists across all Polytechnics (100% Private).'}
             </p>
           </div>
           <button
@@ -457,11 +458,7 @@ export function BtebInstituteResultsTab({
         )}
 
         {loadingSheet ? (
-          <div className="rounded-xl border border-zinc-200/70 dark:border-white/[0.06] bg-stone-50 dark:bg-[#0b0e14] p-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
-            {lang === 'bn'
-              ? 'জাতীয় ও ইনস্টিটিউট অ্যানালিটিক্স লোড হচ্ছে…'
-              : 'Loading national & institute analytics…'}
-          </div>
+          <InstituteAnalyticsSkeleton />
         ) : !analytics ? (
           <div className="rounded-xl border border-zinc-200/80 dark:border-white/[0.08] bg-stone-50 dark:bg-[#0b0e14] p-6 text-center space-y-2">
             <BarChart3 className="w-6 h-6 text-emerald-500 mx-auto" />

@@ -374,8 +374,8 @@ export function BtebPassRescueTab({
             </h2>
             <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 max-w-2xl leading-relaxed">
               {lang === 'bn'
-                ? 'এক-দুটি সাবজেক্টে রেফার্ড মানেই শেষ নয়। প্রতিদিন মাত্র ২৫ মিনিট স্মার্ট SM-2 ফ্ল্যাশকার্ড আর BTEB ৮০/২০ কৌশল মেনে পড়লে সহজেই পাস ও ৩.০০+ জিপিএ তোলা সম্ভব।'
-                : 'A referred paper never defines your engineering future. Spend 25 calm minutes a day with SM-2 flashcards and BTEB’s 80/20 pass strategy to clear tough subjects cleanly.'}
+                ? 'এক-দুটি সাবজেক্টে রেফার্ড মানেই শেষ নয়। প্রতিদিন মাত্র ২৫ মিনিট স্মার্ট রিভিশন কার্ড আর BTEB ৮০/২০ কৌশল মেনে পড়লে সহজেই পাস ও ৩.০০+ জিপিএ তোলা সম্ভব।'
+                : 'A referred paper never defines your engineering future. Spend 25 calm minutes a day with Smart Revision Cards and BTEB’s 80/20 pass strategy to clear tough subjects cleanly.'}
             </p>
           </div>
 
@@ -488,8 +488,8 @@ export function BtebPassRescueTab({
                 id: 'flashcards' as const,
                 testId: 'rescue-subtab-flashcards',
                 icon: Brain,
-                labelEn: `SM-2 Flashcards (${deckStats.dueNow} due)`,
-                labelBn: `SM-2 ফ্ল্যাশকার্ড (${deckStats.dueNow} বাকি)`,
+                labelEn: `Smart Revision Cards (${deckStats.dueNow} due)`,
+                labelBn: `স্মার্ট রিভিশন কার্ড (${deckStats.dueNow} বাকি)`,
               },
               {
                 id: 'strategy' as const,
@@ -594,7 +594,7 @@ export function BtebPassRescueTab({
                     className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-500 cursor-pointer"
                   >
                     <RotateCcw className="w-3 h-3" />
-                    <span>{lang === 'bn' ? 'রিসেট' : 'Reset SM-2'}</span>
+                    <span>{lang === 'bn' ? 'রিসেট' : 'Reset Progress'}</span>
                   </button>
                 ))}
             </div>
@@ -771,8 +771,8 @@ export function BtebPassRescueTab({
               <Sparkles className="w-4 h-4 shrink-0" />
               <span>
                 {lang === 'bn'
-                  ? 'কেন SM-2 স্পেসড রিপিটিশন কাজ করে?'
-                  : 'Why SM-2 Works for Tough Papers'}
+                  ? 'কেন স্মার্ট রিভিশন কার্ড কাজ করে?'
+                  : 'Why Smart Revision Cards Work'}
               </span>
             </div>
             <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
@@ -1325,11 +1325,11 @@ export function BtebPassRescueTab({
                 <p className="text-xs text-zinc-700 dark:text-zinc-300">
                   {diagCorrectCount >= 4
                     ? lang === 'bn'
-                      ? 'তোমার বেসিক বেশ ভালো আছে। এখন শুধু SM-2 কার্ডগুলো রিভিশন করলে বোর্ডে ভালো করবে।'
-                      : 'Your fundamentals are strong—quick SM-2 reviews will lock in a 3.00+ grade.'
+                      ? 'তোমার বেসিক বেশ ভালো আছে। এখন শুধু স্মার্ট রিভিশন কার্ডগুলো প্র্যাকটিস করলে বোর্ডে ভালো করবে।'
+                      : 'Your fundamentals are strong—quick Smart Revision Card reviews will lock in a 3.00+ grade.'
                     : lang === 'bn'
-                      ? 'যে কয়টি ভুল হলো সেগুলোই বোর্ডে বেশি আসে। এখন এই সাবজেক্টের SM-2 ফ্ল্যাশকার্ড প্র্যাকটিস করো।'
-                      : 'Every missed question above is a classic BTEB mark-booster. Jump into SM-2 Flashcards to lock them in.'}
+                      ? 'যে কয়টি ভুল হলো সেগুলোই বোর্ডে বেশি আসে। এখন এই সাবজেক্টের স্মার্ট রিভিশন কার্ড প্র্যাকটিস করো।'
+                      : 'Every missed question above is a classic BTEB mark-booster. Jump into Smart Revision Cards to lock them in.'}
                 </p>
               </div>
               <button
@@ -1345,8 +1345,8 @@ export function BtebPassRescueTab({
               >
                 <span>
                   {lang === 'bn'
-                    ? 'SM-2 ফ্ল্যাশকার্ডে যাও'
-                    : 'Practice in SM-2 Cards'}
+                    ? 'স্মার্ট রিভিশন কার্ডে যাও'
+                    : 'Practice Smart Revision Cards'}
                 </span>
                 <ArrowRight className="w-4 h-4" />
               </button>

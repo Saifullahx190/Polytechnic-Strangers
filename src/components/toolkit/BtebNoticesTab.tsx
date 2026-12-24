@@ -496,10 +496,33 @@ export function BtebNoticesTab({ lang }: BtebNoticesTabProps) {
 
         {/* Editable Chronological Routine List */}
         {sortedEntries.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-zinc-300 dark:border-white/[0.12] p-5 text-center text-xs text-zinc-500 dark:text-zinc-400">
-            {lang === 'bn'
-              ? 'উপরে "অটো-লোড" বাটনে ক্লিক করে তোমার সেমিস্টারের সব বিষয় আনো, অথবা কেবল রেফার্ড বিষয় যোগ করে নিজের রুটিন বানাও।'
-              : 'Tap "Auto-Fill" above to load your semester subjects from Probidhan 2022, or add only your referred subjects below.'}
+          <div
+            data-testid="routine-empty-quick-guide"
+            className="rounded-xl border border-dashed border-emerald-500/35 bg-emerald-500/[0.04] dark:bg-[#0b0e14] p-5 text-center space-y-3"
+          >
+            <p className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {lang === 'bn'
+                ? 'নিজের পরীক্ষার রুটিন বানাও মাত্র ২ ক্লিকে'
+                : 'Build your personal exam routine in 2 taps'}
+            </p>
+            <p className="text-xs text-zinc-600 dark:text-zinc-400 max-w-md mx-auto">
+              {lang === 'bn'
+                ? 'তোমার ডিপার্টমেন্ট ও পর্ব বেছে স্যাম্পল রুটিন লোড করো, তারিখ বসাও এবং এই ফোনেই সেভ বা ৯:১৬ কার্ড ডাউনলোড করো।'
+                : 'Load your department subjects, pick exam dates, and save on this phone or export a 9:16 card & calendar file.'}
+            </p>
+            <button
+              type="button"
+              data-testid="routine-try-sample-btn"
+              onClick={handleLoadProbidhanPreset}
+              className="min-h-[40px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {lang === 'bn'
+                  ? 'স্যাম্পল রুটিন লোড করো'
+                  : 'Try Sample Routine'}
+              </span>
+            </button>
           </div>
         ) : (
           <div className="space-y-2">

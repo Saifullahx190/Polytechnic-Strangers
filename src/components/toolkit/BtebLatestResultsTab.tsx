@@ -20,6 +20,7 @@ import {
   SEMESTER_ORDINALS_BN,
   SEMESTER_ORDINALS_EN,
 } from '../../shared/btebToolkit';
+import { LatestFeedSkeleton } from './ToolkitSkeletons';
 
 interface BtebLatestResultsTabProps {
   lang: UiLanguage;
@@ -109,11 +110,7 @@ export function BtebLatestResultsTab({
         </div>
 
         {loading ? (
-          <div className="py-10 text-center text-xs text-zinc-500 dark:text-zinc-400">
-            {lang === 'bn'
-              ? 'সর্বশেষ বিটিইবি রেজাল্ট তালিকা লোড হচ্ছে…'
-              : 'Loading latest published BTEB sheets…'}
-          </div>
+          <LatestFeedSkeleton />
         ) : feedItems.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-300 dark:border-white/[0.12] p-6 text-center space-y-2.5">
             <p className="text-sm font-semibold text-zinc-800 dark:text-zinc-200">

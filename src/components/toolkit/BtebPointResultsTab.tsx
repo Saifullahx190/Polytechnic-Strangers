@@ -134,8 +134,8 @@ export function BtebPointResultsTab({ lang }: BtebPointResultsTabProps) {
             </h2>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               {lang === 'bn'
-                ? 'যেকোনো প্রকাশিত সেমিস্টার শিটে ৪.০০ পারফেক্ট থেকে শুরু করে সব জিপিএ গ্রেড টিয়ারের ডিস্ট্রিবিউশন ও মেরিট রোল তালিকা দেখো (জিরো পিআইআই)।'
-                : 'Filter published BTEB result sheets nationally or by Polytechnic institute across all 5 GPA merit tiers (4.00 Perfect to < 3.00, Zero-PII).'}
+                ? 'যেকোনো প্রকাশিত সেমিস্টার শিটে ৪.০০ পারফেক্ট থেকে শুরু করে সব জিপিএ গ্রেড টিয়ারের ডিস্ট্রিবিউশন ও মেরিট রোল তালিকা দেখো (১০০% প্রাইভেট)।'
+                : 'Filter published BTEB result sheets nationally or by Polytechnic institute across all 5 GPA merit tiers (4.00 Perfect to < 3.00 · 100% Private).'}
             </p>
           </div>
           <button

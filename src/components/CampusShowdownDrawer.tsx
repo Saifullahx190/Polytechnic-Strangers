@@ -407,8 +407,8 @@ export const CampusShowdownDrawer: React.FC<CampusShowdownDrawerProps> = ({
           {/* Subtle Transparent Scoring Line */}
           <p className="mt-4 pt-3 border-t border-slate-200/70 dark:border-white/[0.06] text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
             {lang === 'bn'
-              ? 'পয়েন্ট অটো-যুক্ত হয়: শান্তিপূর্ণ ৬০ সে.+ আড্ডা (+১৫), আর্কেড জয় (+১২), ফোকাস স্প্রিন্ট (+২০), ভাইভা ডুয়েল (+১০)। ১০০% অ্যানোনিমাস।'
-              : 'Auto-scored on verified actions: 60s+ peaceful chat (+15), Arcade win (+12), Focus sprint (+20), Viva Duel (+10). Zero-PII daily BST totals.'}
+              ? 'পয়েন্ট অটো-যুক্ত হয়: শান্তিপূর্ণ ৬০ সে.+ আড্ডা (+১৫), আর্কেড জয় (+১২), ফোকাস স্প্রিন্ট (+২০), ভাইভা ডুয়েল (+১০)। ১০০% প্রাইভেট।'
+              : 'Auto-scored on verified actions: 60s+ peaceful chat (+15), Arcade win (+12), Focus sprint (+20), Viva Duel (+10). 100% Private daily totals.'}
           </p>
         </div>
 
