@@ -1,4 +1,5 @@
 import {
+  normalizeBtebSheetVariant,
   parseReferredSubjectBadge,
   type BtebAutoLookupMatch,
   type BtebDatasetSummary,
@@ -7,6 +8,7 @@ import {
   type BtebRegulation,
   type BtebResultStatus,
   type BtebSemester,
+  type BtebSheetVariant,
 } from './btebResults.ts';
 import { decodeBtebSubjectCode } from './btebSubjectCodes.ts';
 import {
@@ -24,6 +26,7 @@ export interface TimelineSemesterRecord {
   referredSubjects: string[];
   exam: BtebExam;
   regulation: BtebRegulation;
+  sheetVariant?: BtebSheetVariant;
   datasetTitle: string;
   publishedDate?: string;
   examYear?: string;
@@ -84,6 +87,17 @@ function resolveProbidhan(
  * 1st -> 8th semester Academic Progress Timeline with live weighted Running CGPA
  * and automatic Pending vs. Cleared Referred Subject tracking.
  */
+const VARIANT_CHRONOLOGY_RANK: Record<BtebSheetVariant, number> = {
+  regular: 0,
+  irregular: 1,
+  're-result': 2,
+  scrutiny: 3,
+};
+
+function getVariantRank(variant?: BtebSheetVariant): number {
+  return VARIANT_CHRONOLOGY_RANK[normalizeBtebSheetVariant(variant)] ?? 0;
+}
+
 export function buildRollAcademicTimeline(
   roll: string,
   matches: readonly BtebAutoLookupMatch[],
@@ -92,7 +106,8 @@ export function buildRollAcademicTimeline(
   const orderedOldestFirst = [...matches].sort(
     (a, b) =>
       a.dataset.semester - b.dataset.semester ||
-      a.dataset.uploadedAt - b.dataset.uploadedAt,
+      a.dataset.uploadedAt - b.dataset.uploadedAt ||
+      getVariantRank(a.dataset.sheetVariant) - getVariantRank(b.dataset.sheetVariant),
   );
 
   // Detect primary regulation from latest match
@@ -148,6 +163,7 @@ export function buildRollAcademicTimeline(
               referredSubjects: [],
               exam: dataset.exam,
               regulation: dataset.regulation,
+              sheetVariant: normalizeBtebSheetVariant(dataset.sheetVariant),
               datasetTitle: dataset.title,
               publishedDate: dataset.publishedDate,
               examYear: dataset.examYear,
@@ -179,7 +195,11 @@ export function buildRollAcademicTimeline(
       });
     }
 
-    const isNewerOrEqual = !prev || dataset.uploadedAt >= prev.uploadedAt;
+    const isNewerOrEqual =
+      !prev ||
+      dataset.uploadedAt > prev.uploadedAt ||
+      (dataset.uploadedAt === prev.uploadedAt &&
+        getVariantRank(dataset.sheetVariant) >= getVariantRank(prev.sheetVariant));
     const prevWasReferred = prev?.status === 'REFERRED';
 
     if (entry.status === 'PASSED') {
@@ -194,6 +214,7 @@ export function buildRollAcademicTimeline(
           referredSubjects: [],
           exam: dataset.exam,
           regulation: dataset.regulation,
+          sheetVariant: normalizeBtebSheetVariant(dataset.sheetVariant),
           datasetTitle: dataset.title,
           publishedDate: dataset.publishedDate,
           examYear: dataset.examYear,
@@ -210,7 +231,11 @@ export function buildRollAcademicTimeline(
     } else if (isNewerOrEqual) {
       // Only overwrite if we don't already have a NEWER passed result for this semester
       const prevIsNewerPassed =
-        prev && prev.status === 'PASSED' && prev.uploadedAt > dataset.uploadedAt;
+        prev &&
+        prev.status === 'PASSED' &&
+        (prev.uploadedAt > dataset.uploadedAt ||
+          (prev.uploadedAt === dataset.uploadedAt &&
+            getVariantRank(prev.sheetVariant) > getVariantRank(dataset.sheetVariant)));
       if (!prevIsNewerPassed) {
         semesterMap.set(sem, {
           semester: sem,
@@ -219,6 +244,7 @@ export function buildRollAcademicTimeline(
           referredSubjects: [...entry.referredSubjects],
           exam: dataset.exam,
           regulation: dataset.regulation,
+          sheetVariant: normalizeBtebSheetVariant(dataset.sheetVariant),
           datasetTitle: dataset.title,
           publishedDate: dataset.publishedDate,
           examYear: dataset.examYear,

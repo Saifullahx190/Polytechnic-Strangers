@@ -7,7 +7,10 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import type { BtebDatasetSummary } from '../../shared/btebResults';
+import {
+  formatBtebSheetVariantLabel,
+  type BtebDatasetSummary,
+} from '../../shared/btebResults';
 import {
   GPA_POINT_TIERS,
   type BtebPointResultsResponse,
@@ -69,13 +72,15 @@ export function BtebPointResultsTab({ lang }: BtebPointResultsTabProps) {
         const payload = (await res.json()) as {
           datasets?: BtebDatasetSummary[];
           pointResults?: BtebPointResultsResponse | null;
+          result?: BtebPointResultsResponse | null;
         };
         if (cancelled) return;
         const list = Array.isArray(payload.datasets) ? payload.datasets : [];
+        const resolved = payload.pointResults ?? payload.result ?? null;
         setDatasets(list);
-        setData(payload.pointResults ?? null);
-        if (!selectedDatasetId && payload.pointResults?.dataset.id) {
-          setSelectedDatasetId(payload.pointResults.dataset.id);
+        setData(resolved);
+        if (!selectedDatasetId && resolved?.dataset.id) {
+          setSelectedDatasetId(resolved.dataset.id);
         }
       } catch {
         if (!cancelled) {
@@ -171,7 +176,11 @@ export function BtebPointResultsTab({ lang }: BtebPointResultsTabProps) {
               >
                 {datasets.map((ds) => (
                   <option key={ds.id} value={ds.id}>
-                    {ds.title} · {ds.passedCount.toLocaleString()}{' '}
+                    {ds.title}
+                    {ds.sheetVariant && ds.sheetVariant !== 'regular'
+                      ? ` [${formatBtebSheetVariantLabel(ds.sheetVariant)}]`
+                      : ''}{' '}
+                    · {ds.passedCount.toLocaleString()}{' '}
                     {lang === 'bn' ? 'পাস' : 'passed'}
                   </option>
                 ))}

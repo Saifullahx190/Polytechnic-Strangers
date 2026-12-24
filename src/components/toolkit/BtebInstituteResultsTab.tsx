@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  formatBtebSheetVariantLabel,
   parseReferredSubjectBadge,
   type BtebDatasetSummary,
   type BtebInstituteRollsPage,
@@ -378,7 +379,11 @@ export function BtebInstituteResultsTab({
             >
               {datasets.map((ds) => (
                 <option key={ds.id} value={ds.id}>
-                  {ds.title} · {ds.totalRolls.toLocaleString()}{' '}
+                  {ds.title}
+                  {ds.sheetVariant && ds.sheetVariant !== 'regular'
+                    ? ` [${formatBtebSheetVariantLabel(ds.sheetVariant)}]`
+                    : ''}{' '}
+                  · {ds.totalRolls.toLocaleString()}{' '}
                   {lang === 'bn' ? 'রোল' : 'rolls'}
                   {ds.instituteCount
                     ? ` · ${ds.instituteCount} ${lang === 'bn' ? 'ইনস্টিটিউট' : 'institutes'}`

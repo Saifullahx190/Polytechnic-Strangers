@@ -25,6 +25,7 @@ import {
   BTEB_OFFICIAL_RESULT_URL,
   BTEB_REGULATIONS,
   BTEB_SEMESTERS,
+  formatBtebSheetVariantLabel,
   isValidBtebRoll,
   normalizeBtebRollInput,
   normalizeReferredSubjects,
@@ -1177,7 +1178,11 @@ export function BtebResultFinderTab({
                   }}
                   className="text-[11px] font-mono px-2 py-0.5 rounded-md border border-zinc-200 dark:border-white/[0.08] bg-stone-50 dark:bg-[#191e2a] text-zinc-700 dark:text-zinc-300 hover:border-emerald-500/40 cursor-pointer"
                 >
-                  Sem {ds.semester} ({ds.regulation}) · {ds.totalRolls}
+                  Sem {ds.semester} ({ds.regulation}
+                  {ds.sheetVariant && ds.sheetVariant !== 'regular'
+                    ? ` · ${formatBtebSheetVariantLabel(ds.sheetVariant)}`
+                    : ''}
+                  ) · {ds.totalRolls}
                 </button>
               ))}
             </div>
@@ -1277,7 +1282,12 @@ export function BtebResultFinderTab({
                           {row.roll}
                           {row.dataset && (
                             <span className="block text-[10px] font-normal text-zinc-400">
-                              Sem {row.dataset.semester} ({row.dataset.regulation})
+                              Sem {row.dataset.semester} ({row.dataset.regulation}
+                              {row.dataset.sheetVariant &&
+                              row.dataset.sheetVariant !== 'regular'
+                                ? ` · ${formatBtebSheetVariantLabel(row.dataset.sheetVariant)}`
+                                : ''}
+                              )
                             </span>
                           )}
                         </td>
@@ -1373,7 +1383,11 @@ export function BtebResultFinderTab({
                           : 'border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] text-zinc-700 dark:text-zinc-300 hover:border-emerald-500/40'
                       }`}
                     >
-                      Sem {m.dataset.semester} ({m.dataset.regulation})
+                      Sem {m.dataset.semester} ({m.dataset.regulation}
+                      {m.dataset.sheetVariant && m.dataset.sheetVariant !== 'regular'
+                        ? ` · ${formatBtebSheetVariantLabel(m.dataset.sheetVariant)}`
+                        : ''}
+                      )
                       {m.entry.status === 'PASSED' && m.entry.gpa !== null
                         ? ` · ${m.entry.gpa.toFixed(2)}`
                         : ' · Ref'}

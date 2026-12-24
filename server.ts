@@ -142,7 +142,9 @@ import {
   isValidBtebExam,
   isValidBtebRegulation,
   isValidBtebRoll,
+  isValidBtebSheetVariant,
   isValidDatasetId,
+  normalizeBtebSheetVariant,
   parseBatchRollsInput,
   parseBtebResultSheet,
   parseBtebSemester,
@@ -153,6 +155,7 @@ import {
 import {
   deleteBtebDatasetFromDisk,
   loadBtebResultStoreFromDisk,
+  rekeyBtebDatasetOnDisk,
   saveBtebDatasetToDisk,
 } from './server/btebResultPersistence.ts';
 import {
@@ -888,6 +891,7 @@ async function startServer() {
         if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
           res.setHeader('Cache-Control', 'no-store, max-age=0');
           res.setHeader('Pragma', 'no-cache');
+          res.setHeader('Retry-After', '10');
           res.status(429).json({ error: 'Too many admin API requests.' });
           return;
         }
@@ -900,7 +904,10 @@ async function startServer() {
       if (clientIp !== 'unknown' && !allowWithShield(limiter, clientIp)) {
         res.setHeader('Cache-Control', 'no-store, max-age=0');
         res.setHeader('Pragma', 'no-cache');
-        res.status(429).json({ error: 'Too many admin API requests.' });
+        res.setHeader('Retry-After', isBatchRoute ? '6' : '10');
+        res.status(429).json({
+          error: 'Upload rate limit reached briefly. Waiting automatically before next batch.',
+        });
         return;
       }
       adminResultSheetJsonParser(req, res, next);
@@ -5672,12 +5679,18 @@ async function startServer() {
       return;
     }
 
+    const rawVariant =
+      typeof req.query.sheetVariant === 'string' ? req.query.sheetVariant.trim() : '';
+    const sheetVariant =
+      rawVariant && isValidBtebSheetVariant(rawVariant) ? rawVariant : undefined;
+
     res.setHeader('Cache-Control', 'no-cache');
     const outcome = btebResultStore.lookupResult({
       roll,
       exam,
       semester,
       regulation,
+      sheetVariant,
     });
     activityTicker.recordBtebResultLookup(semester);
     broadcastCampusPulse();
@@ -5935,7 +5948,7 @@ async function startServer() {
     });
 
     res.setHeader('Cache-Control', 'public, max-age=30');
-    res.json({ datasets, result });
+    res.json({ datasets, result, pointResults: result });
   });
 
   // Public BTEB Exam Routine & Official Notice Board (zero PII, SWR cached + weak ETag)
@@ -6027,6 +6040,7 @@ async function startServer() {
     const exam = req.body.exam;
     const regulation = req.body.regulation;
     const semester = parseBtebSemester(req.body.semester);
+    const rawVariant = req.body.sheetVariant;
     const rawText = typeof req.body.rawText === 'string' ? req.body.rawText : '';
     const title = typeof req.body.title === 'string' ? req.body.title : undefined;
     const examYear = sanitizeExamYear(req.body.examYear);
@@ -6044,6 +6058,14 @@ async function startServer() {
       res.status(400).json({ error: 'Invalid regulation (2022, 2016, or 2010 required).' });
       return;
     }
+    if (rawVariant !== undefined && rawVariant !== '' && !isValidBtebSheetVariant(rawVariant)) {
+      res.status(400).json({
+        error: 'Invalid sheet variant (regular, irregular, re-result, or scrutiny required).',
+      });
+      return;
+    }
+    const sheetVariant = normalizeBtebSheetVariant(rawVariant);
+
     if (!rawText.trim()) {
       res.status(400).json({ error: 'Result sheet text is empty.' });
       return;
@@ -6068,6 +6090,7 @@ async function startServer() {
       exam,
       semester,
       regulation,
+      sheetVariant,
       examYear,
       publishedDate,
       title,
@@ -6080,6 +6103,91 @@ async function startServer() {
       dataset: summary,
       skippedTokens: parsed.skippedTokens,
       truncated: parsed.truncated,
+      persisted,
+    });
+  });
+
+  // Inline Edit Metadata on already-published BTEB sheet without re-uploading the PDF
+  app.patch('/api/admin/bteb-results/:datasetId', (req, res) => {
+    setAdminNoStore(res);
+    const clientIp = extractClientIp(req.headers, req.socket.remoteAddress);
+    const auth = adminAuth.authenticateHeaders(req.headers);
+    if (!auth.ok) {
+      if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
+        res.setHeader('Retry-After', '10');
+        res.status(429).json({ error: 'Too many admin API requests.' });
+        return;
+      }
+      res.status(auth.status).json({ error: auth.error });
+      return;
+    }
+    if (clientIp !== 'unknown' && !allowWithShield(adminApiLimiter, clientIp)) {
+      res.setHeader('Retry-After', '10');
+      res.status(429).json({ error: 'Too many admin API requests.' });
+      return;
+    }
+
+    const datasetId = safeDecodeParam(req.params.datasetId);
+    if (!datasetId || !isValidDatasetId(datasetId)) {
+      res.status(400).json({ error: 'Invalid dataset ID.' });
+      return;
+    }
+    if (!isPlainObject(req.body)) {
+      res.status(400).json({ error: 'Invalid request body.' });
+      return;
+    }
+
+    const exam = req.body.exam;
+    const regulation = req.body.regulation;
+    const semester = parseBtebSemester(req.body.semester);
+    const rawVariant = req.body.sheetVariant;
+
+    if (!isValidBtebExam(exam)) {
+      res.status(400).json({ error: 'Invalid BTEB exam.' });
+      return;
+    }
+    if (!semester) {
+      res.status(400).json({ error: 'Invalid semester (1–8 required).' });
+      return;
+    }
+    if (!isValidBtebRegulation(regulation)) {
+      res.status(400).json({ error: 'Invalid regulation (2022, 2016, or 2010 required).' });
+      return;
+    }
+    if (rawVariant !== undefined && rawVariant !== '' && !isValidBtebSheetVariant(rawVariant)) {
+      res.status(400).json({
+        error: 'Invalid sheet variant (regular, irregular, re-result, or scrutiny required).',
+      });
+      return;
+    }
+
+    const outcome = btebResultStore.updateDatasetMetadata(datasetId, {
+      exam,
+      semester,
+      regulation,
+      sheetVariant: normalizeBtebSheetVariant(rawVariant),
+      examYear: typeof req.body.examYear === 'string' ? req.body.examYear : undefined,
+      publishedDate:
+        typeof req.body.publishedDate === 'string' ? req.body.publishedDate : undefined,
+      title: typeof req.body.title === 'string' ? req.body.title : undefined,
+    });
+
+    if (!outcome.ok) {
+      res.status(outcome.status).json({ error: outcome.error });
+      return;
+    }
+
+    const persisted = rekeyBtebDatasetOnDisk(
+      btebResultStore,
+      outcome.oldId,
+      outcome.newId,
+    );
+
+    res.json({
+      ok: true,
+      oldId: outcome.oldId,
+      newId: outcome.newId,
+      dataset: outcome.dataset,
       persisted,
     });
   });

@@ -9,11 +9,13 @@ import {
   isValidBtebRegulation,
   isValidBtebRoll,
   isValidDatasetId,
+  normalizeBtebSheetVariant,
   parseBtebSemester,
   sanitizeDatasetTitle,
   sanitizeExamYear,
   sanitizeInstituteLabel,
   sanitizePublishedDate,
+  type BtebCompactDatasetRecord,
   type BtebDatasetSummary,
 } from '../src/shared/btebResults.ts';
 
@@ -92,38 +94,90 @@ function writeIndexFile(store: BtebResultStore, baseDir?: string): void {
   fs.renameSync(indexTmpPath, indexPath);
 }
 
-function loadSingleNdjsonSheet(
-  store: BtebResultStore,
-  filePath: string,
-): boolean {
+function parseHeaderSummary(
+  rawHeader: Partial<NdjsonHeaderLine>,
+): { summary: BtebDatasetSummary; institutes: string[] } | null {
+  if (rawHeader.v !== 2 || !rawHeader.summary || typeof rawHeader.summary !== 'object') {
+    return null;
+  }
+  const s = rawHeader.summary;
+  if (
+    !isValidDatasetId(s.id) ||
+    !isValidBtebExam(s.exam) ||
+    !isValidBtebRegulation(s.regulation)
+  ) {
+    return null;
+  }
+  const sem = parseBtebSemester(s.semester);
+  if (!sem) return null;
+
+  const institutes = Array.isArray(rawHeader.institutes)
+    ? rawHeader.institutes
+        .slice(0, BTEB_BATCH_MAX_INSTITUTES)
+        .map((item) => sanitizeInstituteLabel(item) ?? 'Unknown Institute')
+    : [];
+
+  const sheetVariant = normalizeBtebSheetVariant(s.sheetVariant);
+  const defaultTitle = `${s.exam} · Sem ${sem} (${s.regulation})`;
+  const summary: BtebDatasetSummary = {
+    id: s.id,
+    exam: s.exam,
+    semester: sem,
+    regulation: s.regulation,
+    sheetVariant,
+    title: sanitizeDatasetTitle(s.title, defaultTitle),
+    uploadedAt:
+      typeof s.uploadedAt === 'number' && Number.isFinite(s.uploadedAt)
+        ? s.uploadedAt
+        : Date.now(),
+    totalRolls:
+      typeof s.totalRolls === 'number' && Number.isFinite(s.totalRolls) && s.totalRolls >= 0
+        ? Math.floor(s.totalRolls)
+        : 0,
+    passedCount:
+      typeof s.passedCount === 'number' && Number.isFinite(s.passedCount) && s.passedCount >= 0
+        ? Math.floor(s.passedCount)
+        : 0,
+    referredCount:
+      typeof s.referredCount === 'number' &&
+      Number.isFinite(s.referredCount) &&
+      s.referredCount >= 0
+        ? Math.floor(s.referredCount)
+        : 0,
+  };
+
+  const examYear = sanitizeExamYear(s.examYear);
+  if (examYear) summary.examYear = examYear;
+  const publishedDate = sanitizePublishedDate(s.publishedDate);
+  if (publishedDate) summary.publishedDate = publishedDate;
+  if (institutes.length > 0) summary.instituteCount = institutes.length;
+
+  return { summary, institutes };
+}
+
+/**
+ * Hydrates a single `.ndjson` sheet file from disk on demand (called by BtebResultStore's
+ * bounded LRU cache when a roll hits a disk-backed sheet).
+ */
+export function readSingleBtebSheetFromDisk(
+  datasetId: string,
+  baseDir?: string,
+): BtebCompactDatasetRecord | null {
   try {
-    if (!fs.existsSync(filePath)) return false;
+    if (!isValidDatasetId(datasetId)) return null;
+    const { sheetsDir } = resolveConfinedPaths(baseDir);
+    const { filePath } = resolveConfinedSheetFilePath(sheetsDir, datasetId);
+    if (!fs.existsSync(filePath)) return null;
+
     const raw = fs.readFileSync(filePath, 'utf8');
-    if (!raw.trim()) return false;
+    if (!raw.trim()) return null;
 
     const firstNewline = raw.indexOf('\n');
     const headerStr = firstNewline >= 0 ? raw.slice(0, firstNewline) : raw;
-    const header = JSON.parse(headerStr) as Partial<NdjsonHeaderLine>;
-    if (header.v !== 2 || !header.summary || typeof header.summary !== 'object') {
-      return false;
-    }
-
-    const s = header.summary;
-    if (
-      !isValidDatasetId(s.id) ||
-      !isValidBtebExam(s.exam) ||
-      !isValidBtebRegulation(s.regulation)
-    ) {
-      return false;
-    }
-    const sem = parseBtebSemester(s.semester);
-    if (!sem) return false;
-
-    const institutes = Array.isArray(header.institutes)
-      ? header.institutes
-          .slice(0, BTEB_BATCH_MAX_INSTITUTES)
-          .map((item) => sanitizeInstituteLabel(item) ?? 'Unknown Institute')
-      : [];
+    const parsedHeader = parseHeaderSummary(
+      JSON.parse(headerStr) as Partial<NdjsonHeaderLine>,
+    );
+    if (!parsedHeader) return null;
 
     const entriesMap = new Map<string, string>();
     let passedCount = 0;
@@ -160,28 +214,112 @@ function loadSingleNdjsonSheet(
       }
     }
 
-    if (entriesMap.size === 0) return false;
+    if (entriesMap.size === 0) return null;
 
-    const defaultTitle = `${s.exam} · Sem ${sem} (${s.regulation})`;
-    store.upsertCompactDataset({
-      exam: s.exam,
-      semester: sem,
-      regulation: s.regulation,
-      examYear: sanitizeExamYear(s.examYear),
-      publishedDate: sanitizePublishedDate(s.publishedDate),
-      title: sanitizeDatasetTitle(s.title, defaultTitle),
-      institutes,
-      entriesMap,
+    const summary: BtebDatasetSummary = {
+      ...parsedHeader.summary,
+      id: datasetId,
+      totalRolls: entriesMap.size,
       passedCount,
       referredCount,
-      uploadedAt:
-        typeof s.uploadedAt === 'number' && Number.isFinite(s.uploadedAt)
-          ? s.uploadedAt
-          : Date.now(),
-    });
-    return true;
+    };
+
+    return {
+      summary,
+      institutes: parsedHeader.institutes,
+      entriesMap,
+    };
   } catch {
-    return false;
+    return null;
+  }
+}
+
+/**
+ * Boot-time ultra-low-RAM scanner: reads an `.ndjson` sheet once, extracts its
+ * lightweight summary + sorted `Uint32Array` roll index (~4 bytes/roll), and
+ * discards the raw string immediately so 120+ sheets / 1M+ rolls occupy only ~4–8 MB RAM.
+ */
+function scanNdjsonSummaryAndRollIndex(
+  filePath: string,
+  expectedId: string,
+): { summary: BtebDatasetSummary; sortedRolls: Uint32Array } | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!raw.trim()) return null;
+
+    const firstNewline = raw.indexOf('\n');
+    const headerStr = firstNewline >= 0 ? raw.slice(0, firstNewline) : raw;
+    const parsedHeader = parseHeaderSummary(
+      JSON.parse(headerStr) as Partial<NdjsonHeaderLine>,
+    );
+    if (!parsedHeader) return null;
+
+    const rollsList: number[] = [];
+    let passedCount = 0;
+    let referredCount = 0;
+
+    if (firstNewline >= 0) {
+      let pos = firstNewline + 1;
+      const len = raw.length;
+      while (pos < len && rollsList.length < MAX_BTEB_ENTRIES_PER_DATASET) {
+        let nextNl = raw.indexOf('\n', pos);
+        if (nextNl === -1) nextNl = len;
+        if (nextNl > pos) {
+          const line = raw.slice(pos, nextNl);
+          const tabIdx = line.indexOf('\t');
+          if (tabIdx === 6) {
+            const roll = line.slice(0, 6);
+            const encoded = line.slice(7);
+            if (
+              isValidBtebRoll(roll) &&
+              (encoded.startsWith('P|') ||
+                encoded.startsWith('M|') ||
+                encoded.startsWith('R|'))
+            ) {
+              rollsList.push(Number.parseInt(roll, 10));
+              if (encoded.startsWith('R|')) referredCount += 1;
+              else passedCount += 1;
+            }
+          }
+        }
+        pos = nextNl + 1;
+      }
+    }
+
+    if (rollsList.length === 0) return null;
+
+    const sortedRolls = Uint32Array.from(rollsList);
+    sortedRolls.sort();
+
+    // Deduplicate sorted rolls in-place if any duplicate lines existed
+    let uniqueLen = 1;
+    for (let i = 1; i < sortedRolls.length; i += 1) {
+      if (sortedRolls[i] !== sortedRolls[uniqueLen - 1]) {
+        sortedRolls[uniqueLen] = sortedRolls[i];
+        uniqueLen += 1;
+      }
+    }
+    const finalRolls =
+      uniqueLen === sortedRolls.length ? sortedRolls : sortedRolls.slice(0, uniqueLen);
+
+    const summary: BtebDatasetSummary = {
+      ...parsedHeader.summary,
+      id: expectedId,
+      totalRolls: finalRolls.length,
+      passedCount:
+        parsedHeader.summary.totalRolls === finalRolls.length
+          ? parsedHeader.summary.passedCount
+          : passedCount,
+      referredCount:
+        parsedHeader.summary.totalRolls === finalRolls.length
+          ? parsedHeader.summary.referredCount
+          : referredCount,
+    };
+
+    return { summary, sortedRolls: finalRolls };
+  } catch {
+    return null;
   }
 }
 
@@ -191,6 +329,11 @@ export function loadBtebResultStoreFromDisk(
 ): void {
   try {
     const { legacyFilePath, sheetsDir, indexPath } = resolveConfinedPaths(baseDir);
+
+    // Attach confined on-demand disk loader so LRU resident cap stays lean on 2 GB VPS
+    store.attachSheetLoader((datasetId) =>
+      readSingleBtebSheetFromDisk(datasetId, baseDir),
+    );
 
     let loadedAnyNdjson = false;
     if (fs.existsSync(sheetsDir)) {
@@ -219,7 +362,8 @@ export function loadBtebResultStoreFromDisk(
 
       for (const id of idsToLoad.slice(0, MAX_BTEB_DATASETS)) {
         const { filePath } = resolveConfinedSheetFilePath(sheetsDir, id);
-        if (loadSingleNdjsonSheet(store, filePath)) {
+        const scanned = scanNdjsonSummaryAndRollIndex(filePath, id);
+        if (scanned && store.registerDiskBackedSheet(scanned.summary, scanned.sortedRolls)) {
           loadedAnyNdjson = true;
         }
       }
@@ -240,7 +384,7 @@ export function loadBtebResultStoreFromDisk(
 
 /**
  * Persists a single updated BTEB dataset as a compact NDJSON file (`<id>.ndjson`)
- * plus updates the tiny `index.json` manifest — avoids re-serializing unrelated 100k-roll sheets.
+ * with strict 0600 permissions + atomic temp-file rename, then updates `index.json`.
  */
 export function saveBtebDatasetToDisk(
   store: BtebResultStore,
@@ -272,6 +416,38 @@ export function saveBtebDatasetToDisk(
     });
     fs.renameSync(tmpPath, filePath);
     writeIndexFile(store, baseDir);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Atomically persists a re-keyed / metadata-updated BTEB dataset on disk:
+ * writes `<newId>.ndjson` (mode 0600), updates `index.json`, and removes `<oldId>.ndjson`
+ * when the ID changed so no orphaned sheet files remain.
+ */
+export function rekeyBtebDatasetOnDisk(
+  store: BtebResultStore,
+  oldId: string,
+  newId: string,
+  baseDir?: string,
+): boolean {
+  try {
+    if (!isValidDatasetId(oldId) || !isValidDatasetId(newId)) return false;
+    const saved = saveBtebDatasetToDisk(store, newId, baseDir);
+    if (!saved) return false;
+
+    if (oldId !== newId) {
+      const { sheetsDir } = resolveConfinedPaths(baseDir);
+      if (fs.existsSync(sheetsDir)) {
+        const { filePath: oldFilePath } = resolveConfinedSheetFilePath(sheetsDir, oldId);
+        if (fs.existsSync(oldFilePath)) {
+          fs.unlinkSync(oldFilePath);
+        }
+      }
+      writeIndexFile(store, baseDir);
+    }
     return true;
   } catch {
     return false;
