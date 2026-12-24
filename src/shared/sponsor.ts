@@ -103,3 +103,22 @@ export function resolveFooterSponsorStrip(env: {
   return { host, partner };
 }
 
+export interface CommunityLinksConfig {
+  facebookUrl: string | null;
+  telegramUrl: string | null;
+}
+
+/**
+ * Resolves optional community links (VITE_FACEBOOK_URL / VITE_TELEGRAM_URL)
+ * enforcing strict public `https://` URLs via `validateStrictHttpsSponsorUrl`.
+ * Returns null when neither link is configured or valid.
+ */
+export function resolveCommunityLinks(env: {
+  facebookUrl?: string;
+  telegramUrl?: string;
+}): CommunityLinksConfig | null {
+  const facebookUrl = validateStrictHttpsSponsorUrl(env.facebookUrl);
+  const telegramUrl = validateStrictHttpsSponsorUrl(env.telegramUrl);
+  if (!facebookUrl && !telegramUrl) return null;
+  return { facebookUrl, telegramUrl };
+}

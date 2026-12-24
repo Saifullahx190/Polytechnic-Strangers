@@ -25,9 +25,11 @@ export const DEFAULT_SITE_ORIGIN = 'https://polytechnicstrangers.bd';
 
 export type ToolkitRouteTabId =
   | 'results'
+  | 'latest-results'
   | 'point-results'
   | 'rescue'
   | 'institutes'
+  | 'gpa'
   | 'cgpa'
   | 'booklist'
   | 'notices'
@@ -66,8 +68,10 @@ export interface SeoRouteDefinition {
 export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
   Record<
     | '/bteb-result'
+    | '/latest-results'
     | '/point-results'
     | '/institute-results'
+    | '/gpa-calculator'
     | '/cgpa-calculator'
     | '/bteb-booklist'
     | '/exam-routine'
@@ -76,8 +80,10 @@ export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
   >
 > = {
   '/bteb-result': 'results',
+  '/latest-results': 'latest-results',
   '/point-results': 'point-results',
   '/institute-results': 'institutes',
+  '/gpa-calculator': 'gpa',
   '/cgpa-calculator': 'cgpa',
   '/bteb-booklist': 'booklist',
   '/exam-routine': 'notices',
@@ -86,9 +92,11 @@ export const DEDICATED_TOOLKIT_ROUTE_PATHS: Readonly<
 
 export const TOOLKIT_TAB_TO_SEO_PATH: Readonly<Record<ToolkitRouteTabId, string>> = {
   results: '/bteb-result',
+  'latest-results': '/latest-results',
   'point-results': '/point-results',
   rescue: '/toolkit',
   institutes: '/institute-results',
+  gpa: '/gpa-calculator',
   cgpa: '/cgpa-calculator',
   booklist: '/bteb-booklist',
   notices: '/exam-routine',
@@ -322,6 +330,80 @@ export const SEO_ROUTES: readonly SeoRouteDefinition[] = [
         question: 'How does the Target CGPA Simulator work?',
         answer:
           'Enter your completed semester GPAs and your dream final CGPA (e.g., 3.75 for DUET). The simulator computes the exact average GPA needed across your remaining semester weightage.',
+      },
+    ],
+  },
+  {
+    path: '/gpa-calculator',
+    toolkitTab: 'gpa',
+    title:
+      'BTEB Subject-Wise Semester GPA Calculator (Official 4.00 Scale) | Polytechnic Strangers',
+    description:
+      'Calculate exact credit-weighted BTEB Diploma Semester GPA using official 4.00 grading scale (80–100 A+ 4.00 to <40 F 0.00). Auto-fill Probidhan 2022 subjects, detect referred subjects, and export a 9:16 PNG card.',
+    keywords:
+      'BTEB GPA Calculator, Polytechnic Semester GPA Calculator, BTEB 4.00 Grading Scale, Subject Wise GPA Calculator BD, Diploma GPA Marks to Grade, পলিটেকনিক জিপিএ ক্যালকুলেটর',
+    ogTitle: 'BTEB Subject-Wise Semester GPA Calculator — Official 4.00 Scale',
+    ogDescription:
+      'Enter subject Marks (%) or Letter Grades with 1–4 credits, auto-fill your Probidhan 2022 semester booklist, send directly to the CGPA Calculator, or export a 9:16 prediction card.',
+    priority: '0.95',
+    changefreq: 'weekly',
+    appCategory: 'EducationalApplication',
+    headingEn: 'BTEB Subject-Wise Semester GPA Calculator (4.00 Scale)',
+    headingBn: 'বিটিইবি বিষয়ভিত্তিক সেমিস্টার জিপিএ ক্যালকুলেটর (৪.০০ স্কেল)',
+    overviewBn:
+      'অফিসিয়াল বিটিইবি ৪.০০ গ্রেডিং স্কেলে প্রতিটি বিষয়ের নম্বর (%) বা লেটার গ্রেড ও ক্রেডিট দিয়ে নিখুঁত সেমিস্টার জিপিএ হিসাব করো, বুকলিস্ট অটো-ফিল করো এবং এক ক্লিকে সিজিপিএ ক্যালকুলেটরে পাঠাও।',
+    faqs: [
+      {
+        question: 'What is the official BTEB 4.00 grading scale for Diploma Engineering?',
+        answer:
+          'BTEB uses: 80–100% = A+ (4.00), 75–79% = A (3.75), 70–74% = A- (3.50), 65–69% = B+ (3.25), 60–64% = B (3.00), 55–59% = B- (2.75), 50–54% = C+ (2.50), 45–49% = C (2.25), 40–44% = D (2.00), and below 40% = F (0.00 Referred).',
+      },
+      {
+        question: 'How is credit-weighted BTEB Semester GPA calculated?',
+        answer:
+          'Multiply each subject’s Grade Point (GP) by its credit hours (1–4), sum those weighted points across all subjects, and divide by the total credits: GPA = Σ(GP × Credit) / ΣCredit.',
+      },
+      {
+        question: 'What happens if I score below 40% in one subject?',
+        answer:
+          'Scoring below 40% in any subject gives an F (0.00) grade and flags your semester status as Referred until that subject is cleared in the board exam.',
+      },
+    ],
+  },
+  {
+    path: '/latest-results',
+    toolkitTab: 'latest-results',
+    title:
+      'Latest Published BTEB Results Feed 2026 (Regular, Irregular & Re-Result) | Polytechnic Strangers',
+    description:
+      'Live newest-first feed of all published BTEB Diploma results across Regular, Irregular, Re-Result, and Scrutiny sheets with total students, pass rate percentages, and 1-tap Roll, Institute & Merit links.',
+    keywords:
+      'Latest BTEB Result 2026, BTEB Result Published Today, Diploma Engineering Latest Result, BTEB Regular Irregular Result Feed, বিটিইবি সর্বশেষ রেজাল্ট ২০২৬',
+    ogTitle: 'Latest Published BTEB Results Feed — Live Pass Rates & 1-Tap Roll Check',
+    ogDescription:
+      'Track every newly published BTEB Diploma sheet sorted newest-first with curriculum, semester, regulation, Regular/Irregular badge, pass rate %, and instant roll lookup.',
+    priority: '0.95',
+    changefreq: 'daily',
+    appCategory: 'EducationalApplication',
+    headingEn: 'Latest Published BTEB Results Feed',
+    headingBn: 'সর্বশেষ প্রকাশিত বিটিইবি রেজাল্ট ফিড',
+    overviewBn:
+      'বাংলাদেশ কারিগরি শিক্ষা বোর্ডের (BTEB) সর্বশেষ প্রকাশিত রেগুলার, ইরেগুলার ও রি-রেজাল্ট শিট, পাসের হার এবং এক-ট্যাপে রোল, ইনস্টিটিউট ও মেরিট যাচাইয়ের সম্পূর্ণ ফিড।',
+    faqs: [
+      {
+        question: 'How are BTEB Diploma results officially published?',
+        answer:
+          'The Bangladesh Technical Education Board (bteb.gov.bd) publishes official semester-wise and curriculum-wise PDF result sheets containing 6-digit rolls, semester GPAs, and referred subject codes.',
+      },
+      {
+        question: 'What is the difference between Regular, Irregular, Re-Result, and Scrutiny sheets?',
+        answer:
+          'Regular sheets cover on-track semester examinees, Irregular sheets cover students sitting pending referred exams, Re-Result sheets include supplementary updates, and Scrutiny sheets list board re-check outcomes.',
+      },
+      {
+        question: 'Does the Latest Results Feed expose any student personal data?',
+        answer:
+          'No. The feed displays only anonymized aggregate metadata such as sheet title, semester, regulation, published date, total student count, and overall pass rate percentage.',
       },
     ],
   },
@@ -1029,7 +1111,9 @@ export function resolveSeoRouteMeta(
     },
     fallbackLinks: [
       { label: 'BTEB Result Finder', href: '/bteb-result' },
+      { label: 'Latest BTEB Results', href: '/latest-results' },
       { label: 'Institute Results', href: '/institute-results' },
+      { label: 'Subject GPA Calculator', href: '/gpa-calculator' },
       { label: 'CGPA Calculator', href: '/cgpa-calculator' },
       { label: 'Probidhan 2022 Booklist', href: '/bteb-booklist' },
       { label: 'Exam Routine', href: '/exam-routine' },

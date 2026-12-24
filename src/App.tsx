@@ -528,11 +528,15 @@ export default function App() {
       ''
     ).toLowerCase();
     if (tab === 'results' || tab === 'result') return 'results';
+    if (tab === 'latest-results' || tab === 'latest' || tab === 'feed')
+      return 'latest-results';
     if (tab === 'point-results' || tab === 'point' || tab === 'merit')
       return 'point-results';
     if (tab === 'rescue' || tab === 'pass-rescue' || tab === 'referred')
       return 'rescue';
     if (tab === 'institutes' || tab === 'institute') return 'institutes';
+    if (tab === 'gpa' || tab === 'gpa-calculator' || tab === 'subject-gpa')
+      return 'gpa';
     if (tab === 'booklist' || tab === 'books') return 'booklist';
     if (tab === 'notices' || tab === 'routine' || tab === 'exam-routine')
       return 'notices';

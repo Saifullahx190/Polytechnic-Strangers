@@ -2012,5 +2012,203 @@ export async function exportCustomExamRoutineCardPng(
   );
 }
 
+export interface SemesterGpaCardExportOptions {
+  departmentLabel: string;
+  semester: number;
+  gpa: number | null;
+  displayLetter: string | null;
+  status: 'PASSED' | 'REFERRED' | 'EMPTY';
+  scoredCredits: number;
+  passedCount: number;
+  referredCount: number;
+  rows: ReadonlyArray<{
+    code: string;
+    name: string;
+    credits: number;
+    letter: string;
+    point: number;
+    isReferred: boolean;
+  }>;
+  lang: UiLanguage;
+  preferShare?: boolean;
+}
+
+/**
+ * Exports a crisp 1080x1920 (9:16) dark-blueprint Semester GPA Prediction Card PNG
+ * rendered with Hind Siliguri + JetBrains Mono and `polytechnicstrangers.bd` stamp.
+ */
+export async function exportSemesterGpaCardPng(
+  options: SemesterGpaCardExportOptions,
+): Promise<'shared' | 'downloaded' | 'failed'> {
+  if (typeof document === 'undefined') return 'failed';
+  await ensureFontsLoaded();
+
+  const W = POLY_FLEX_CARD_W;
+  const H = POLY_FLEX_CARD_H;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return 'failed';
+
+  const {
+    departmentLabel,
+    semester,
+    gpa,
+    displayLetter,
+    status,
+    scoredCredits,
+    passedCount,
+    referredCount,
+    rows,
+    lang,
+    preferShare = false,
+  } = options;
+
+  const isReferred = status === 'REFERRED';
+  const accentHex = isReferred ? '#f59e0b' : '#10b981';
+  const uiFont = lang === 'bn' ? BANGLA_FONT : DISPLAY_FONT;
+
+  drawBlueprintBackdrop(ctx, W, H, accentHex);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = isReferred ? '#fbbf24' : '#34d399';
+  ctx.font = `700 26px ${MONO_FONT}`;
+  const semText =
+    lang === 'bn'
+      ? `${SEMESTER_ORDINALS_BN[Math.max(0, Math.min(7, semester - 1))]} পর্ব`
+      : `${SEMESTER_ORDINALS_EN[Math.max(0, Math.min(7, semester - 1))]} Semester`;
+  ctx.fillText(
+    `BTEB 4.00 · ${stripControlAndBidi(departmentLabel, false).toUpperCase()} · ${semText.toUpperCase()}`,
+    W / 2,
+    154,
+  );
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 54px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn' ? 'সেমিস্টার জিপিএ প্রেডিকশন' : 'Semester GPA Prediction',
+    W / 2,
+    228,
+  );
+
+  const heroX = 96;
+  const heroY = 278;
+  const heroW = W - 192;
+  const heroH = 310;
+  drawRoundedRect(ctx, heroX, heroY, heroW, heroH, 30);
+  ctx.fillStyle = 'rgba(18, 22, 31, 0.94)';
+  ctx.fill();
+  ctx.strokeStyle = isReferred
+    ? 'rgba(245, 158, 11, 0.45)'
+    : 'rgba(16, 185, 129, 0.45)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `600 24px ${MONO_FONT}`;
+  ctx.fillText(
+    isReferred
+      ? lang === 'bn'
+        ? 'সতর্কতা · রেফার্ড স্ট্যাটাস (< ৪০%)'
+        : 'STATUS · REFERRED (< 40% SUBJECT)'
+      : lang === 'bn'
+        ? 'ক্রেডিট-ওয়েটেড সেমিস্টার জিপিএ'
+        : 'CREDIT-WEIGHTED SEMESTER GPA',
+    W / 2,
+    heroY + 62,
+  );
+
+  ctx.fillStyle = isReferred ? '#fbbf24' : '#34d399';
+  ctx.font = `800 132px ${MONO_FONT}`;
+  ctx.fillText(gpa !== null ? gpa.toFixed(2) : '0.00', W / 2, heroY + 198);
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = `700 28px ${uiFont}`;
+  const subSummary =
+    lang === 'bn'
+      ? `গ্রেড: ${displayLetter ?? '—'}  ·  ক্রেডিট: ${scoredCredits}  ·  পাস: ${passedCount}${referredCount > 0 ? `  ·  রেফার্ড: ${referredCount}` : ''}`
+      : `Grade: ${displayLetter ?? '—'}  ·  Credits: ${scoredCredits}  ·  Passed: ${passedCount}${referredCount > 0 ? `  ·  Referred: ${referredCount}` : ''}`;
+  ctx.fillText(subSummary, W / 2, heroY + 266);
+
+  const visibleRows = rows.slice(0, 9);
+  const listTop = 626;
+  const rowH = visibleRows.length > 7 ? 96 : 110;
+  const rowGap = 14;
+
+  visibleRows.forEach((row, idx) => {
+    const ry = listTop + idx * (rowH + rowGap);
+    drawRoundedRect(ctx, heroX, ry, heroW, rowH, 18);
+    ctx.fillStyle = row.isReferred
+      ? 'rgba(245, 158, 11, 0.12)'
+      : 'rgba(18, 22, 31, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = row.isReferred
+      ? 'rgba(245, 158, 11, 0.42)'
+      : 'rgba(148, 163, 184, 0.22)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = row.isReferred ? '#fbbf24' : '#34d399';
+    ctx.font = `700 22px ${MONO_FONT}`;
+    ctx.fillText(
+      `${stripControlAndBidi(row.code || 'SUB', false)} · ${row.credits} Cr`,
+      heroX + 24,
+      ry + rowH * 0.4,
+    );
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `600 26px ${uiFont}`;
+    const titleLines = wrapCanvasText(
+      stripControlAndBidi(row.name || 'Subject', false),
+      heroW - 220,
+      (t) => ctx.measureText(t).width,
+    ).slice(0, 1);
+    ctx.fillText(titleLines[0] ?? row.name, heroX + 24, ry + rowH * 0.78);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = row.isReferred ? '#fbbf24' : '#34d399';
+    ctx.font = `800 32px ${MONO_FONT}`;
+    ctx.fillText(row.letter, heroX + heroW - 26, ry + rowH * 0.48);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `600 21px ${MONO_FONT}`;
+    ctx.fillText(row.point.toFixed(2), heroX + heroW - 26, ry + rowH * 0.8);
+  });
+
+  const footerLineY = H - 200;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(120, footerLineY);
+  ctx.lineTo(W - 120, footerLineY);
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 40px ${MONO_FONT}`;
+  ctx.fillText('polytechnicstrangers.bd', W / 2, footerLineY + 70);
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = `500 24px ${uiFont}`;
+  ctx.fillText(
+    lang === 'bn'
+      ? 'সাবজেক্ট-ভিত্তিক বিটিইবি জিপিএ ক্যালকুলেটর · /gpa-calculator'
+      : 'Subject-Wise BTEB GPA Calculator · /gpa-calculator',
+    W / 2,
+    footerLineY + 118,
+  );
+
+  return deliverCanvasPng(
+    canvas,
+    `bteb-semester-${semester}-gpa-prediction.png`,
+    `BTEB Semester ${semester} GPA Prediction`,
+    `My BTEB Semester ${semester} GPA Prediction (${gpa !== null ? gpa.toFixed(2) : '0.00'}) — polytechnicstrangers.bd/gpa-calculator`,
+    preferShare,
+  );
+}
+
 
 

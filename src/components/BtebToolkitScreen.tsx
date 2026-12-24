@@ -15,7 +15,9 @@ import {
   GraduationCap,
   HeartHandshake,
   IdCard,
+  ListChecks,
   Moon,
+  Newspaper,
   RotateCcw,
   Share2,
   ShieldCheck,
@@ -80,12 +82,20 @@ const LazyBtebFormFillupFeeTab = lazy(
 const LazyBtebPassRescueTab = lazy(
   () => import('./toolkit/BtebPassRescueTab'),
 );
+const LazyBtebSubjectGpaTab = lazy(
+  () => import('./toolkit/BtebSubjectGpaTab'),
+);
+const LazyBtebLatestResultsTab = lazy(
+  () => import('./toolkit/BtebLatestResultsTab'),
+);
 
 export type ToolkitTab =
   | 'results'
+  | 'latest-results'
   | 'point-results'
   | 'rescue'
   | 'institutes'
+  | 'gpa'
   | 'cgpa'
   | 'booklist'
   | 'notices'
@@ -517,6 +527,12 @@ export function BtebToolkitScreen({
                   label: lang === 'bn' ? 'বিটিইবি রেজাল্ট' : 'BTEB Result',
                 },
                 {
+                  id: 'latest-results' as const,
+                  testId: 'toolkit-tab-latest-results',
+                  icon: Newspaper,
+                  label: lang === 'bn' ? 'সর্বশেষ রেজাল্ট' : 'Latest Results',
+                },
+                {
                   id: 'point-results' as const,
                   testId: 'toolkit-tab-point-results',
                   icon: Award,
@@ -533,6 +549,12 @@ export function BtebToolkitScreen({
                   testId: 'toolkit-tab-institutes',
                   icon: Building2,
                   label: lang === 'bn' ? 'ইনস্টিটিউট রেজাল্ট' : 'Institute Results',
+                },
+                {
+                  id: 'gpa' as const,
+                  testId: 'toolkit-tab-gpa',
+                  icon: ListChecks,
+                  label: lang === 'bn' ? 'জিপিএ (৪.০০)' : 'GPA Calc',
                 },
                 {
                   id: 'cgpa' as const,
@@ -633,6 +655,28 @@ export function BtebToolkitScreen({
         )}
 
         {/* ================================================================ */}
+        {/* TAB 0-LATEST: LAZY LATEST PUBLISHED BTEB RESULTS FEED            */}
+        {/* ================================================================ */}
+        {activeTab === 'latest-results' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'সর্বশেষ প্রকাশিত বিটিইবি রেজাল্ট ফিড লোড হচ্ছে…'
+                  : 'Loading Latest Published BTEB Results Feed…'}
+              </div>
+            }
+          >
+            <LazyBtebLatestResultsTab
+              lang={lang}
+              onJumpToCheckRoll={() => handleSelectTab('results')}
+              onJumpToInstituteStats={() => handleSelectTab('institutes')}
+              onJumpToPointResults={() => handleSelectTab('point-results')}
+            />
+          </Suspense>
+        )}
+
+        {/* ================================================================ */}
         {/* TAB 0A: LAZY POINT RESULTS / GPA MERIT DISTRIBUTION EXPLORER     */}
         {/* ================================================================ */}
         {activeTab === 'point-results' && (
@@ -669,6 +713,42 @@ export function BtebToolkitScreen({
                 setRescueInitialReferredCodes([])
               }
               onStudyWithPeer={onStudyWithPeer}
+            />
+          </Suspense>
+        )}
+
+        {/* ================================================================ */}
+        {/* TAB 0C: LAZY SUBJECT-WISE BTEB SEMESTER GPA CALCULATOR (4.00)    */}
+        {/* ================================================================ */}
+        {activeTab === 'gpa' && (
+          <Suspense
+            fallback={
+              <div className="rounded-2xl border border-zinc-200 dark:border-white/[0.08] bg-white dark:bg-[#12161f] p-8 text-center text-xs text-zinc-500">
+                {lang === 'bn'
+                  ? 'বিষয়ভিত্তিক সেমিস্টার জিপিএ ক্যালকুলেটর লোড হচ্ছে…'
+                  : 'Loading Subject-Wise Semester GPA Calculator…'}
+              </div>
+            }
+          >
+            <LazyBtebSubjectGpaTab
+              lang={lang}
+              onSendToCgpa={(sem, gpa) => {
+                setSemesterInputs((prev) => {
+                  const next = [...prev];
+                  next[sem - 1] = gpa.toFixed(2);
+                  return next;
+                });
+                handleSelectTab('cgpa');
+                setExportFeedback(
+                  lang === 'bn'
+                    ? `${SEMESTER_ORDINALS_BN[sem - 1]} সেমিস্টার জিপিএ (${gpa.toFixed(2)}) সিজিপিএ ক্যালকুলেটরে যুক্ত হয়েছে।`
+                    : `${SEMESTER_ORDINALS_EN[sem - 1]} Semester GPA (${gpa.toFixed(2)}) sent to CGPA Calculator.`,
+                );
+                if (typeof window !== 'undefined') {
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              onCardExported={(msg) => setExportFeedback(msg)}
             />
           </Suspense>
         )}

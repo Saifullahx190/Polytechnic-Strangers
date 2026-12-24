@@ -556,8 +556,10 @@ export function isToolkitLocation(
     cleanPath === '/toolkit' ||
     cleanPath === '/cgpa' ||
     cleanPath === '/bteb-result' ||
+    cleanPath === '/latest-results' ||
     cleanPath === '/point-results' ||
     cleanPath === '/institute-results' ||
+    cleanPath === '/gpa-calculator' ||
     cleanPath === '/cgpa-calculator' ||
     cleanPath === '/bteb-booklist' ||
     cleanPath === '/exam-routine' ||
